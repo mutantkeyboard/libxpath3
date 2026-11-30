@@ -13,8 +13,11 @@
  * evaluation keeps in a cache of its own. A fourth reads the system
  * clock and the local offset, which every evaluation does once for
  * itself, through current-dateTime() and the forms of
- * adjust-*-to-timezone that use the implicit timezone. The test checks
- * every result; under ThreadSanitizer (the
+ * adjust-*-to-timezone that use the implicit timezone. A fifth casts
+ * attribute values to xs:QName, with the namespaces that the
+ * expression keeps from its static context, which is freed before the
+ * threads start. The test checks every result; under ThreadSanitizer
+ * (the
  * clang:tsan CI job) it also checks that no two threads write the same
  * memory.
  *
@@ -86,11 +89,23 @@ static const char xp3ThreadClockExpr[] =
 static const char xp3ThreadClockExpected[] =
     "true true true true true true true";
 
+/* Casts to xs:QName at run time, and an untyped value compared with a
+ * QName, which is cast too */
+static const char xp3ThreadQNameExpr[] =
+    "(for $a in //a return namespace-uri-from-QName("
+    "xs:QName('ex:' || $a/@id)), "
+    "xs:QName(string(//a[1]/@id)) eq QName('', 'i1'), "
+    "//a/@id = xs:QName('i2'))";
+
+static const char xp3ThreadQNameExpected[] =
+    "urn:example urn:example true true";
+
 static xmlDocPtr threadDoc;
 static xp3Expr *threadExpr;
 static xp3Expr *threadExtExpr;
 static xp3Expr *threadRegexExpr;
 static xp3Expr *threadClockExpr;
+static xp3Expr *threadQNameExpr;
 static char expected[4096];
 
 /* What one thread evaluates with and finds */
@@ -215,6 +230,13 @@ evaluateMany(void *arg) {
             (strcmp(actual, xp3ThreadClockExpected) != 0))
             state->mismatches++;
         xp3FreeSequence(result);
+
+        result = xp3Evaluate(threadQNameExpr, ctx, NULL);
+        describe(result, actual, sizeof(actual));
+        if ((result == NULL) ||
+            (strcmp(actual, xp3ThreadQNameExpected) != 0))
+            state->mismatches++;
+        xp3FreeSequence(result);
     }
     xp3FreeDynamicContext(ctx);
     return(NULL);
@@ -246,10 +268,11 @@ testSetUp(void) {
     threadExtExpr = xp3Compile(sctx, BAD_CAST xp3ThreadExtExpr, NULL);
     threadRegexExpr = xp3Compile(sctx, BAD_CAST xp3ThreadRegexExpr, NULL);
     threadClockExpr = xp3Compile(sctx, BAD_CAST xp3ThreadClockExpr, NULL);
+    threadQNameExpr = xp3Compile(sctx, BAD_CAST xp3ThreadQNameExpr, NULL);
     xp3FreeStaticContext(sctx);
     xp3TestCheck((threadExpr != NULL) && (threadExtExpr != NULL) &&
-                 (threadRegexExpr != NULL) && (threadClockExpr != NULL),
-                 "expression compiled");
+                 (threadRegexExpr != NULL) && (threadClockExpr != NULL) &&
+                 (threadQNameExpr != NULL), "expression compiled");
 }
 
 /* The expected result, from one thread first */
@@ -319,6 +342,7 @@ main(void) {
     xp3FreeExpr(threadExtExpr);
     xp3FreeExpr(threadRegexExpr);
     xp3FreeExpr(threadClockExpr);
+    xp3FreeExpr(threadQNameExpr);
     xmlFreeDoc(threadDoc);
     return(xp3TestDone());
 }

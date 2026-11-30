@@ -364,6 +364,47 @@ xp3StaticContextLookupNs(const xp3StaticContext *ctx, const xmlChar *prefix) {
     return(NULL);
 }
 
+/* The caller's scanner, which scanBinding() calls for each entry of
+ * the hash table */
+typedef struct {
+    xp3NsScanner scan;
+    void *data;
+} xp3NsScan;
+
+static void
+scanBinding(void *payload, void *data, const xmlChar *name) {
+    xp3NsScan *scan = data;
+
+    scan->scan(name, payload, scan->data);
+}
+
+/**
+ * Call a function for each namespace binding of the context, in no
+ * particular order. Without a context, the prefixes bound in every new
+ * context are used.
+ *
+ * @param ctx   the context, or NULL
+ * @param scan  called with each prefix and its URI
+ * @param data  passed to scan
+ */
+void
+xp3StaticContextScanNs(const xp3StaticContext *ctx, xp3NsScanner scan,
+                       void *data) {
+    xp3NsScan state;
+    size_t i;
+
+    if (ctx != NULL) {
+        state.scan = scan;
+        state.data = data;
+        xmlHashScan(ctx->namespaces, scanBinding, &state);
+        return;
+    }
+    for (i = 0; i < sizeof(xp3PredeclaredNs) / sizeof(xp3PredeclaredNs[0]);
+         i++)
+        scan(BAD_CAST xp3PredeclaredNs[i].prefix,
+             BAD_CAST xp3PredeclaredNs[i].uri, data);
+}
+
 /**
  * Whether a variable is declared in the context.
  *

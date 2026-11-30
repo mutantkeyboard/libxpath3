@@ -80,6 +80,7 @@ typedef enum
     XP3_ERR_FODT0001,  /* overflow in date or time arithmetic */
     XP3_ERR_FODT0002,  /* overflow in duration arithmetic */
     XP3_ERR_FODT0003,  /* invalid timezone value */
+    XP3_ERR_FONS0004,  /* no namespace bound to a prefix */
     XP3_ERR_FOTY0013,  /* atomizing a function item */
     XP3_ERR_FOTY0014,  /* the string value of a function item */
     XP3_ERR_USER       /* raised by fn:error, QName stored in the object */

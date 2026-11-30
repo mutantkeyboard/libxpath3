@@ -71,6 +71,14 @@ struct _xp3StaticContext {
 const xmlChar *
 xp3StaticContextLookupNs(const xp3StaticContext *ctx, const xmlChar *prefix);
 
+/* Called for each namespace binding of a static context */
+typedef void (*xp3NsScanner)(const xmlChar *prefix, const xmlChar *uri,
+                             void *data);
+
+void
+xp3StaticContextScanNs(const xp3StaticContext *ctx, xp3NsScanner scan,
+                       void *data);
+
 int
 xp3StaticContextHasVariable(const xp3StaticContext *ctx, const xmlChar *uri,
                             const xmlChar *localName);

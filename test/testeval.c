@@ -711,7 +711,7 @@ static const xp3EvalCase xp3Cases[] = {
     { "xs:anyURI('u') cast as xs:untypedAtomic", "untypedAtomic:u" },
     { "1 cast as xs:anyURI", "error:XPTY0004" },
     { "xs:anyURI('1') cast as xs:integer", "error:XPTY0004" },
-    { "'a' cast as xs:QName", "error:UNSUPPORTED" },
+    { "'a' cast as xs:QName", "QName:a" },
     { "'2020-01-01' cast as xs:date", "date:2020-01-01" },
     { "1 cast as xs:date", "error:XPTY0004" },
     { "() cast as xs:integer?", "" },
@@ -755,7 +755,7 @@ static const xp3EvalCase xp3Cases[] = {
       "boolean:true boolean:false boolean:false boolean:true" },
     { "boolean((x, 1))", "boolean:true" },
     { "boolean((1, x))", "error:FORG0006" },
-    { "boolean(xs:QName('xs:x'))", "error:UNSUPPORTED" },
+    { "boolean(xs:QName('xs:x'))", "error:FORG0006" },
 
     /* Accessors (2) */
     { "string(), string(x[1]), string(@a), string(())",
@@ -1624,8 +1624,8 @@ static const xp3EvalCase xp3Cases[] = {
     { "(1, 2) => exactly-one()", "error:FORG0005" },
 
     /* Not implemented yet */
-    { "QName('', 'a')", "error:UNSUPPORTED" },
-    { "'' => QName('a')", "error:UNSUPPORTED" },
+    { "resolve-uri('a', 'urn:b')", "error:UNSUPPORTED" },
+    { "'a' => resolve-uri('urn:b')", "error:UNSUPPORTED" },
     { "subsequence(?, 1)", "error:UNSUPPORTED" },
     { "count#1", "error:UNSUPPORTED" },
     { "map { 1: 2 }", "error:UNSUPPORTED" },
@@ -4627,12 +4627,12 @@ testErrorPositions(void) {
     check(xp3Evaluate(expr, NULL, NULL) == NULL, "no error wanted");
     xp3FreeExpr(expr);
 
-    expr = xp3Compile(NULL, BAD_CAST "QName((), 'a')", NULL);
+    expr = xp3Compile(NULL, BAD_CAST "resolve-uri('a', 'urn:b')", NULL);
     err = NULL;
     check((xp3Evaluate(expr, NULL, &err) == NULL) && (err != NULL) &&
           xmlStrEqual(xp3ErrorCode(err), BAD_CAST "UNSUPPORTED") &&
           (xp3ErrorNamespace(err) == NULL) &&
-          (strstr((const char *) xp3ErrorMessage(err), " QName#2 ") !=
+          (strstr((const char *) xp3ErrorMessage(err), " resolve-uri#2 ") !=
            NULL), "UNSUPPORTED names a function without its namespace");
     xp3ErrorFree(err);
     xp3FreeExpr(expr);

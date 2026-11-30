@@ -394,6 +394,9 @@ testImplementations(void) {
         { "outermost", 1, 0 }, { "path", 1, 0 }, { "lang", 2, 0 },
         { "in-scope-prefixes", 1, XP3_FUNC_ORDER },
         { "namespace-uri-for-prefix", 2, 0 },
+        { "QName", 2, 0 }, { "resolve-QName", 2, 0 },
+        { "prefix-from-QName", 1, 0 }, { "local-name-from-QName", 1, 0 },
+        { "namespace-uri-from-QName", 1, 0 },
         { "base-uri", 1, 0 }, { "document-uri", 1, 0 },
         { "generate-id", 1, 0 },
         { "compare", 2, XP3_FUNC_CONTEXT }, { "compare", 3, XP3_FUNC_CONTEXT },
@@ -479,9 +482,9 @@ testImplementations(void) {
     check(count == sizeof(implemented) / sizeof(implemented[0]) +
                    sizeof(math) / sizeof(math[0]),
           "no other function implemented");
-    check(xp3FuncImplementation(lookup(FN, "QName", 2,
+    check(xp3FuncImplementation(lookup(FN, "resolve-uri", 2,
                                        XP3_XPATH_31)) == NULL,
-          "fn:QName is not implemented yet");
+          "fn:resolve-uri#2 is not implemented yet");
     check(xp3FuncImplementation(lookup(FN, "analyze-string", 2,
                                        XP3_XPATH_31)) == NULL,
           "fn:analyze-string#2 is not implemented yet");

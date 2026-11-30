@@ -19,6 +19,7 @@
 #include <libxpath3/xpath3.h>
 #include "private/xp3ast.h"
 #include "private/xp3func.h"
+#include "private/xp3ops.h"
 #include "private/xp3types.h"
 #include "private/xp3value.h"
 
@@ -61,6 +62,9 @@ struct _xp3Expr {
     int constantCount;
     xp3Value **constants;       /* the values of CONSTANT nodes, see
                                  * xp3ValueMakeConstant() */
+    const xp3StaticNamespaces *namespaces; /* for casting strings to
+                                 * xs:QName, NULL if the expression
+                                 * can't */
 };
 
 xp3Expr *

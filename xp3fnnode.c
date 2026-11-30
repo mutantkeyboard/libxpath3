@@ -778,23 +778,51 @@ error:
 xp3Value *
 xp3FnNamespaceUriForPrefix(xp3FuncCall *call, xp3Value **args, int count) {
     const xmlChar *prefix = xp3FuncString(args[0]);
+    const xmlChar *uri;
     xmlNodePtr element;
-    xmlNsPtr decl;
 
     (void) count;
     if (argNode(call, args + 1, 1, &element) < 0)
         return(NULL);
-    if (xmlStrEqual(prefix, BAD_CAST "xml"))
-        return(newString(call, XP3_TYPE_ANY_URI, XML_XML_NAMESPACE));
+    if (xp3FuncInScopeNamespace(call, element, prefix, &uri) < 0)
+        return(NULL);
+    if (uri == NULL)
+        return(xp3ValueEmpty());
+    return(newString(call, XP3_TYPE_ANY_URI, uri));
+}
+
+/**
+ * Find the URI a prefix is bound to in the in-scope namespaces of an
+ * element, for fn:namespace-uri-for-prefix and fn:resolve-QName: the
+ * nearest declaration of the prefix, unless it undeclares it, and the
+ * xml namespace for xml, which is always bound.
+ *
+ * @param call     the call
+ * @param element  the element
+ * @param prefix   the prefix, NULL or "" for the default namespace
+ * @param uri      set to the URI, borrowed from the tree or a constant,
+ *                 or to NULL if the prefix is not bound
+ * @returns 0, or -1 after recording LIMIT
+ */
+int
+xp3FuncInScopeNamespace(xp3FuncCall *call, xmlNodePtr element,
+                        const xmlChar *prefix, const xmlChar **uri) {
+    xmlNsPtr decl;
+
+    *uri = NULL;
+    if (xmlStrEqual(prefix, BAD_CAST "xml")) {
+        *uri = XML_XML_NAMESPACE;
+        return(0);
+    }
 
     /* libxml2 declares the default namespace with a NULL prefix */
-    if (prefix[0] == 0)
+    if ((prefix != NULL) && (prefix[0] == 0))
         prefix = NULL;
     if (nearestDeclaration(call, element, prefix, &decl) < 0)
-        return(NULL);
-    if (!isBinding(decl))
-        return(xp3ValueEmpty());
-    return(newString(call, XP3_TYPE_ANY_URI, decl->href));
+        return(-1);
+    if (isBinding(decl))
+        *uri = decl->href;
+    return(0);
 }
 
 /* The xml:lang attribute of an element, or NULL */

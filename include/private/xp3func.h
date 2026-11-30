@@ -496,6 +496,11 @@ xp3FnDocumentUri(xp3FuncCall *call, xp3Value **args, int count);
 xp3Value *
 xp3FnGenerateId(xp3FuncCall *call, xp3Value **args, int count);
 
+/* The in-scope namespaces of an element, in xp3fnnode.c */
+int
+xp3FuncInScopeNamespace(xp3FuncCall *call, xmlNodePtr element,
+                        const xmlChar *prefix, const xmlChar **uri);
+
 /* Implementations in xp3fnnumeric.c */
 xp3Value *
 xp3FnAbs(xp3FuncCall *call, xp3Value **args, int count);
@@ -621,5 +626,21 @@ xp3FnImplicitTimezone(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnParseIetfDate(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnqname.c */
+xp3Value *
+xp3FnQName(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnResolveQName(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnPrefixFromQName(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnLocalNameFromQName(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnNamespaceUriFromQName(xp3FuncCall *call, xp3Value **args, int count);
 
 #endif /* XP3_XP3FUNC_H */

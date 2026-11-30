@@ -333,6 +333,8 @@ typedef struct {
     xp3RegexCache *regexes;     /* created when first needed */
     size_t maxItems;
     xp3LanguageLevel level;
+    const xp3StaticNamespaces *namespaces; /* of the expression, for
+                                 * casting strings to xs:QName */
     uint64_t operations;        /* steps taken so far */
     uint64_t maxOperations;     /* 0 for no limit */
     size_t maxBytes;            /* folding only: most bytes of a value,
@@ -1625,6 +1627,31 @@ castSteps(xp3Eval *ev, const xp3AstNode *node, const xp3Atomic *value,
     return(evalSteps(ev, node, len / XP3_BYTES_PER_STEP));
 }
 
+/* Whether a cast goes from a string or untyped value to xs:QName,
+ * which needs the namespaces of the expression */
+static int
+isStringToQName(xp3TypeId source, int target) {
+    if (target != XP3_TYPE_QNAME)
+        return(0);
+    return(xp3TypeDerivesFrom(source, XP3_TYPE_STRING) ||
+           (source == XP3_TYPE_UNTYPED_ATOMIC));
+}
+
+/*
+ * Cast a string or untyped value to xs:QName with the namespaces of
+ * the expression (F&O 3.1, 18.2). XPath 2.0 casts only a string
+ * literal (XPath 2.0, 3.10.2) and no untyped value (F&O 1.0, 17.1.1):
+ * anything else is a type error there.
+ */
+static xp3ErrCode
+castStringToQName(const xp3Eval *ev, const xp3Atomic *value, int literal,
+                  xp3Atomic **res) {
+    *res = NULL;
+    if ((ev->level == XP3_XPATH_20) && !literal)
+        return(XP3_ERR_XPTY0004);
+    return(xp3CastToQName(value->u.str, ev->namespaces, res));
+}
+
 /* Cast an untyped value for an operator, recording a failure. Takes
  * over the reference to value. */
 static xp3Atomic *
@@ -1637,7 +1664,10 @@ castUntyped(xp3Eval *ev, xp3Atomic *value, xp3TypeId type,
         xp3AtomicUnref(value);
         return(NULL);
     }
-    err = xp3CastAtomic(value, type, &result);
+    if (type == XP3_TYPE_QNAME)
+        err = castStringToQName(ev, value, 0, &result);
+    else
+        err = xp3CastAtomic(value, type, &result);
     if (err == XP3_ERR_FORG0001)
         evalError(ev, err, node, "the untyped value \"%.40s\" is not a "
                   "valid xs:%s", (const char *) value->u.str,
@@ -1646,6 +1676,14 @@ castUntyped(xp3Eval *ev, xp3Atomic *value, xp3TypeId type,
         evalError(ev, err, node, "the untyped value \"%.40s\" is out of "
                   "the range of xs:%s", (const char *) value->u.str,
                   typeName(type));
+    else if (err == XP3_ERR_XPTY0004)
+        evalError(ev, err, node, "the untyped value \"%.40s\" can't be "
+                  "cast to xs:%s", (const char *) value->u.str,
+                  typeName(type));
+    else if (err == XP3_ERR_FONS0004)
+        evalError(ev, err, node, "the prefix of the untyped value "
+                  "\"%.40s\" is not bound in the static context",
+                  (const char *) value->u.str);
     else if (err == XP3_ERR_UNSUPPORTED)
         evalError(ev, err, node, "casting to xs:%s is not implemented "
                   "yet", typeName(type));
@@ -2526,12 +2564,21 @@ castValue(xp3Eval *ev, const xp3AstNode *node, xp3Value *value) {
         return(NULL);
     }
     builderInit(ev, &builder);
-    err = castToTarget(item.u.atomic, target->op, &builder);
+    if (isStringToQName(item.u.atomic->type, target->op)) {
+        int literal = ((node->flags & XP3_AST_LITERAL_OPERAND) != 0);
+        xp3Atomic *qname;
+
+        err = castStringToQName(ev, item.u.atomic, literal, &qname);
+        if (err == XP3_ERR_OK)
+            err = xp3SeqBuilderAdd(&builder, xp3ItemFromAtomic(qname));
+    } else {
+        err = castToTarget(item.u.atomic, target->op, &builder);
+    }
     if (castable && ((err == XP3_ERR_OK) || (err == XP3_ERR_FORG0001) ||
                      (err == XP3_ERR_XPTY0004) || (err == XP3_ERR_FOCA0001) ||
                      (err == XP3_ERR_FOCA0002) || (err == XP3_ERR_FOCA0003) ||
-                     (err == XP3_ERR_FODT0001) ||
-                     (err == XP3_ERR_FODT0002))) {
+                     (err == XP3_ERR_FODT0001) || (err == XP3_ERR_FODT0002) ||
+                     (err == XP3_ERR_FONS0004))) {
         xp3SeqBuilderClear(&builder);
         xp3ItemUnref(item);
         return(evalBoolean(ev, err == XP3_ERR_OK));
@@ -2550,9 +2597,19 @@ castValue(xp3Eval *ev, const xp3AstNode *node, xp3Value *value) {
                           displayName(target, name, sizeof(name)));
             break;
         case XP3_ERR_XPTY0004:
-            evalError(ev, err, node, "xs:%s can't be cast to %s",
-                      typeName(item.u.atomic->type),
-                      displayName(target, name, sizeof(name)));
+            if (isStringToQName(item.u.atomic->type, target->op))
+                evalError(ev, err, node, "XPath 2.0 casts only a string "
+                          "literal to %s",
+                          displayName(target, name, sizeof(name)));
+            else
+                evalError(ev, err, node, "xs:%s can't be cast to %s",
+                          typeName(item.u.atomic->type),
+                          displayName(target, name, sizeof(name)));
+            break;
+        case XP3_ERR_FONS0004:
+            evalError(ev, err, node, "the prefix of \"%.40s\" is not bound "
+                      "in the static context",
+                      (const char *) item.u.atomic->u.str);
             break;
         case XP3_ERR_FOCA0001:
         case XP3_ERR_FOCA0003:
@@ -2884,8 +2941,14 @@ convertAtomic(xp3Eval *ev, xp3Atomic *atomic, const xp3FuncType *type,
             return(castUntyped(ev, atomic, XP3_TYPE_DOUBLE, arg));
         if (xp3TypeDerivesFrom((xp3TypeId) type->type, XP3_TYPE_QNAME) ||
             xp3TypeDerivesFrom((xp3TypeId) type->type, XP3_TYPE_NOTATION)) {
-            evalError(ev, XP3_ERR_XPTY0117, arg, "an untyped value can't "
-                      "be converted to the namespace-sensitive xs:%s",
+            /* XPTY0117 is new in 3.0; XPath 2.0 had no cast from an
+             * untyped value to these types (F&O 1.0, 17.1.1) */
+            xp3ErrCode code = XP3_ERR_XPTY0117;
+
+            if (ev->level == XP3_XPATH_20)
+                code = XP3_ERR_XPTY0004;
+            evalError(ev, code, arg, "an untyped value can't be converted "
+                      "to the namespace-sensitive xs:%s",
                       typeName((xp3TypeId) type->type));
             xp3AtomicUnref(atomic);
             return(NULL);
@@ -3731,6 +3794,7 @@ evalSetup(xp3Eval *ev, const xp3Expr *expr, const xp3DynamicContext *ctx) {
     ev->maxOperations = (ctx != NULL) ? ctx->maxOperations : 0;
     ev->userData = (ctx != NULL) ? ctx->userData : NULL;
     ev->level = expr->level;
+    ev->namespaces = expr->namespaces;
     ev->clock.available = 1;
     if (ctx != NULL) {
         ev->clock.source = ctx->clockSource;
@@ -3911,6 +3975,7 @@ xp3EvaluateBoolean(const xp3Expr *expr, xp3DynamicContext *ctx,
  * @param slots          the slots of the whole expression, all NULL
  * @param slotCount      their number
  * @param level          the language level
+ * @param namespaces     the namespaces the expression keeps, or NULL
  * @param maxOperations  the most steps, see evalCount()
  * @param maxItems       the most items of any sequence built
  * @param maxBytes       the most bytes of any value made, see
@@ -3921,15 +3986,17 @@ xp3EvaluateBoolean(const xp3Expr *expr, xp3DynamicContext *ctx,
  */
 xp3ErrCode
 xp3EvalConstant(const xp3AstNode *node, xp3Value **slots, int slotCount,
-                xp3LanguageLevel level, uint64_t maxOperations,
-                size_t maxItems, size_t maxBytes, xp3Value **value,
-                uint64_t *operations) {
+                xp3LanguageLevel level,
+                const xp3StaticNamespaces *namespaces,
+                uint64_t maxOperations, size_t maxItems, size_t maxBytes,
+                xp3Value **value, uint64_t *operations) {
     xp3ErrCode ret = XP3_ERR_OK;
     xp3Eval ev;
 
     *value = NULL;
     memset(&ev, 0, sizeof(ev));
     ev.level = level;
+    ev.namespaces = namespaces;
     ev.maxItems = maxItems;
     ev.maxBytes = maxBytes;
     ev.maxOperations = maxOperations;

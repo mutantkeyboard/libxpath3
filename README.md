@@ -5,7 +5,7 @@
 
 libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https://gitlab.gnome.org/GNOME/libxml2). It evaluates expressions directly on libxml2's tree, so existing libxml2 code can use it without converting documents.
 
-> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, and functions the application registers. Still to come are the rest of the 2.0 library (`format-number`, `format-integer`, `format-date`, `format-time`, `format-dateTime`, the QName functions, `resolve-uri` and `doc`) and, from XPath 3.0 and 3.1, maps, arrays, higher-order functions and JSON. [Conformance](#conformance) has the details and the test results.
+> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, and functions the application registers. Still to come are the rest of the 2.0 library (`format-number`, `format-integer`, `format-date`, `format-time`, `format-dateTime`, `resolve-uri` and `doc`) and, from XPath 3.0 and 3.1, maps, arrays, higher-order functions and JSON. [Conformance](#conformance) has the details and the test results.
 
 ## Features and scope
 
@@ -121,6 +121,7 @@ The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, th
 | Regular expressions | `matches`, `replace`, `tokenize` with a pattern |
 | URIs | `encode-for-uri`, `iri-to-uri`, `escape-html-uri` |
 | Nodes and namespaces | `name`, `local-name`, `namespace-uri`, `node-name`, `lang`, `root`, `path`, `has-children`, `innermost`, `outermost`, `base-uri`, `document-uri`, `generate-id`, `in-scope-prefixes`, `namespace-uri-for-prefix` |
+| QNames | `QName`, `resolve-QName`, `prefix-from-QName`, `local-name-from-QName`, `namespace-uri-from-QName`, and the cast and constructor `xs:QName('p:local')`, which resolve the prefix with the namespaces of the static context |
 | Numbers | `abs`, `ceiling`, `floor`, `round`, `round-half-to-even`, and the `math:` functions `pi`, `exp`, `exp10`, `log`, `log10`, `pow`, `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
 | Durations | `years-from-duration`, `months-from-duration`, `days-from-duration`, `hours-from-duration`, `minutes-from-duration`, `seconds-from-duration` |
 | Dates and times | `year-from-dateTime`, `month-from-dateTime`, `day-from-dateTime`, `hours-from-dateTime`, `minutes-from-dateTime`, `seconds-from-dateTime`, `timezone-from-dateTime`, `year-from-date`, `month-from-date`, `day-from-date`, `timezone-from-date`, `hours-from-time`, `minutes-from-time`, `seconds-from-time`, `timezone-from-time`, `dateTime`, `adjust-dateTime-to-timezone`, `adjust-date-to-timezone`, `adjust-time-to-timezone`, `parse-ietf-date`, `current-dateTime`, `current-date`, `current-time`, `implicit-timezone` |
@@ -128,7 +129,7 @@ The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, th
 Where the specifications leave room, or where the behaviour is worth knowing before relying on it:
 
 - **Collations.** The Unicode codepoint collation and the HTML ASCII case-insensitive collation are supported. UCA collation URIs fall back to the codepoint collation.
-- **Casts.** `cast` and `castable` cover every built-in atomic type except strings to `xs:QName` and `xs:NOTATION`. Casting an `xs:double` or `xs:float` to `xs:decimal` gives the exact value of the binary number, so `xs:decimal(0.1e0)` is `0.1000000000000000055511151231257827021181583404541015625` (`doc/DESIGN.md` 4.2).
+- **Casts.** `cast` and `castable` cover every built-in atomic type. A string cast to `xs:QName` takes its prefix from the namespaces of the static context, also when the string is only known at run time, as in `xs:QName(string(@ref))`; XPath 2.0 casts only a string literal (`doc/DESIGN.md` 4.2). `xs:NOTATION` is abstract, so a cast to it is a static error. Casting an `xs:double` or `xs:float` to `xs:decimal` gives the exact value of the binary number, so `xs:decimal(0.1e0)` is `0.1000000000000000055511151231257827021181583404541015625` (`doc/DESIGN.md` 4.2).
 - **Date, time and duration values.** They are cast, compared with the value and general comparisons, and handled by `distinct-values`, `index-of`, `deep-equal`, `min` and `max`. Fractional seconds beyond nanoseconds are truncated, and a timezone beyond ±14:00 is an invalid value, as XML Schema 1.1 says (`doc/DESIGN.md` 4.2).
 - **Date and duration arithmetic.** The arithmetic operators take these values as F&O 3.1, 8.4 and 9.7 define, and `sum` and `avg` add up durations. Adding months pins the day to the end of a shorter month. A dayTimeDuration multiplied or divided by a number is truncated to the nanosecond, and a yearMonthDuration is rounded to the month. A duration divided by a duration gives an `xs:decimal` with 20 digits after the point. A result beyond the limits raises `FODT0001` or `FODT0002` and never wraps around (`doc/DESIGN.md` 4.2).
 - **Date and time functions.** They take the local value apart, never normalized to UTC, combine a date and a time, and adjust to a timezone, raising `FODT0003` for one beyond ±14:00 or not in whole minutes.
@@ -140,9 +141,9 @@ Where the specifications leave room, or where the behaviour is worth knowing bef
 
 | Spec | Passed | Failed | Not judged |
 |---|---|---|---|
-| XPath 2.0 | 14,731 | 4 | 558 |
-| XPath 3.0 | 16,673 | 5 (1 known) | 2,695 |
-| XPath 3.1 | 17,163 | 59 (1 known) | 4,809 |
+| XPath 2.0 | 14,971 | 4 | 318 |
+| XPath 3.0 | 16,914 | 5 (1 known) | 2,454 |
+| XPath 3.1 | 17,404 | 59 (1 known) | 4,568 |
 
 The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.1, the other 56 failures use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
 

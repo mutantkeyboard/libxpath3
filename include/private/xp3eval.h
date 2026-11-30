@@ -21,6 +21,7 @@
 #include <libxpath3/xpath3.h>
 #include "private/xp3ast.h"
 #include "private/xp3error.h"
+#include "private/xp3ops.h"
 #include "private/xp3value.h"
 
 /* A variable bound in a dynamic context */
@@ -58,8 +59,9 @@ xp3EffectiveBoolean(const xp3Value *value, int *result);
 
 xp3ErrCode
 xp3EvalConstant(const xp3AstNode *node, xp3Value **slots, int slotCount,
-                xp3LanguageLevel level, uint64_t maxOperations,
-                size_t maxItems, size_t maxBytes, xp3Value **value,
-                uint64_t *operations);
+                xp3LanguageLevel level,
+                const xp3StaticNamespaces *namespaces,
+                uint64_t maxOperations, size_t maxItems, size_t maxBytes,
+                xp3Value **value, uint64_t *operations);
 
 #endif /* XP3_XP3EVAL_H */

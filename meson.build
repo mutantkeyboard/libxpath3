@@ -61,6 +61,7 @@ xpath3_src = files(
     'xp3fndatetime.c',
     'xp3fnnode.c',
     'xp3fnnumeric.c',
+    'xp3fnqname.c',
     'xp3fnregex.c',
     'xp3fnseq.c',
     'xp3fnstring.c',

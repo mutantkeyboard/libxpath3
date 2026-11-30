@@ -169,6 +169,12 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_ADJUST_TIME_TO_TIMEZONE_2] = xp3FnAdjustTimeToTimezone,
     /* Parsing dates (9.9) */
     [XP3_FN_PARSE_IETF_DATE_1] = xp3FnParseIetfDate,
+    /* QNames (10.1 and 10.2) */
+    [XP3_FN_RESOLVE_QNAME_2] = xp3FnResolveQName,
+    [XP3_FN_QNAME_2] = xp3FnQName,
+    [XP3_FN_PREFIX_FROM_QNAME_1] = xp3FnPrefixFromQName,
+    [XP3_FN_LOCAL_NAME_FROM_QNAME_1] = xp3FnLocalNameFromQName,
+    [XP3_FN_NAMESPACE_URI_FROM_QNAME_1] = xp3FnNamespaceUriFromQName,
     /* Namespaces of elements (10.2) */
     [XP3_FN_NAMESPACE_URI_FOR_PREFIX_2] = xp3FnNamespaceUriForPrefix,
     [XP3_FN_IN_SCOPE_PREFIXES_1] = xp3FnInScopePrefixes,

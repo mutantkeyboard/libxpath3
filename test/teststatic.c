@@ -619,8 +619,8 @@ static const struct {
     { "(1, 2, 3) => subsequence(2)", "(constant integer:2 integer:3)" },
     { "count($v)",
       "(call Q{http://www.w3.org/2005/xpath-functions}count (var v))" },
-    { "QName('', 'a' || 'b')",
-      "(call Q{http://www.w3.org/2005/xpath-functions}QName "
+    { "resolve-uri('', 'a' || 'b')",
+      "(call Q{http://www.w3.org/2005/xpath-functions}resolve-uri "
       "(constant string:) (constant string:ab))" },
     { "upper-case('a' || 'b'), normalize-unicode('A\xcc\x8a', 'nfd')",
       "(constant string:AB string:A\xcc\x8a)" },
