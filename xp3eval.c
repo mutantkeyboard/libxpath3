@@ -313,6 +313,27 @@ xp3SetImplicitTimezone(xp3DynamicContext *ctx, int minutes) {
     return(0);
 }
 
+/**
+ * Set the function that fn:trace calls. Without one, fn:trace returns
+ * its argument and does nothing else: the library never writes to
+ * stderr on its own. Calls of fn:trace are never evaluated while
+ * compiling, so the function is called once for each call that an
+ * evaluation makes, in the order the evaluation makes them.
+ *
+ * @param ctx       the dynamic context
+ * @param func      the function, or NULL for none
+ * @param userData  passed to func
+ * @returns 0, or -1 if ctx is NULL
+ */
+int
+xp3SetTraceFunc(xp3DynamicContext *ctx, xp3TraceFunc func, void *userData) {
+    if (ctx == NULL)
+        return(-1);
+    ctx->traceFunc = func;
+    ctx->traceData = userData;
+    return(0);
+}
+
 /*
  * Evaluation state
  */
@@ -335,6 +356,10 @@ typedef struct {
     xp3LanguageLevel level;
     const xp3StaticNamespaces *namespaces; /* of the expression, for
                                  * casting strings to xs:QName */
+    const xmlChar *baseUri;     /* the static base URI the expression
+                                 * keeps, or NULL */
+    xp3TraceFunc traceFunc;     /* of the dynamic context, or NULL */
+    void *traceData;
     uint64_t operations;        /* steps taken so far */
     uint64_t maxOperations;     /* 0 for no limit */
     size_t maxBytes;            /* folding only: most bytes of a value,
@@ -3411,6 +3436,35 @@ xp3FuncClock(xp3FuncCall *call) {
 }
 
 /**
+ * Get the static base URI of the evaluation, which the compiled
+ * expression keeps. While folding there is none.
+ *
+ * @param call  the call
+ * @returns the URI, or NULL if there is none
+ */
+const xmlChar *
+xp3FuncBaseUri(xp3FuncCall *call) {
+    return(call->ev->baseUri);
+}
+
+/**
+ * Pass a value and its label to the trace function of the evaluation,
+ * if the dynamic context has one; otherwise do nothing.
+ *
+ * @param call   the call
+ * @param value  the value, borrowed for the call
+ * @param label  the label, or NULL
+ */
+void
+xp3FuncTrace(xp3FuncCall *call, const xp3Value *value, const xmlChar *label) {
+    xp3Eval *ev = call->ev;
+
+    if (ev->traceFunc == NULL)
+        return;
+    ev->traceFunc(value, label, ev->traceData);
+}
+
+/**
  * Start building a sequence with the limits of the evaluation.
  *
  * @param call     the call
@@ -3795,8 +3849,11 @@ evalSetup(xp3Eval *ev, const xp3Expr *expr, const xp3DynamicContext *ctx) {
     ev->userData = (ctx != NULL) ? ctx->userData : NULL;
     ev->level = expr->level;
     ev->namespaces = expr->namespaces;
+    ev->baseUri = expr->baseUri;
     ev->clock.available = 1;
     if (ctx != NULL) {
+        ev->traceFunc = ctx->traceFunc;
+        ev->traceData = ctx->traceData;
         ev->clock.source = ctx->clockSource;
         ev->clock.hasNow = ctx->hasCurrentDateTime;
         ev->clock.now = ctx->currentDateTime;

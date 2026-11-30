@@ -11,6 +11,7 @@
 
 #include <libxml/hash.h>
 #include <libxml/tree.h>
+#include <libxml/uri.h>
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
@@ -122,6 +123,7 @@ xp3FreeStaticContext(xp3StaticContext *ctx) {
     xmlHashFree(ctx->variables, NULL);
     xmlHashFree(ctx->functions, xp3FreeFunctions);
     xmlFree(ctx->defaultElementNs);
+    xmlFree(ctx->baseUri);
     xmlFree(ctx);
 }
 
@@ -212,6 +214,64 @@ xp3SetDefaultElementNamespace(xp3StaticContext *ctx, const xmlChar *uri) {
     }
     xmlFree(ctx->defaultElementNs);
     ctx->defaultElementNs = copy;
+    return(0);
+}
+
+/*
+ * Whether a URI is absolute: libxml2's parser (RFC 3986) accepts it as
+ * a URI reference and finds a scheme. Returns 1, 0, or -1 if memory ran
+ * out.
+ */
+static int
+xp3IsAbsoluteUri(const xmlChar *uri) {
+    xmlURIPtr parsed;
+    int absolute;
+    int ret = xp3UriParse(uri, &parsed);
+
+    if (ret < 0)
+        return(-1);
+    if (ret > 0)
+        return(0);
+    absolute = (parsed->scheme != NULL);
+    xmlFreeURI(parsed);
+    return(absolute);
+}
+
+/**
+ * Set the static base URI (XPath 3.1, 2.1.1): what fn:static-base-uri()
+ * returns, and what fn:resolve-uri#1 resolves relative URIs against.
+ * Without one, fn:static-base-uri() is the empty sequence and resolving
+ * a relative URI raises FONS0005. A URI is absolute if libxml2's URI
+ * parser accepts it and finds a scheme in it. Expressions compiled
+ * afterwards keep a copy of it, so the context may change or be freed
+ * after compiling.
+ *
+ * @param ctx  the static context
+ * @param uri  an absolute URI in UTF-8, copied, or NULL to unset it
+ * @returns 0, or -1 if ctx is NULL, the URI isn't absolute or isn't
+ *          UTF-8, or memory ran out. On failure the previous URI is
+ *          kept.
+ */
+int
+xp3SetBaseURI(xp3StaticContext *ctx, const xmlChar *uri) {
+    xmlChar *copy;
+
+    if (ctx == NULL)
+        return(-1);
+    if (uri == NULL) {
+        xmlFree(ctx->baseUri);
+        ctx->baseUri = NULL;
+        return(0);
+    }
+    if (!xmlCheckUTF8(uri))
+        return(-1);
+    if (xp3IsAbsoluteUri(uri) <= 0)
+        return(-1);
+    copy = xmlStrdup(uri);
+    if (copy == NULL)
+        return(-1);
+    xmlFree(ctx->baseUri);
+    ctx->baseUri = copy;
     return(0);
 }
 

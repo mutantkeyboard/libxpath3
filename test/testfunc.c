@@ -398,7 +398,10 @@ testImplementations(void) {
         { "prefix-from-QName", 1, 0 }, { "local-name-from-QName", 1, 0 },
         { "namespace-uri-from-QName", 1, 0 },
         { "base-uri", 1, 0 }, { "document-uri", 1, 0 },
-        { "generate-id", 1, 0 },
+        { "generate-id", 1, 0 }, { "nilled", 1, 0 },
+        { "id", 2, 0 }, { "element-with-id", 2, 0 }, { "idref", 2, 0 },
+        { "unordered", 1, XP3_FUNC_ORDER }, { "trace", 1, 0 },
+        { "trace", 2, 0 }, { "resolve-uri", 2, 0 },
         { "compare", 2, XP3_FUNC_CONTEXT }, { "compare", 3, XP3_FUNC_CONTEXT },
         { "contains-token", 2, XP3_FUNC_CONTEXT },
         { "contains-token", 3, XP3_FUNC_CONTEXT },
@@ -428,9 +431,15 @@ testImplementations(void) {
         { "base-uri", 0, XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT },
         { "document-uri", 0, XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT },
         { "generate-id", 0, XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT },
+        { "nilled", 0, XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT },
+        { "id", 1, XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT },
+        { "element-with-id", 1, XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT },
+        { "idref", 1, XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT },
         { "position", 0, XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT },
         { "last", 0, XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT },
         { "default-collation", 0, XP3_FUNC_CONTEXT },
+        { "static-base-uri", 0, XP3_FUNC_CONTEXT },
+        { "resolve-uri", 1, XP3_FUNC_CONTEXT },
         { "current-dateTime", 0, XP3_FUNC_CONTEXT },
         { "current-date", 0, XP3_FUNC_CONTEXT },
         { "current-time", 0, XP3_FUNC_CONTEXT },
@@ -482,9 +491,9 @@ testImplementations(void) {
     check(count == sizeof(implemented) / sizeof(implemented[0]) +
                    sizeof(math) / sizeof(math[0]),
           "no other function implemented");
-    check(xp3FuncImplementation(lookup(FN, "resolve-uri", 2,
+    check(xp3FuncImplementation(lookup(FN, "format-number", 2,
                                        XP3_XPATH_31)) == NULL,
-          "fn:resolve-uri#2 is not implemented yet");
+          "fn:format-number#2 is not implemented yet");
     check(xp3FuncImplementation(lookup(FN, "analyze-string", 2,
                                        XP3_XPATH_31)) == NULL,
           "fn:analyze-string#2 is not implemented yet");

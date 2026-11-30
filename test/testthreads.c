@@ -16,10 +16,11 @@
  * adjust-*-to-timezone that use the implicit timezone. A fifth casts
  * attribute values to xs:QName, with the namespaces that the
  * expression keeps from its static context, which is freed before the
- * threads start. The test checks every result; under ThreadSanitizer
- * (the
- * clang:tsan CI job) it also checks that no two threads write the same
- * memory.
+ * threads start. A sixth reads the static base URI, which the
+ * expression keeps in the same way, and finds an element by its xml:id
+ * in libxml2's ID table of the shared document. The test checks every
+ * result; under ThreadSanitizer (the clang:tsan CI job) it also checks
+ * that no two threads write the same memory.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -48,7 +49,7 @@
 
 static const char xp3ThreadDoc[] =
     "<r><a id='i1'>one</a><a id='i2'><b>two</b><b>three</b></a>"
-    "<c>4.5</c></r>";
+    "<c xml:id='x1'>4.5</c></r>";
 
 /* Constants (folded arithmetic, casts, ranges, a pruned branch) next
  * to paths and variables that are evaluated each time */
@@ -100,12 +101,22 @@ static const char xp3ThreadQNameExpr[] =
 static const char xp3ThreadQNameExpected[] =
     "urn:example urn:example true true";
 
+/* The static base URI the expression keeps, and an element found by
+ * its ID */
+static const char xp3ThreadIdExpr[] =
+    "(static-base-uri(), resolve-uri('d/e'), id('x1') ! string(), "
+    "id('i1 x1', /r/a[2]) ! name())";
+
+static const char xp3ThreadIdExpected[] =
+    "http://example.com/base/ http://example.com/base/d/e 4.5 c";
+
 static xmlDocPtr threadDoc;
 static xp3Expr *threadExpr;
 static xp3Expr *threadExtExpr;
 static xp3Expr *threadRegexExpr;
 static xp3Expr *threadClockExpr;
 static xp3Expr *threadQNameExpr;
+static xp3Expr *threadIdExpr;
 static char expected[4096];
 
 /* What one thread evaluates with and finds */
@@ -237,6 +248,12 @@ evaluateMany(void *arg) {
             (strcmp(actual, xp3ThreadQNameExpected) != 0))
             state->mismatches++;
         xp3FreeSequence(result);
+
+        result = xp3Evaluate(threadIdExpr, ctx, NULL);
+        describe(result, actual, sizeof(actual));
+        if ((result == NULL) || (strcmp(actual, xp3ThreadIdExpected) != 0))
+            state->mismatches++;
+        xp3FreeSequence(result);
     }
     xp3FreeDynamicContext(ctx);
     return(NULL);
@@ -259,7 +276,8 @@ testSetUp(void) {
                              NULL) < 0) ||
         (xp3RegisterFunction(sctx, BAD_CAST "ex:twice($a as xs:integer) as "
                              "xs:integer", XP3_FUNCTION_DETERMINISTIC,
-                             threadTwice, NULL, NULL) < 0)) {
+                             threadTwice, NULL, NULL) < 0) ||
+        (xp3SetBaseURI(sctx, BAD_CAST "http://example.com/base/") < 0)) {
         xp3TestFail("test set up");
         xp3FreeStaticContext(sctx);
         return;
@@ -269,10 +287,12 @@ testSetUp(void) {
     threadRegexExpr = xp3Compile(sctx, BAD_CAST xp3ThreadRegexExpr, NULL);
     threadClockExpr = xp3Compile(sctx, BAD_CAST xp3ThreadClockExpr, NULL);
     threadQNameExpr = xp3Compile(sctx, BAD_CAST xp3ThreadQNameExpr, NULL);
+    threadIdExpr = xp3Compile(sctx, BAD_CAST xp3ThreadIdExpr, NULL);
     xp3FreeStaticContext(sctx);
     xp3TestCheck((threadExpr != NULL) && (threadExtExpr != NULL) &&
                  (threadRegexExpr != NULL) && (threadClockExpr != NULL) &&
-                 (threadQNameExpr != NULL), "expression compiled");
+                 (threadQNameExpr != NULL) && (threadIdExpr != NULL),
+                 "expression compiled");
 }
 
 /* The expected result, from one thread first */
@@ -343,6 +363,7 @@ main(void) {
     xp3FreeExpr(threadRegexExpr);
     xp3FreeExpr(threadClockExpr);
     xp3FreeExpr(threadQNameExpr);
+    xp3FreeExpr(threadIdExpr);
     xmlFreeDoc(threadDoc);
     return(xp3TestDone());
 }

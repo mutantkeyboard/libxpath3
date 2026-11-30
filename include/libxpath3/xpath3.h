@@ -239,6 +239,17 @@ typedef enum {
  */
 #define XP3_TIMEZONE_LOCAL INT_MIN
 
+/**
+ * Called by fn:trace (F&O 3.1, 3.2.1) with the value and the label.
+ *
+ * @param value     the first argument; borrowed, valid during the call,
+ *                  read with the xp3Sequence*() accessors
+ * @param label     the second argument in UTF-8, or NULL for fn:trace#1
+ * @param userData  the pointer given to xp3SetTraceFunc()
+ */
+typedef void (*xp3TraceFunc)(const xp3Sequence *value,
+                             const xmlChar *label, void *userData);
+
 /*
  * Version
  */
@@ -284,6 +295,9 @@ XP3PUBFUN int
 		    xp3DeclareVariable		(xp3StaticContext *ctx,
 						 const xmlChar *uri,
 						 const xmlChar *localName);
+XP3PUBFUN int
+		    xp3SetBaseURI		(xp3StaticContext *ctx,
+						 const xmlChar *uri);
 
 /*
  * Extension functions
@@ -343,6 +357,10 @@ XP3PUBFUN int
 XP3PUBFUN int
 		    xp3SetImplicitTimezone	(xp3DynamicContext *ctx,
 						 int minutes);
+XP3PUBFUN int
+		    xp3SetTraceFunc		(xp3DynamicContext *ctx,
+						 xp3TraceFunc func,
+						 void *userData);
 
 /*
  * Evaluating

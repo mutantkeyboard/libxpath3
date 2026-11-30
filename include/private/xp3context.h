@@ -56,6 +56,8 @@ struct _xp3StaticContext {
     xp3LanguageLevel level;     /* accepted XPath version */
     xmlHashTable *namespaces;   /* prefix -> namespace URI (xmlChar *) */
     xmlChar *defaultElementNs;  /* for element and type names, or NULL */
+    xmlChar *baseUri;           /* the static base URI, absolute, or
+                                 * NULL for none (xp3SetBaseURI()) */
     xmlHashTable *variables;    /* (local name, URI) of declared
                                  * variables, or NULL if none */
     xmlHashTable *functions;    /* (local name, URI) -> the

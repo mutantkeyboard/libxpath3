@@ -65,6 +65,8 @@ struct _xp3Expr {
     const xp3StaticNamespaces *namespaces; /* for casting strings to
                                  * xs:QName, NULL if the expression
                                  * can't */
+    const xmlChar *baseUri;     /* the static base URI, NULL if the
+                                 * context had none */
 };
 
 xp3Expr *

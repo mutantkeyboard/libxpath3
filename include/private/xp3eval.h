@@ -52,6 +52,8 @@ struct _xp3DynamicContext {
     int implicitTimezone;       /* minutes east of UTC */
     xp3ClockSource clockSource; /* internal, for tests: read instead of
                                  * the system clock; NULL for it */
+    xp3TraceFunc traceFunc;     /* called by fn:trace, or NULL */
+    void *traceData;            /* passed to traceFunc */
 };
 
 xp3ErrCode

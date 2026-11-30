@@ -1624,8 +1624,8 @@ static const xp3EvalCase xp3Cases[] = {
     { "(1, 2) => exactly-one()", "error:FORG0005" },
 
     /* Not implemented yet */
-    { "resolve-uri('a', 'urn:b')", "error:UNSUPPORTED" },
-    { "'a' => resolve-uri('urn:b')", "error:UNSUPPORTED" },
+    { "analyze-string('a', 'b')", "error:UNSUPPORTED" },
+    { "'a' => analyze-string('b')", "error:UNSUPPORTED" },
     { "subsequence(?, 1)", "error:UNSUPPORTED" },
     { "count#1", "error:UNSUPPORTED" },
     { "map { 1: 2 }", "error:UNSUPPORTED" },
@@ -4627,13 +4627,14 @@ testErrorPositions(void) {
     check(xp3Evaluate(expr, NULL, NULL) == NULL, "no error wanted");
     xp3FreeExpr(expr);
 
-    expr = xp3Compile(NULL, BAD_CAST "resolve-uri('a', 'urn:b')", NULL);
+    expr = xp3Compile(NULL, BAD_CAST "analyze-string('a', 'b')", NULL);
     err = NULL;
     check((xp3Evaluate(expr, NULL, &err) == NULL) && (err != NULL) &&
           xmlStrEqual(xp3ErrorCode(err), BAD_CAST "UNSUPPORTED") &&
           (xp3ErrorNamespace(err) == NULL) &&
-          (strstr((const char *) xp3ErrorMessage(err), " resolve-uri#2 ") !=
-           NULL), "UNSUPPORTED names a function without its namespace");
+          (strstr((const char *) xp3ErrorMessage(err),
+                  " analyze-string#2 ") != NULL),
+          "UNSUPPORTED names a function without its namespace");
     xp3ErrorFree(err);
     xp3FreeExpr(expr);
 

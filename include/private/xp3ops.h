@@ -65,6 +65,9 @@ xp3CompareAtomics(xp3AstOp op, const xp3Atomic *left, const xp3Atomic *right,
 xp3ErrCode
 xp3CastAtomic(const xp3Atomic *value, xp3TypeId target, xp3Atomic **res);
 
+int
+xp3IsNCName(const xmlChar *str);
+
 xp3ErrCode
 xp3ParseLexicalQName(const xmlChar *str, xp3LexicalQName *qname);
 

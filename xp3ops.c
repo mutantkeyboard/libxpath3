@@ -1285,6 +1285,19 @@ isName(const xmlChar *str, int noColon) {
     return(1);
 }
 
+/**
+ * Whether a string is an NCName (Namespaces in XML 1.0, production
+ * NCName), with the name characters of XML 1.0 Fifth Edition, as
+ * castable as xs:NCName accepts it once whitespace is collapsed.
+ *
+ * @param str  the string, UTF-8
+ * @returns 1 or 0
+ */
+int
+xp3IsNCName(const xmlChar *str) {
+    return(isName(str, 1));
+}
+
 /* Whether a string is an NMTOKEN: one or more name characters */
 static int
 isNmtoken(const xmlChar *str) {

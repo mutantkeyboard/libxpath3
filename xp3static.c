@@ -27,7 +27,9 @@
  * fields). A constructor function call such as xs:integer($x) becomes
  * ($x cast as xs:integer?), which is how XPath 3.1, 3.14.4 defines it.
  * An expression that may cast a string to xs:QName also keeps a copy
- * of the statically known namespaces (saveNamespaces()).
+ * of the statically known namespaces (saveNamespaces()), and every
+ * expression a copy of the static base URI, if there is one
+ * (saveBaseUri()).
  *
  * The signatures of extension functions are resolved with the same
  * rules, once, when they are registered (xp3CompileSignature()).
@@ -1061,16 +1063,23 @@ isFoldable(xp3AstKind kind) {
  * is implemented, and is neither focus-dependent, context-dependent,
  * nondeterministic nor higher-order (F&O 3.1, 1.7.4). An extension
  * function is nondeterministic unless registered as deterministic. An
- * arrow to a function expression has no func.
+ * arrow to a function expression has no func. fn:trace is never
+ * folded (xp3FuncNeverFolded()).
  */
 static int
 foldableCall(const xp3AstNode *node) {
-    return((node->func != NULL) &&
-           !(node->func->flags & (XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT |
-                                  XP3_FUNC_NONDETERMINISTIC |
-                                  XP3_FUNC_HIGHER_ORDER)) &&
-           ((node->func->flags & XP3_FUNC_EXTENSION) ||
-            (xp3FuncImplementation(node->func) != NULL)));
+    const xp3FuncInfo *func = node->func;
+
+    if (func == NULL)
+        return(0);
+    if (func->flags & (XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT |
+                       XP3_FUNC_NONDETERMINISTIC | XP3_FUNC_HIGHER_ORDER))
+        return(0);
+    if (func->flags & XP3_FUNC_EXTENSION)
+        return(1);
+    if (xp3FuncNeverFolded(func))
+        return(0);
+    return(xp3FuncImplementation(func) != NULL);
 }
 
 /* Turn a node into a CONSTANT node holding a constant value */
@@ -1705,6 +1714,25 @@ saveNamespaces(xp3Analysis *st) {
     return(0);
 }
 
+/*
+ * Copy the static base URI, if the context has one, into the tree.
+ * fn:static-base-uri, fn:resolve-uri#1 and relative collation URIs
+ * read it from the expression while it is evaluated, never from the
+ * static context, as the namespaces of saveNamespaces().
+ */
+static int
+saveBaseUri(xp3Analysis *st, xp3Expr *expr) {
+    const xmlChar *uri;
+
+    if ((st->ctx == NULL) || (st->ctx->baseUri == NULL))
+        return(0);
+    uri = st->ctx->baseUri;
+    expr->baseUri = xp3AstStrndup(st->ast, uri, strlen((const char *) uri));
+    if (expr->baseUri == NULL)
+        return(staticNoMemory(st));
+    return(0);
+}
+
 /* Copy the declared variables in use into the tree. */
 static int
 saveVariables(xp3Analysis *st, xp3Expr *expr) {
@@ -1769,7 +1797,7 @@ xp3CompileLength(const xp3StaticContext *ctx, const xmlChar *expr,
     ret->level = st.level;
     ret->slotCount = st.slotCount;
     ret->namespaces = st.namespaces;
-    if (saveVariables(&st, ret) < 0) {
+    if ((saveVariables(&st, ret) < 0) || (saveBaseUri(&st, ret) < 0)) {
         xmlFree(ret);
         ret = NULL;
         goto done;

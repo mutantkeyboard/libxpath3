@@ -441,8 +441,9 @@ declareVariable(xp3StaticContext *ctx, xmlNodePtr node, const xmlChar *name) {
 
 /*
  * Apply what an environment declares for compiling: namespaces, where
- * the empty prefix sets the default element namespace, and the
- * variables of <param> and <source role="$name">.
+ * the empty prefix sets the default element namespace, the static base
+ * URI, where "#UNDEFINED" means none, and the variables of <param> and
+ * <source role="$name">.
  */
 static int
 applyEnvironment(xp3StaticContext *ctx, xmlNodePtr env) {
@@ -459,6 +460,12 @@ applyEnvironment(xp3StaticContext *ctx, xmlNodePtr env) {
             else
                 ret = xp3DeclareNamespace(ctx, prefix, uri);
             xmlFree(prefix);
+            xmlFree(uri);
+        } else if (isElement(cur, "static-base-uri")) {
+            xmlChar *uri = xmlGetProp(cur, BAD_CAST "uri");
+
+            if (!xmlStrEqual(uri, BAD_CAST "#UNDEFINED"))
+                ret = xp3SetBaseURI(ctx, uri);
             xmlFree(uri);
         } else if (isElement(cur, "param")) {
             xmlChar *name = xmlGetProp(cur, BAD_CAST "name");
@@ -691,11 +698,12 @@ applyDynamic(qt3Run *run, xmlNodePtr env, xp3DynamicContext *ctx) {
                 ret = QT3_NOT_JUDGED;
             xmlFree(uri);
         } else if (!isElement(cur, "namespace") &&
+                   !isElement(cur, "static-base-uri") &&
                    !isElement(cur, "description") &&
                    !isElement(cur, "created") &&
                    !isElement(cur, "modified")) {
             /* collection, resource, context-item, decimal-format,
-             * static-base-uri, schema */
+             * schema */
             ret = QT3_NOT_JUDGED;
         }
     }

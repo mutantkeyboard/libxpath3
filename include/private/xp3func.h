@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <libxml/uri.h>
 #include <libxml/xmlstring.h>
 
 #include <libxpath3/xpath3.h>
@@ -122,6 +123,9 @@ xp3FuncNamespaceUri(xp3FuncNamespace ns);
 size_t
 xp3FuncCount(void);
 
+int
+xp3FuncNeverFolded(const xp3FuncInfo *info);
+
 const xp3FuncInfo *
 xp3FuncAt(size_t index);
 
@@ -186,6 +190,12 @@ xp3FuncLevel(xp3FuncCall *call);
 
 xp3Clock *
 xp3FuncClock(xp3FuncCall *call);
+
+const xmlChar *
+xp3FuncBaseUri(xp3FuncCall *call);
+
+void
+xp3FuncTrace(xp3FuncCall *call, const xp3Value *value, const xmlChar *label);
 
 void
 xp3FuncBuilderInit(xp3FuncCall *call, xp3SeqBuilder *builder);
@@ -305,6 +315,9 @@ xp3Value *
 xp3FnError(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
+xp3FnTrace(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
 xp3FnPosition(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
@@ -330,6 +343,9 @@ xp3FnRemove(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnReverse(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnUnordered(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnSubsequence(xp3FuncCall *call, xp3Value **args, int count);
@@ -440,6 +456,16 @@ xp3FnIriToUri(xp3FuncCall *call, xp3Value **args, int count);
 xp3Value *
 xp3FnEscapeHtmlUri(xp3FuncCall *call, xp3Value **args, int count);
 
+xp3Value *
+xp3FnResolveUri(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnStaticBaseUri(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Parsing a URI reference with libxml2, in xp3fnstring.c */
+int
+xp3UriParse(const xmlChar *str, xmlURIPtr *uri);
+
 /* Implementations in xp3fnregex.c */
 xp3Value *
 xp3FnMatches(xp3FuncCall *call, xp3Value **args, int count);
@@ -495,6 +521,15 @@ xp3FnDocumentUri(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnGenerateId(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnNilled(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnId(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnIdref(xp3FuncCall *call, xp3Value **args, int count);
 
 /* The in-scope namespaces of an element, in xp3fnnode.c */
 int

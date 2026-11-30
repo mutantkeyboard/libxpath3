@@ -56,11 +56,15 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_BASE_URI_1] = xp3FnBaseUri,
     [XP3_FN_DOCUMENT_URI_0] = xp3FnDocumentUri,
     [XP3_FN_DOCUMENT_URI_1] = xp3FnDocumentUri,
-    /* Errors (3) */
+    [XP3_FN_NILLED_0] = xp3FnNilled,
+    [XP3_FN_NILLED_1] = xp3FnNilled,
+    /* Errors and tracing (3) */
     [XP3_FN_ERROR_0] = xp3FnError,
     [XP3_FN_ERROR_1] = xp3FnError,
     [XP3_FN_ERROR_2] = xp3FnError,
     [XP3_FN_ERROR_3] = xp3FnError,
+    [XP3_FN_TRACE_1] = xp3FnTrace,
+    [XP3_FN_TRACE_2] = xp3FnTrace,
     /* Numbers (4) */
     [XP3_FN_NUMBER_0] = xp3FnNumber,
     [XP3_FN_NUMBER_1] = xp3FnNumber,
@@ -127,6 +131,8 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_TOKENIZE_2] = xp3FnTokenizeRegex,
     [XP3_FN_TOKENIZE_3] = xp3FnTokenizeRegex,
     /* URIs (6) */
+    [XP3_FN_RESOLVE_URI_1] = xp3FnResolveUri,
+    [XP3_FN_RESOLVE_URI_2] = xp3FnResolveUri,
     [XP3_FN_ENCODE_FOR_URI_1] = xp3FnEncodeForUri,
     [XP3_FN_IRI_TO_URI_1] = xp3FnIriToUri,
     [XP3_FN_ESCAPE_HTML_URI_1] = xp3FnEscapeHtmlUri,
@@ -203,6 +209,7 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_INSERT_BEFORE_3] = xp3FnInsertBefore,
     [XP3_FN_REMOVE_2] = xp3FnRemove,
     [XP3_FN_REVERSE_1] = xp3FnReverse,
+    [XP3_FN_UNORDERED_1] = xp3FnUnordered,
     [XP3_FN_SUBSEQUENCE_2] = xp3FnSubsequence,
     [XP3_FN_SUBSEQUENCE_3] = xp3FnSubsequence,
     [XP3_FN_DISTINCT_VALUES_1] = xp3FnDistinctValues,
@@ -223,6 +230,12 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_MAX_1] = xp3FnMax,
     [XP3_FN_MAX_2] = xp3FnMax,
     /* Node identifiers (14.5) */
+    [XP3_FN_ID_1] = xp3FnId,
+    [XP3_FN_ID_2] = xp3FnId,
+    [XP3_FN_ELEMENT_WITH_ID_1] = xp3FnId,
+    [XP3_FN_ELEMENT_WITH_ID_2] = xp3FnId,
+    [XP3_FN_IDREF_1] = xp3FnIdref,
+    [XP3_FN_IDREF_2] = xp3FnIdref,
     [XP3_FN_GENERATE_ID_0] = xp3FnGenerateId,
     [XP3_FN_GENERATE_ID_1] = xp3FnGenerateId,
     /* Context functions (15) */
@@ -232,7 +245,8 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_CURRENT_DATE_0] = xp3FnCurrentDate,
     [XP3_FN_CURRENT_TIME_0] = xp3FnCurrentTime,
     [XP3_FN_IMPLICIT_TIMEZONE_0] = xp3FnImplicitTimezone,
-    [XP3_FN_DEFAULT_COLLATION_0] = xp3FnDefaultCollation
+    [XP3_FN_DEFAULT_COLLATION_0] = xp3FnDefaultCollation,
+    [XP3_FN_STATIC_BASE_URI_0] = xp3FnStaticBaseUri
 };
 
 /* Indexed by xp3FuncNamespace */
@@ -388,6 +402,31 @@ xp3FuncImpl
 xp3FuncImplementation(const xp3FuncInfo *info) {
     /* The ids are in the order of the table */
     return(xp3FuncImpls[info - xp3Functions]);
+}
+
+/* The id of a signature, or -1 for an extension function */
+static int
+signatureId(const xp3FuncInfo *info) {
+    if (info->flags & XP3_FUNC_EXTENSION)
+        return(-1);
+    /* The ids are in the order of the table */
+    return((int) (info - xp3Functions));
+}
+
+/**
+ * Whether calls of a function are never folded, although its
+ * properties would allow it: fn:trace, which F&O 3.1, 3.2.1 calls
+ * deterministic and context-independent, but whose trace function the
+ * application expects to be called on every evaluation.
+ *
+ * @param info  the signature
+ * @returns 1 or 0
+ */
+int
+xp3FuncNeverFolded(const xp3FuncInfo *info) {
+    int id = signatureId(info);
+
+    return((id == XP3_FN_TRACE_1) || (id == XP3_FN_TRACE_2));
 }
 
 /**

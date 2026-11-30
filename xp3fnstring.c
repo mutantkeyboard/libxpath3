@@ -45,8 +45,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <libxml/uri.h>
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
+#include <libxml/xmlversion.h>
 
 #include "private/xp3chars.h"
 #include "private/xp3decimal.h"
@@ -360,6 +362,9 @@ findString(xp3FuncCall *call, xp3Collation collation,
  * Collations
  */
 
+static int
+buildUri(const xmlChar *relative, const xmlChar *base, xmlChar **resolved);
+
 /*
  * Check the rest of a URI of the UCA family (F&O 3.1, 5.3.3) after its
  * path: nothing, or a query of keyword=value parameters separated by
@@ -410,40 +415,112 @@ ucaRejection(const xmlChar *rest) {
     return(NULL);
 }
 
-/**
- * Resolve the collation of a call (F&O 3.1, 5.3.5): the collation
- * argument, or the default collation (XP3_DEFAULT_COLLATION) if there
- * is none. A relative URI would be resolved against the
- * static base URI, which is absent, so it raises FOCH0002 as any URI
- * that isn't supported does.
- *
- * @param call       the call
- * @param uri        the collation argument, an xs:string; NULL for the
- *                   default collation
- * @param collation  set to the collation
- * @returns 0, or -1 after recording FOCH0002 or LIMIT
+/*
+ * The collation an absolute collation URI names. Returns 1 and sets
+ * *collation if it is supported, 0 and sets *rejection to why not, or
+ * -1 after recording LIMIT.
  */
-int
-xp3FuncCollation(xp3FuncCall *call, const xp3Value *uri,
-                 xp3Collation *collation) {
+static int
+namedCollation(xp3FuncCall *call, const xmlChar *name,
+               xp3Collation *collation, const char **rejection) {
     static const size_t ucaLen = sizeof(XP3_COLLATION_URI_UCA) - 1;
-    const char *rejection = "it is not supported";
-    const xmlChar *name;
 
-    *collation = XP3_COLLATION_CODEPOINT;
-    name = (uri != NULL) ? xp3FuncString(uri) : BAD_CAST XP3_DEFAULT_COLLATION;
-    if (xmlStrEqual(name, BAD_CAST XP3_COLLATION_URI_CODEPOINT))
-        return(0);
+    *rejection = "it is not supported";
+    if (xmlStrEqual(name, BAD_CAST XP3_COLLATION_URI_CODEPOINT)) {
+        *collation = XP3_COLLATION_CODEPOINT;
+        return(1);
+    }
     if (xmlStrEqual(name, BAD_CAST XP3_COLLATION_URI_HTML_ASCII)) {
         *collation = XP3_COLLATION_HTML_ASCII;
-        return(0);
+        return(1);
     }
     if (strncmp((const char *) name, XP3_COLLATION_URI_UCA, ucaLen) == 0) {
         /* Only a UCA query is read whole */
         if (xp3FuncBytes(call, strlen((const char *) name)) < 0)
             return(-1);
-        rejection = ucaRejection(name + ucaLen);
-        if (rejection == NULL)
+        *rejection = ucaRejection(name + ucaLen);
+        if (*rejection == NULL) {
+            *collation = XP3_COLLATION_CODEPOINT;
+            return(1);
+        }
+    }
+    return(0);
+}
+
+/*
+ * A relative collation URI resolved against the static base URI, as
+ * fn:resolve-uri#1 resolves it. Sets *resolved to it, to be freed, or
+ * to NULL if the URI is absolute, isn't a URI reference, or there is
+ * no static base URI to resolve it against. Returns 0, or -1 after
+ * recording NO_MEMORY.
+ */
+static int
+resolveCollationUri(xp3FuncCall *call, const xmlChar *name,
+                    xmlChar **resolved) {
+    const xmlChar *base = xp3FuncBaseUri(call);
+    xmlURIPtr parsed;
+    int relative;
+    int ret;
+
+    *resolved = NULL;
+    if (base == NULL)
+        return(0);
+    ret = xp3UriParse(name, &parsed);
+    if (ret < 0) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    if (ret > 0)
+        return(0);
+    relative = (parsed->scheme == NULL);
+    xmlFreeURI(parsed);
+    if (!relative)
+        return(0);
+    ret = buildUri(name, base, resolved);
+    if (ret < 0) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    return(0);
+}
+
+/**
+ * Resolve the collation of a call (F&O 3.1, 5.3.5): the collation
+ * argument, or the default collation (XP3_DEFAULT_COLLATION) if there
+ * is none. A relative URI is resolved against the static base URI;
+ * without one it raises FOCH0002, as any URI that isn't supported
+ * does.
+ *
+ * @param call       the call
+ * @param uri        the collation argument, an xs:string; NULL for the
+ *                   default collation
+ * @param collation  set to the collation
+ * @returns 0, or -1 after recording FOCH0002, LIMIT or NO_MEMORY
+ */
+int
+xp3FuncCollation(xp3FuncCall *call, const xp3Value *uri,
+                 xp3Collation *collation) {
+    const char *rejection;
+    const xmlChar *name;
+    xmlChar *resolved;
+    int ret;
+
+    *collation = XP3_COLLATION_CODEPOINT;
+    name = (uri != NULL) ? xp3FuncString(uri) : BAD_CAST XP3_DEFAULT_COLLATION;
+    ret = namedCollation(call, name, collation, &rejection);
+    if (ret < 0)
+        return(-1);
+    if (ret > 0)
+        return(0);
+
+    if (resolveCollationUri(call, name, &resolved) < 0)
+        return(-1);
+    if (resolved != NULL) {
+        ret = namedCollation(call, resolved, collation, &rejection);
+        xmlFree(resolved);
+        if (ret < 0)
+            return(-1);
+        if (ret > 0)
             return(0);
     }
     xp3FuncError(call, XP3_ERR_FOCH0002, "the collation \"%.100s\" is not "
@@ -1722,4 +1799,221 @@ xp3FnEscapeHtmlUri(xp3FuncCall *call, xp3Value **args, int count) {
     (void) count;
     return(escapeUri(call, args[0], XP3_URI_PRINTABLE,
                      "fn:escape-html-uri"));
+}
+
+/*
+ * Resolving URIs
+ *
+ * fn:resolve-uri goes through libxml2's URI parser and xmlBuildURI(),
+ * so it accepts what libxml2 accepts: URI references as RFC 3986
+ * writes them. An IRI with characters outside ASCII, or a LEIRI with
+ * spaces, is FORG0002, and the result is what libxml2 builds, also
+ * where that differs from RFC 3986, 5.2 (doc/DESIGN.md 6.3).
+ */
+
+/**
+ * Parse a URI reference (RFC 3986) with libxml2. Only
+ * xmlParseURISafe(), from libxml2 2.13 on, tells a failed allocation
+ * from an invalid reference; with an older libxml2 both are 1.
+ *
+ * @param str  the string
+ * @param uri  set to the parsed URI, to be freed with xmlFreeURI(), or
+ *             to NULL on failure
+ * @returns 0, 1 if the string is not a URI reference, or -1 if memory
+ *          ran out
+ */
+int
+xp3UriParse(const xmlChar *str, xmlURIPtr *uri) {
+#if LIBXML_VERSION >= 21300
+    return(xmlParseURISafe((const char *) str, uri));
+#else
+    *uri = xmlParseURI((const char *) str);
+    if (*uri == NULL)
+        return(1);
+    return(0);
+#endif
+}
+
+/*
+ * Resolve a relative reference against a base with libxml2, both
+ * checked before. Sets *resolved to the result, to be freed. Returns
+ * 0, 1 if libxml2 failed for another reason, or -1 if memory ran out.
+ * xmlBuildURI() before 2.13 returns NULL for any failure, which can
+ * only be the allocation here.
+ */
+static int
+buildUri(const xmlChar *relative, const xmlChar *base, xmlChar **resolved) {
+#if LIBXML_VERSION >= 21300
+    return(xmlBuildURISafe(relative, base, resolved));
+#else
+    *resolved = xmlBuildURI(relative, base);
+    if (*resolved == NULL)
+        return(-1);
+    return(0);
+#endif
+}
+
+/* A URI as the result, an xs:anyURI checked against the byte limit of
+ * a fold and counted as made */
+static xp3Value *
+anyUriResult(xp3FuncCall *call, const xmlChar *uri) {
+    size_t len = strlen((const char *) uri);
+
+    if (xp3FuncStringFits(call, len) < 0)
+        return(NULL);
+    if (xp3FuncBytes(call, len) < 0)
+        return(NULL);
+    return(xp3FuncAtomic(call, xp3AtomicNewString(XP3_TYPE_ANY_URI, uri,
+                                                  len)));
+}
+
+/* Whether the part after the scheme of a URI starts with "/": an
+ * authority or an absolute path, which hierarchical URIs have */
+static int
+isHierarchical(const xmlChar *uri, const char *scheme) {
+    size_t afterColon = strlen(scheme) + 1;
+
+    return(uri[afterColon] == '/');
+}
+
+/*
+ * Check the base URI of fn:resolve-uri (F&O 3.1, 6.1): libxml2 parses
+ * it, it has a scheme, it is hierarchical and it has no fragment
+ * identifier. Returns 0, or -1 after recording FORG0002 or NO_MEMORY.
+ */
+static int
+checkBaseUri(xp3FuncCall *call, const xmlChar *base) {
+    const char *problem = NULL;
+    xmlURIPtr parsed;
+    int ret = xp3UriParse(base, &parsed);
+
+    if (ret < 0) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    if (ret > 0)
+        problem = "is not a valid URI";
+    else if (parsed->scheme == NULL)
+        problem = "is not absolute";
+    else if (parsed->fragment != NULL)
+        problem = "has a fragment identifier";
+    else if (!isHierarchical(base, parsed->scheme))
+        problem = "is not hierarchical";
+    xmlFreeURI(parsed);
+    if (problem == NULL)
+        return(0);
+    xp3FuncError(call, XP3_ERR_FORG0002, "the base URI \"%.40s\" of "
+                 "fn:resolve-uri %s", (const char *) base, problem);
+    return(-1);
+}
+
+/*
+ * Whether a reference that libxml2 parses is absolute: it has a scheme.
+ * Returns 1, 0, or -1 after recording FORG0002 for a string that is
+ * not a URI reference, or NO_MEMORY.
+ */
+static int
+isAbsoluteReference(xp3FuncCall *call, const xmlChar *relative) {
+    xmlURIPtr parsed;
+    int absolute;
+    int ret = xp3UriParse(relative, &parsed);
+
+    if (ret < 0) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    if (ret > 0) {
+        xp3FuncError(call, XP3_ERR_FORG0002, "\"%.40s\" is not a valid "
+                     "URI reference", (const char *) relative);
+        return(-1);
+    }
+    absolute = (parsed->scheme != NULL);
+    xmlFreeURI(parsed);
+    return(absolute);
+}
+
+/**
+ * fn:resolve-uri#1 and #2 (F&O 3.1, 6.1): a relative reference resolved
+ * against a base URI, the static base URI for #1, with libxml2's
+ * xmlBuildURI(). The empty sequence gives the empty sequence, and an
+ * absolute reference is returned unchanged, whatever the base. Errors:
+ * FORG0002 for a reference libxml2 can't parse, and for a base that it
+ * can't parse, that has no scheme, that is not hierarchical or that
+ * has a fragment identifier; FONS0005 for #1 without a static base URI.
+ *
+ * @param call   the call
+ * @param args   $relative (xs:string?) and $base (xs:string)
+ * @param count  1 or 2
+ * @returns an xs:anyURI or the empty sequence, or NULL on error
+ */
+xp3Value *
+xp3FnResolveUri(xp3FuncCall *call, xp3Value **args, int count) {
+    const xmlChar *relative;
+    const xmlChar *base;
+    xmlChar *resolved;
+    xp3Value *result;
+    int ret;
+
+    if (xp3ValueCount(args[0]) == 0)
+        return(xp3ValueEmpty());
+    relative = xp3FuncString(args[0]);
+    if (xp3FuncBytes(call, strlen((const char *) relative)) < 0)
+        return(NULL);
+    ret = isAbsoluteReference(call, relative);
+    if (ret < 0)
+        return(NULL);
+    if (ret > 0)
+        return(anyUriResult(call, relative));
+
+    if (count == 2) {
+        base = xp3FuncString(args[1]);
+    } else {
+        base = xp3FuncBaseUri(call);
+        if (base == NULL) {
+            xp3FuncError(call, XP3_ERR_FONS0005, "there is no static base "
+                         "URI to resolve \"%.40s\" against",
+                         (const char *) relative);
+            return(NULL);
+        }
+    }
+    if (xp3FuncBytes(call, strlen((const char *) base)) < 0)
+        return(NULL);
+    if (checkBaseUri(call, base) < 0)
+        return(NULL);
+
+    ret = buildUri(relative, base, &resolved);
+    if (ret < 0) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(NULL);
+    }
+    if (ret > 0) {
+        xp3FuncError(call, XP3_ERR_FORG0009, "\"%.40s\" can't be resolved "
+                     "against \"%.40s\"", (const char *) relative,
+                     (const char *) base);
+        return(NULL);
+    }
+    result = anyUriResult(call, resolved);
+    xmlFree(resolved);
+    return(result);
+}
+
+/**
+ * fn:static-base-uri#0 (F&O 3.1, 15.9): the static base URI, as
+ * xp3SetBaseURI() set it on the static context the expression was
+ * compiled with, or the empty sequence if it has none.
+ *
+ * @param call   the call
+ * @param args   none
+ * @param count  0
+ * @returns an xs:anyURI or the empty sequence, or NULL on error
+ */
+xp3Value *
+xp3FnStaticBaseUri(xp3FuncCall *call, xp3Value **args, int count) {
+    const xmlChar *base = xp3FuncBaseUri(call);
+
+    (void) args;
+    (void) count;
+    if (base == NULL)
+        return(xp3ValueEmpty());
+    return(anyUriResult(call, base));
 }
