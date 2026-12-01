@@ -54,6 +54,9 @@ struct _xp3DynamicContext {
                                  * the system clock; NULL for it */
     xp3TraceFunc traceFunc;     /* called by fn:trace, or NULL */
     void *traceData;            /* passed to traceFunc */
+    xp3DocumentResolver docResolver; /* called by fn:doc and
+                                 * fn:doc-available, or NULL */
+    void *docResolverData;      /* passed to docResolver */
 };
 
 xp3ErrCode

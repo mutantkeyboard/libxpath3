@@ -80,6 +80,8 @@ typedef enum
     XP3_ERR_FOCH0002,  /* unsupported collation */
     XP3_ERR_FOCH0003,  /* unsupported normalization form */
     XP3_ERR_FODC0001,  /* fn:id or fn:idref outside a document */
+    XP3_ERR_FODC0002,  /* no document or collection for a URI */
+    XP3_ERR_FODC0005,  /* the argument of fn:doc is not a URI */
     XP3_ERR_FODT0001,  /* overflow in date or time arithmetic */
     XP3_ERR_FODT0002,  /* overflow in duration arithmetic */
     XP3_ERR_FODT0003,  /* invalid timezone value */

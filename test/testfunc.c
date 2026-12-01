@@ -444,6 +444,13 @@ testImplementations(void) {
         { "current-date", 0, XP3_FUNC_CONTEXT },
         { "current-time", 0, XP3_FUNC_CONTEXT },
         { "implicit-timezone", 0, XP3_FUNC_CONTEXT },
+        /* Never folded: they ask the resolver of the evaluation */
+        { "doc", 1, XP3_FUNC_CONTEXT },
+        { "doc-available", 1, XP3_FUNC_CONTEXT },
+        { "collection", 0, XP3_FUNC_CONTEXT },
+        { "collection", 1, XP3_FUNC_CONTEXT },
+        { "uri-collection", 0, XP3_FUNC_CONTEXT },
+        { "uri-collection", 1, XP3_FUNC_CONTEXT },
         { "error", 0, XP3_FUNC_NONDETERMINISTIC },
         { "error", 1, XP3_FUNC_NONDETERMINISTIC },
         { "error", 2, XP3_FUNC_NONDETERMINISTIC },

@@ -10,7 +10,7 @@ Seven tutorials for C programmers who know libxml2 and XPath 1.0 and want to emb
 | 4 | [Strings and regular expressions](04-strings-regex.md): Unicode, case, whitespace, patterns and flags | [`04-strings-regex.c`](../../examples/04-strings-regex.c) | [`contacts.xml`](../../examples/data/contacts.xml) |
 | 5 | [Dates, times and durations](05-dates-times.md): timezones, month arithmetic, a fixed clock | [`05-dates-times.c`](../../examples/05-dates-times.c) | [`timetable.xml`](../../examples/data/timetable.xml) |
 | 6 | [Extension functions](06-extension-functions.md): C functions with signatures, errors, folding, user data | [`06-extension-functions.c`](../../examples/06-extension-functions.c) | [`inventory.xml`](../../examples/data/inventory.xml) |
-| 7 | [Untrusted expressions](07-untrusted-expressions.md): limits, error codes, XPath 2.0 only, a checklist | [`07-untrusted-expressions.c`](../../examples/07-untrusted-expressions.c) | [`library.xml`](../../examples/data/library.xml) |
+| 7 | [Untrusted expressions](07-untrusted-expressions.md): limits, error codes, a document resolver, XPath 2.0 only, a checklist | [`07-untrusted-expressions.c`](../../examples/07-untrusted-expressions.c) | [`library.xml`](../../examples/data/library.xml), [`loans.xml`](../../examples/data/loans.xml) |
 
 Read them in order: each page assumes the API of the ones before it. From tutorial 2 on, the programs share a few helpers for reading documents and printing results, in [`examples/common.c`](../../examples/common.c).
 

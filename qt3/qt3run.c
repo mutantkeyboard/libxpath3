@@ -23,6 +23,13 @@
  * again. A test that passes one way and fails the other is a "fold
  * mismatch", a bug in the optimizer, which always fails the run.
  *
+ * The static base URI of a test is the file: URI of the file that
+ * holds its expression, as the catalog documents it, unless its
+ * environment declares one. fn:doc gets documents from a resolver that
+ * serves the sources of the environment that have a uri attribute, and
+ * the files below the directory of the catalog by their file: URIs,
+ * and nothing else.
+ *
  * Usage: qt3run [-e [-c]] [-s XP20|XP30|XP31] [-t PREFIX] [-k FILE] [-v]
  *               CATALOG
  *
@@ -32,6 +39,11 @@
  * Author: Antonio Nešić <nesic.antonio@gmail.com>
  */
 
+/* realpath() is POSIX, not C99 */
+#ifndef _WIN32
+  #define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +51,7 @@
 #include <libxml/hash.h>
 #include <libxml/parser.h>
 #include <libxml/tree.h>
+#include <libxml/uri.h>
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
@@ -64,7 +77,10 @@ typedef struct {
     int compare;                /* also evaluate without optimizing */
     xmlNodePtr catalogRoot;     /* for environments shared by test sets */
     xmlHashTable *known;        /* "set/case" of known failures */
-    xmlHashTable *docs;         /* source documents by path */
+    xmlHashTable *docs;         /* source documents by canonical
+                                 * path */
+    char *root;                 /* the canonical directory of the
+                                 * catalog, ending in a separator */
 
     int passed;
     int failed;                 /* not in the known failures */
@@ -84,6 +100,7 @@ typedef enum {
 
 /* The evaluation of one test case */
 typedef struct {
+    qt3Run *run;
     xmlNodePtr env;             /* its environment, or NULL */
     const char *setPath;        /* its test set file */
     xp3DynamicContext *ctx;
@@ -116,6 +133,8 @@ static const struct {
     { "feature", "fn-transform-XSLT30" },
     /* No network access */
     { "feature", "remote_http" },
+    /* No collections (DESIGN.md, section 6.3) */
+    { "feature", "directory-as-collection-uri" },
     /* Names follow XML 1.0 Fifth Edition (xp3chars.c) */
     { "xml-version", "1.1" },
     { "xml-version", "1.0:4-" },
@@ -349,6 +368,51 @@ resolvePath(const char *base, const char *name) {
     return(ret);
 }
 
+/*
+ * The absolute path of a file without "." and ".." segments, to be
+ * freed with free(), or NULL if it can't be found. Outside Windows,
+ * symbolic links are resolved too.
+ */
+static char *
+canonicalPath(const char *path) {
+#ifdef _WIN32
+    return(_fullpath(NULL, path, 0));
+#else
+    return(realpath(path, NULL));
+#endif
+}
+
+/*
+ * The file: URI of a file, to be freed with xmlFree(), or NULL if the
+ * file can't be found or memory ran out.
+ */
+static xmlChar *
+fileUri(const char *path) {
+    char *canonical = canonicalPath(path);
+    xmlChar *escaped;
+    xmlChar *uri;
+    char *cur;
+
+    if (canonical == NULL)
+        return(NULL);
+    for (cur = canonical; *cur != 0; cur++) {
+        if (*cur == '\\')
+            *cur = '/';
+    }
+    escaped = xmlURIEscapeStr(BAD_CAST canonical, BAD_CAST "/");
+    free(canonical);
+    if (escaped == NULL)
+        return(NULL);
+    /* A Windows path starts with its drive */
+    if (escaped[0] == '/')
+        uri = xmlStrdup(BAD_CAST "file://");
+    else
+        uri = xmlStrdup(BAD_CAST "file:///");
+    uri = xmlStrcat(uri, escaped);
+    xmlFree(escaped);
+    return(uri);
+}
+
 /* Read a whole file. Returns NULL on failure. */
 static xmlChar *
 readFile(const char *path, size_t *len) {
@@ -464,7 +528,9 @@ applyEnvironment(xp3StaticContext *ctx, xmlNodePtr env) {
         } else if (isElement(cur, "static-base-uri")) {
             xmlChar *uri = xmlGetProp(cur, BAD_CAST "uri");
 
-            if (!xmlStrEqual(uri, BAD_CAST "#UNDEFINED"))
+            if (xmlStrEqual(uri, BAD_CAST "#UNDEFINED"))
+                ret = xp3SetBaseURI(ctx, NULL);
+            else
                 ret = xp3SetBaseURI(ctx, uri);
             xmlFree(uri);
         } else if (isElement(cur, "param")) {
@@ -531,15 +597,18 @@ testEnvironment(const qt3Run *run, xmlNodePtr setRoot, xmlNodePtr testCase) {
 }
 
 /*
- * A static context with a language level and the declarations of an
- * environment, which may be NULL. Returns NULL on failure.
+ * A static context with a language level, a default static base URI,
+ * which may be NULL, and the declarations of an environment, which may
+ * be NULL too and may replace the static base URI. Returns NULL on
+ * failure.
  */
 static xp3StaticContext *
-envContext(int level, xmlNodePtr env) {
+envContext(int level, xmlNodePtr env, const xmlChar *base) {
     xp3StaticContext *ctx = xp3NewStaticContext();
 
     if ((ctx == NULL) ||
         (xp3SetStaticContextLanguageLevel(ctx, (xp3LanguageLevel) level) < 0)
+        || (xp3SetBaseURI(ctx, base) < 0)
         || ((env != NULL) && (applyEnvironment(ctx, env) < 0))) {
         xp3FreeStaticContext(ctx);
         return(NULL);
@@ -557,26 +626,132 @@ freeDoc(void *payload, const xmlChar *name) {
     xmlFreeDoc((xmlDocPtr) payload);
 }
 
-/* A source document, parsed once per run as libxslt parses documents */
+/*
+ * A source document, parsed once per run as libxslt parses documents,
+ * from its canonical path, so that a file is one document however its
+ * path is written. Only files below the directory of the catalog are
+ * read. NULL if the file can't be found, is outside, or isn't
+ * well-formed; the parser's messages are left out, since fn:doc tests
+ * read such files on purpose.
+ */
 static xmlDocPtr
 loadSource(qt3Run *run, const char *path) {
-    xmlDocPtr doc;
+    char *canonical = canonicalPath(path);
+    xmlDocPtr doc = NULL;
 
+    if ((canonical == NULL) ||
+        (strncmp(canonical, run->root, strlen(run->root)) != 0))
+        goto done;
     if (run->docs == NULL) {
         run->docs = xmlHashCreate(0);
         if (run->docs == NULL)
-            return(NULL);
+            goto done;
     }
-    doc = xmlHashLookup(run->docs, BAD_CAST path);
+    doc = xmlHashLookup(run->docs, BAD_CAST canonical);
     if (doc != NULL)
-        return(doc);
-    doc = xmlReadFile(path, NULL, XML_PARSE_NOENT | XML_PARSE_DTDLOAD |
-                                  XML_PARSE_DTDATTR | XML_PARSE_NONET);
+        goto done;
+    doc = xmlReadFile(canonical, NULL, XML_PARSE_NOENT | XML_PARSE_DTDLOAD |
+                                       XML_PARSE_DTDATTR | XML_PARSE_NONET |
+                                       XML_PARSE_NOERROR |
+                                       XML_PARSE_NOWARNING);
     if ((doc != NULL) &&
-        (xmlHashAddEntry(run->docs, BAD_CAST path, doc) < 0)) {
+        (xmlHashAddEntry(run->docs, BAD_CAST canonical, doc) < 0)) {
         xmlFreeDoc(doc);
-        return(NULL);
+        doc = NULL;
     }
+
+done:
+    free(canonical);
+    return(doc);
+}
+
+/*
+ * The file of the source of an environment whose uri attribute, resolved
+ * against the file the environment is in, is the URI, or NULL. Sources
+ * that need a schema are left out.
+ */
+static char *
+environmentSource(const qt3Eval *ev, const xmlChar *uri) {
+    xmlChar *base;
+    xmlNodePtr cur;
+    char *path = NULL;
+
+    if (ev->env == NULL)
+        return(NULL);
+    base = fileUri((const char *) ev->env->doc->URL);
+    if (base == NULL)
+        return(NULL);
+    for (cur = ev->env->children; (cur != NULL) && (path == NULL);
+         cur = cur->next) {
+        xmlChar *sourceUri;
+        xmlChar *file;
+        xmlChar *validation;
+        xmlChar *resolved = NULL;
+
+        if (!isElement(cur, "source"))
+            continue;
+        sourceUri = xmlGetProp(cur, BAD_CAST "uri");
+        file = xmlGetProp(cur, BAD_CAST "file");
+        validation = xmlGetProp(cur, BAD_CAST "validation");
+        if ((sourceUri != NULL) && (file != NULL) &&
+            ((validation == NULL) ||
+             xmlStrEqual(validation, BAD_CAST "skip")))
+            resolved = xmlBuildURI(sourceUri, base);
+        if (xmlStrEqual(resolved, uri))
+            path = resolvePath((const char *) cur->doc->URL,
+                               (const char *) file);
+        xmlFree(resolved);
+        xmlFree(sourceUri);
+        xmlFree(file);
+        xmlFree(validation);
+    }
+    xmlFree(base);
+    return(path);
+}
+
+/* The path of a file: URI without a query or fragment, to be freed
+ * with xmlFree(), or NULL for any other URI */
+static char *
+filePath(const xmlChar *uri) {
+    xmlURIPtr parsed = xmlParseURI((const char *) uri);
+    char *path = NULL;
+    int local;
+
+    if (parsed == NULL)
+        return(NULL);
+    local = (parsed->server == NULL) || (parsed->server[0] == 0) ||
+            (strcmp(parsed->server, "localhost") == 0);
+    if ((parsed->scheme != NULL) && (strcmp(parsed->scheme, "file") == 0) &&
+        local && (parsed->path != NULL) && (parsed->query == NULL) &&
+        (parsed->fragment == NULL))
+        path = (char *) xmlStrdup(BAD_CAST parsed->path);
+    xmlFreeURI(parsed);
+    return(path);
+}
+
+/*
+ * The document resolver of a test: a source of its environment with
+ * that URI, or a file below the directory of the catalog by its file:
+ * URI. Anything else, and a file that isn't well-formed, has no
+ * document.
+ */
+static xmlDocPtr
+resolveDocument(const xmlChar *uri, void *userData) {
+    qt3Eval *ev = userData;
+    xmlDocPtr doc = NULL;
+    char *source;
+    char *path;
+
+    source = environmentSource(ev, uri);
+    if (source != NULL) {
+        doc = loadSource(ev->run, source);
+        free(source);
+        return(doc);
+    }
+    path = filePath(uri);
+    if (path != NULL)
+        doc = loadSource(ev->run, path);
+    xmlFree(path);
     return(doc);
 }
 
@@ -613,11 +788,17 @@ applySource(qt3Run *run, xp3DynamicContext *ctx, xmlNodePtr source) {
     char *path = NULL;
     xmlDocPtr doc;
 
-    /* Sources without a role are for fn:doc(), and typed ones need a
-     * schema */
-    if ((role == NULL) || (file == NULL) ||
+    /* Typed sources need a schema */
+    if ((file == NULL) ||
         ((validation != NULL) && !xmlStrEqual(validation, BAD_CAST "skip")))
         goto done;
+    /* Without a role, a source is only for fn:doc(): the resolver of
+     * the test serves it if it has a uri */
+    if (role == NULL) {
+        if (xmlHasProp(source, BAD_CAST "uri") != NULL)
+            ret = QT3_PASS;
+        goto done;
+    }
     path = resolvePath((const char *) source->doc->URL, (const char *) file);
     doc = (path != NULL) ? loadSource(run, path) : NULL;
     if (doc == NULL) {
@@ -655,7 +836,7 @@ applyParam(xmlNodePtr env, xp3DynamicContext *ctx, xmlNodePtr param) {
 
     if ((name == NULL) || (select == NULL))
         goto done;
-    sctx = envContext(XP3_XPATH_31, env);
+    sctx = envContext(XP3_XPATH_31, env, NULL);
     if (sctx != NULL)
         expr = xp3Compile(sctx, select, NULL);
     if (expr != NULL)
@@ -958,7 +1139,7 @@ assertExpression(const qt3Eval *ev, const char *before,
                  xmlNodePtr assertion, const char *after) {
     xmlChar *body = xmlNodeGetContent(assertion);
     xmlChar *text = xmlStrdup(BAD_CAST before);
-    xp3StaticContext *sctx = envContext(XP3_XPATH_31, ev->env);
+    xp3StaticContext *sctx = envContext(XP3_XPATH_31, ev->env, NULL);
     qt3Outcome ret = QT3_FAIL;
     xp3Error *err = NULL;
     xp3Expr *expr = NULL;
@@ -1108,6 +1289,8 @@ evaluateTest(qt3Run *run, xp3Expr *compiled, xmlNodePtr expected,
     ev->ctx = xp3NewDynamicContext();
     if (ev->ctx == NULL)
         return(QT3_FAIL);
+    if (xp3SetDocumentResolver(ev->ctx, resolveDocument, ev) < 0)
+        return(QT3_FAIL);
     if (ev->env != NULL) {
         ret = applyDynamic(run, ev->env, ev->ctx);
         if (ret != QT3_PASS)
@@ -1141,6 +1324,7 @@ compareUnoptimized(qt3Run *run, const char *id, xp3StaticContext *ctx,
     xp3Expr *compiled;
 
     memset(&plain, 0, sizeof(plain));
+    plain.run = optimized->run;
     plain.env = optimized->env;
     plain.setPath = optimized->setPath;
     ctx->noOptimize = 1;
@@ -1195,6 +1379,7 @@ runTestCase(qt3Run *run, const char *setName, const char *setPath,
     xmlChar *name = xmlGetProp(testCase, BAD_CAST "name");
     xmlChar *file;
     xmlChar *expr = NULL;
+    xmlChar *base = NULL;
     size_t len = 0;
     char id[512];
     xp3Error *err = NULL;
@@ -1209,6 +1394,7 @@ runTestCase(qt3Run *run, const char *setName, const char *setPath,
              name ? (const char *) name : "?");
     xmlFree(name);
     memset(&ev, 0, sizeof(ev));
+    ev.run = run;
     ev.setPath = setPath;
 
     if ((test == NULL) || (result == NULL)) {
@@ -1216,18 +1402,22 @@ runTestCase(qt3Run *run, const char *setName, const char *setPath,
         run->failed++;
         return;
     }
+    /* The default static base URI is the file of the expression */
     file = xmlGetProp(test, BAD_CAST "file");
     if (file != NULL) {
         char *path = resolvePath(setPath, (const char *) file);
 
-        if (path != NULL)
+        if (path != NULL) {
             expr = readFile(path, &len);
+            base = fileUri(path);
+        }
         free(path);
         xmlFree(file);
     } else {
         expr = xmlNodeGetContent(test);
         if (expr != NULL)
             len = (size_t) xmlStrlen(expr);
+        base = fileUri(setPath);
     }
     if (expr == NULL) {
         printf("ERROR %s: cannot read the expression\n", id);
@@ -1236,7 +1426,8 @@ runTestCase(qt3Run *run, const char *setName, const char *setPath,
     }
 
     ev.env = testEnvironment(run, setRoot, testCase);
-    ctx = envContext(run->level, ev.env);
+    ctx = envContext(run->level, ev.env, base);
+    xmlFree(base);
     if (ctx == NULL) {
         printf("ERROR %s: cannot set up the environment\n", id);
         run->failed++;
@@ -1419,6 +1610,7 @@ main(int argc, char **argv) {
     qt3Run run;
     const char *catalogPath = NULL;
     const char *knownPath = NULL;
+    char *catalogFile;
     xmlDocPtr catalog;
     xmlNodePtr cur;
     int status = 0;
@@ -1460,6 +1652,14 @@ main(int argc, char **argv) {
     xmlInitParser();
     if ((knownPath != NULL) && (loadKnown(&run, knownPath) < 0))
         return(2);
+    catalogFile = canonicalPath(catalogPath);
+    if (catalogFile != NULL)
+        run.root = resolvePath(catalogFile, "");
+    free(catalogFile);
+    if (run.root == NULL) {
+        fprintf(stderr, "qt3run: cannot find %s\n", catalogPath);
+        return(2);
+    }
     catalog = xmlReadFile(catalogPath, NULL, XML_PARSE_NONET);
     if (catalog == NULL) {
         fprintf(stderr, "qt3run: cannot read %s\n", catalogPath);
@@ -1500,5 +1700,6 @@ main(int argc, char **argv) {
     xmlFreeDoc(catalog);
     xmlHashFree(run.known, NULL);
     xmlHashFree(run.docs, freeDoc);
+    free(run.root);
     return(status);
 }

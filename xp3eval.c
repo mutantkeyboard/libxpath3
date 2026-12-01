@@ -334,6 +334,29 @@ xp3SetTraceFunc(xp3DynamicContext *ctx, xp3TraceFunc func, void *userData) {
     return(0);
 }
 
+/**
+ * Set the document resolver. Without one, fn:doc raises FODC0002 and
+ * fn:doc-available returns false for every URI. fn:doc and
+ * fn:doc-available are never evaluated while compiling, and an
+ * evaluation calls the resolver at most once per absolute URI, at most
+ * XP3_MAX_DOC_URIS times; each call counts as steps against
+ * xp3SetMaxSteps().
+ *
+ * @param ctx       the dynamic context
+ * @param resolver  the resolver, or NULL for none
+ * @param userData  passed to the resolver
+ * @returns 0, or -1 if ctx is NULL
+ */
+int
+xp3SetDocumentResolver(xp3DynamicContext *ctx, xp3DocumentResolver resolver,
+                       void *userData) {
+    if (ctx == NULL)
+        return(-1);
+    ctx->docResolver = resolver;
+    ctx->docResolverData = userData;
+    return(0);
+}
+
 /*
  * Evaluation state
  */
@@ -352,6 +375,7 @@ typedef struct {
     xp3Focus focus;
     xp3DocOrder *order;         /* created when first needed */
     xp3RegexCache *regexes;     /* created when first needed */
+    xp3DocCache *docs;          /* created when first needed */
     size_t maxItems;
     xp3LanguageLevel level;
     const xp3StaticNamespaces *namespaces; /* of the expression, for
@@ -360,6 +384,9 @@ typedef struct {
                                  * keeps, or NULL */
     xp3TraceFunc traceFunc;     /* of the dynamic context, or NULL */
     void *traceData;
+    xp3DocumentResolver docResolver; /* of the dynamic context, or
+                                 * NULL */
+    void *docResolverData;
     uint64_t operations;        /* steps taken so far */
     uint64_t maxOperations;     /* 0 for no limit */
     size_t maxBytes;            /* folding only: most bytes of a value,
@@ -3575,6 +3602,35 @@ xp3FuncRegexCache(xp3FuncCall *call) {
 }
 
 /**
+ * Get the documents of the evaluation, the table that keeps fn:doc
+ * stable (xp3fndoc.c), created when first needed and freed with the
+ * evaluation, as the cache of regular expressions is. Without a
+ * resolver in the dynamic context there is no table, and while
+ * folding there is no resolver.
+ *
+ * @param call   the call
+ * @param cache  set to the table, or to NULL if there is no resolver
+ * @returns 0, or -1 after recording NO_MEMORY
+ */
+int
+xp3FuncDocCache(xp3FuncCall *call, xp3DocCache **cache) {
+    xp3Eval *ev = call->ev;
+
+    *cache = NULL;
+    if (ev->docResolver == NULL)
+        return(0);
+    if (ev->docs == NULL) {
+        ev->docs = xp3DocCacheNew(ev->docResolver, ev->docResolverData);
+        if (ev->docs == NULL) {
+            evalNoMemory(ev);
+            return(-1);
+        }
+    }
+    *cache = ev->docs;
+    return(0);
+}
+
+/**
  * Finish a sequence being built.
  *
  * @param call     the call
@@ -3854,6 +3910,8 @@ evalSetup(xp3Eval *ev, const xp3Expr *expr, const xp3DynamicContext *ctx) {
     if (ctx != NULL) {
         ev->traceFunc = ctx->traceFunc;
         ev->traceData = ctx->traceData;
+        ev->docResolver = ctx->docResolver;
+        ev->docResolverData = ctx->docResolverData;
         ev->clock.source = ctx->clockSource;
         ev->clock.hasNow = ctx->hasCurrentDateTime;
         ev->clock.now = ctx->currentDateTime;
@@ -3923,6 +3981,7 @@ evalCleanup(xp3Eval *ev) {
     xmlFree(ev->slots);
     xp3DocOrderFree(ev->order);
     xp3RegexCacheFree(ev->regexes);
+    xp3DocCacheFree(ev->docs);
 }
 
 /**

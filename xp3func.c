@@ -238,6 +238,13 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_IDREF_2] = xp3FnIdref,
     [XP3_FN_GENERATE_ID_0] = xp3FnGenerateId,
     [XP3_FN_GENERATE_ID_1] = xp3FnGenerateId,
+    /* External information (14.6) */
+    [XP3_FN_DOC_1] = xp3FnDoc,
+    [XP3_FN_DOC_AVAILABLE_1] = xp3FnDocAvailable,
+    [XP3_FN_COLLECTION_0] = xp3FnCollection,
+    [XP3_FN_COLLECTION_1] = xp3FnCollection,
+    [XP3_FN_URI_COLLECTION_0] = xp3FnCollection,
+    [XP3_FN_URI_COLLECTION_1] = xp3FnCollection,
     /* Context functions (15) */
     [XP3_FN_POSITION_0] = xp3FnPosition,
     [XP3_FN_LAST_0] = xp3FnLast,

@@ -18,9 +18,12 @@
  * expression keeps from its static context, which is freed before the
  * threads start. A sixth reads the static base URI, which the
  * expression keeps in the same way, and finds an element by its xml:id
- * in libxml2's ID table of the shared document. The test checks every
- * result; under ThreadSanitizer (the clang:tsan CI job) it also checks
- * that no two threads write the same memory.
+ * in libxml2's ID table of the shared document. A seventh reads
+ * documents through fn:doc, from a resolver that each thread sets on
+ * its own dynamic context, which serves shared documents and counts
+ * its calls in the thread's state. The test checks every result; under
+ * ThreadSanitizer (the clang:tsan CI job) it also checks that no two
+ * threads write the same memory.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -110,20 +113,53 @@ static const char xp3ThreadIdExpr[] =
 static const char xp3ThreadIdExpected[] =
     "http://example.com/base/ http://example.com/base/d/e 4.5 c";
 
+/* A second shared document, for fn:doc */
+static const char xp3ThreadOtherDoc[] = "<p><o>x</o><o>y</o></p>";
+
+/* Documents from the resolver: three URIs per evaluation, one without
+ * a document, and the shared document of the context node */
+static const char xp3ThreadDocExpr[] =
+    "(doc('other.xml')//o ! string(), "
+    "doc('other.xml') is doc('http://example.com/base/other.xml'), "
+    "doc-available('none.xml'), count(doc('threads.xml')//a | //a), "
+    "doc('threads.xml') is root())";
+
+static const char xp3ThreadDocExpected[] = "x y true false 2 true";
+
+/* The URIs the resolver is asked for in each evaluation */
+#define XP3_THREAD_DOC_URIS 3
+
 static xmlDocPtr threadDoc;
+static xmlDocPtr threadOtherDoc;
 static xp3Expr *threadExpr;
 static xp3Expr *threadExtExpr;
 static xp3Expr *threadRegexExpr;
 static xp3Expr *threadClockExpr;
 static xp3Expr *threadQNameExpr;
 static xp3Expr *threadIdExpr;
+static xp3Expr *threadDocExpr;
 static char expected[4096];
 
 /* What one thread evaluates with and finds */
 typedef struct {
     char label[16];             /* the user data of its dynamic context */
     int mismatches;
+    int resolverCalls;          /* of the resolver of its context */
 } xp3ThreadState;
+
+/* The resolver of a thread: the two shared documents, by URIs relative
+ * to the static base URI */
+static xmlDocPtr
+threadResolve(const xmlChar *uri, void *userData) {
+    xp3ThreadState *state = userData;
+
+    state->resolverCalls++;
+    if (xmlStrEqual(uri, BAD_CAST "http://example.com/base/other.xml"))
+        return(threadOtherDoc);
+    if (xmlStrEqual(uri, BAD_CAST "http://example.com/base/threads.xml"))
+        return(threadDoc);
+    return(NULL);
+}
 
 /* "registration:evaluation:argument", from the two user data */
 static xp3Sequence *
@@ -206,7 +242,8 @@ evaluateMany(void *arg) {
     int i;
 
     if ((ctx == NULL) ||
-        (xp3SetDynamicContextUserData(ctx, state->label) < 0)) {
+        (xp3SetDynamicContextUserData(ctx, state->label) < 0) ||
+        (xp3SetDocumentResolver(ctx, threadResolve, state) < 0)) {
         state->mismatches++;
         xp3FreeDynamicContext(ctx);
         return(NULL);
@@ -254,7 +291,16 @@ evaluateMany(void *arg) {
         if ((result == NULL) || (strcmp(actual, xp3ThreadIdExpected) != 0))
             state->mismatches++;
         xp3FreeSequence(result);
+
+        result = xp3Evaluate(threadDocExpr, ctx, NULL);
+        describe(result, actual, sizeof(actual));
+        if ((result == NULL) ||
+            (strcmp(actual, xp3ThreadDocExpected) != 0))
+            state->mismatches++;
+        xp3FreeSequence(result);
     }
+    if (state->resolverCalls != XP3_THREAD_DOC_URIS * XP3_EVALUATIONS)
+        state->mismatches++;
     xp3FreeDynamicContext(ctx);
     return(NULL);
 }
@@ -266,8 +312,11 @@ testSetUp(void) {
 
     threadDoc = xmlReadMemory(xp3ThreadDoc, (int) strlen(xp3ThreadDoc),
                               "threads.xml", NULL, 0);
+    threadOtherDoc = xmlReadMemory(xp3ThreadOtherDoc,
+                                   (int) strlen(xp3ThreadOtherDoc),
+                                   "other.xml", NULL, 0);
     sctx = xp3NewStaticContext();
-    if ((threadDoc == NULL) || (sctx == NULL) ||
+    if ((threadDoc == NULL) || (threadOtherDoc == NULL) || (sctx == NULL) ||
         (xp3DeclareVariable(sctx, NULL, BAD_CAST "v") < 0) ||
         (xp3DeclareNamespace(sctx, BAD_CAST "ex",
                              BAD_CAST "urn:example") < 0) ||
@@ -288,11 +337,12 @@ testSetUp(void) {
     threadClockExpr = xp3Compile(sctx, BAD_CAST xp3ThreadClockExpr, NULL);
     threadQNameExpr = xp3Compile(sctx, BAD_CAST xp3ThreadQNameExpr, NULL);
     threadIdExpr = xp3Compile(sctx, BAD_CAST xp3ThreadIdExpr, NULL);
+    threadDocExpr = xp3Compile(sctx, BAD_CAST xp3ThreadDocExpr, NULL);
     xp3FreeStaticContext(sctx);
     xp3TestCheck((threadExpr != NULL) && (threadExtExpr != NULL) &&
                  (threadRegexExpr != NULL) && (threadClockExpr != NULL) &&
-                 (threadQNameExpr != NULL) && (threadIdExpr != NULL),
-                 "expression compiled");
+                 (threadQNameExpr != NULL) && (threadIdExpr != NULL) &&
+                 (threadDocExpr != NULL), "expression compiled");
 }
 
 /* The expected result, from one thread first */
@@ -332,6 +382,7 @@ testManyThreads(void) {
     for (i = 0; i < XP3_THREADS; i++) {
         snprintf(states[i].label, sizeof(states[i].label), "t%d", i);
         states[i].mismatches = 0;
+        states[i].resolverCalls = 0;
         if (pthread_create(&threads[i], NULL, evaluateMany,
                            &states[i]) != 0) {
             xp3TestFail("thread %d not created", i);
@@ -364,6 +415,8 @@ main(void) {
     xp3FreeExpr(threadClockExpr);
     xp3FreeExpr(threadQNameExpr);
     xp3FreeExpr(threadIdExpr);
+    xp3FreeExpr(threadDocExpr);
     xmlFreeDoc(threadDoc);
+    xmlFreeDoc(threadOtherDoc);
     return(xp3TestDone());
 }

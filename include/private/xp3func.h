@@ -239,6 +239,34 @@ xp3RegexCache *
 xp3FuncRegexCache(xp3FuncCall *call);
 
 /*
+ * The documents of an evaluation, in xp3fndoc.c: each absolute URI
+ * fn:doc or fn:doc-available asked the resolver of the dynamic context
+ * for, with its answer, so that the resolver is called once per URI
+ * and the same URI gives the same document (F&O 3.1, 14.6.1). The
+ * evaluation creates the table when a call first needs it, if there is
+ * a resolver, and frees it at its end; the documents belong to the
+ * application.
+ */
+typedef struct _xp3DocCache xp3DocCache;
+
+/* The most URIs one evaluation may ask the resolver for, answered or
+ * not, past which fn:doc and fn:doc-available raise LIMIT */
+#define XP3_MAX_DOC_URIS 1000
+
+/* The steps a call of the resolver costs, besides the bytes of its URI:
+ * it may read and parse a file */
+#define XP3_DOC_RESOLVER_STEPS 1000
+
+xp3DocCache *
+xp3DocCacheNew(xp3DocumentResolver resolver, void *userData);
+
+void
+xp3DocCacheFree(xp3DocCache *cache);
+
+int
+xp3FuncDocCache(xp3FuncCall *call, xp3DocCache **cache);
+
+/*
  * A string being built as the result of a function, in one buffer
  * that doubles as it grows, in xp3fnstring.c. Appending counts the
  * bytes as made and checks them against the byte limit of a fold.
@@ -462,9 +490,24 @@ xp3FnResolveUri(xp3FuncCall *call, xp3Value **args, int count);
 xp3Value *
 xp3FnStaticBaseUri(xp3FuncCall *call, xp3Value **args, int count);
 
-/* Parsing a URI reference with libxml2, in xp3fnstring.c */
+/* Parsing a URI reference and resolving it with libxml2, in
+ * xp3fnstring.c */
 int
 xp3UriParse(const xmlChar *str, xmlURIPtr *uri);
+
+int
+xp3UriBuild(const xmlChar *relative, const xmlChar *base,
+            xmlChar **resolved);
+
+/* Implementations in xp3fndoc.c */
+xp3Value *
+xp3FnDoc(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnDocAvailable(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnCollection(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnregex.c */
 xp3Value *

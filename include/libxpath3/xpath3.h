@@ -250,6 +250,35 @@ typedef enum {
 typedef void (*xp3TraceFunc)(const xp3Sequence *value,
                              const xmlChar *label, void *userData);
 
+/**
+ * Returns the document for a URI, for fn:doc and fn:doc-available
+ * (F&O 3.1, 14.6). The library has no file or network access of its
+ * own: this function is the only way an expression reaches a document
+ * it wasn't given.
+ *
+ * The URI is absolute: the library resolves the argument of fn:doc
+ * against the static base URI first. In one evaluation the resolver is
+ * called once per URI, and the same URI gives the same document, as
+ * the specification requires.
+ *
+ * The application owns the document. It must stay alive, unchanged,
+ * until every result sequence that may hold its nodes is freed. The
+ * library never frees it.
+ *
+ * A compiled expression can be evaluated by several threads at once,
+ * so the resolver may run concurrently; it may evaluate other
+ * expressions, but not with the dynamic context of the evaluation
+ * that called it.
+ *
+ * @param uri       the absolute URI in UTF-8; borrowed
+ * @param userData  the pointer given to xp3SetDocumentResolver()
+ * @returns the document, or NULL if there is none or access is
+ *          refused: fn:doc then raises FODC0002 and fn:doc-available
+ *          returns false
+ */
+typedef xmlDocPtr (*xp3DocumentResolver)(const xmlChar *uri,
+                                         void *userData);
+
 /*
  * Version
  */
@@ -360,6 +389,10 @@ XP3PUBFUN int
 XP3PUBFUN int
 		    xp3SetTraceFunc		(xp3DynamicContext *ctx,
 						 xp3TraceFunc func,
+						 void *userData);
+XP3PUBFUN int
+		    xp3SetDocumentResolver	(xp3DynamicContext *ctx,
+						 xp3DocumentResolver resolver,
 						 void *userData);
 
 /*

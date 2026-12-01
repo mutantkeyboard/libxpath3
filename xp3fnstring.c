@@ -362,9 +362,6 @@ findString(xp3FuncCall *call, xp3Collation collation,
  * Collations
  */
 
-static int
-buildUri(const xmlChar *relative, const xmlChar *base, xmlChar **resolved);
-
 /*
  * Check the rest of a URI of the UCA family (F&O 3.1, 5.3.3) after its
  * path: nothing, or a query of keyword=value parameters separated by
@@ -476,7 +473,7 @@ resolveCollationUri(xp3FuncCall *call, const xmlChar *name,
     xmlFreeURI(parsed);
     if (!relative)
         return(0);
-    ret = buildUri(name, base, resolved);
+    ret = xp3UriBuild(name, base, resolved);
     if (ret < 0) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
         return(-1);
@@ -1834,15 +1831,21 @@ xp3UriParse(const xmlChar *str, xmlURIPtr *uri) {
 #endif
 }
 
-/*
+/**
  * Resolve a relative reference against a base with libxml2, both
- * checked before. Sets *resolved to the result, to be freed. Returns
- * 0, 1 if libxml2 failed for another reason, or -1 if memory ran out.
- * xmlBuildURI() before 2.13 returns NULL for any failure, which can
- * only be the allocation here.
+ * parsed by xp3UriParse() before, the base with a scheme.
+ * xmlBuildURI() before libxml2 2.13 returns NULL for any failure,
+ * which can then only be the allocation.
+ *
+ * @param relative  the reference
+ * @param base      the base URI
+ * @param resolved  set to the result, to be freed
+ * @returns 0, 1 if libxml2 failed for another reason, or -1 if memory
+ *          ran out
  */
-static int
-buildUri(const xmlChar *relative, const xmlChar *base, xmlChar **resolved) {
+int
+xp3UriBuild(const xmlChar *relative, const xmlChar *base,
+            xmlChar **resolved) {
 #if LIBXML_VERSION >= 21300
     return(xmlBuildURISafe(relative, base, resolved));
 #else
@@ -1981,7 +1984,7 @@ xp3FnResolveUri(xp3FuncCall *call, xp3Value **args, int count) {
     if (checkBaseUri(call, base) < 0)
         return(NULL);
 
-    ret = buildUri(relative, base, &resolved);
+    ret = xp3UriBuild(relative, base, &resolved);
     if (ret < 0) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
         return(NULL);
