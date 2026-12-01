@@ -5759,6 +5759,7 @@ static const char *const xp3AllocNamespacesExpected =
  * failed allocation in xmlNodeGetBase() can't be told from no base, so
  * it gives the empty sequence and this loop runs from 2.13 on only.
  */
+#if LIBXML_VERSION >= 21300
 static const char *const xp3AllocBaseUri =
     "(base-uri(/), base-uri(), base-uri(e/@b), base-uri(f/g), "
     "base-uri(()))";
@@ -5766,6 +5767,7 @@ static const char *const xp3AllocBaseUri =
 static const char *const xp3AllocBaseUriExpected =
     "anyURI:test.xml anyURI:sub/ anyURI:sub/x/y.xml "
     "anyURI:http://example.com/abs/rel/";
+#endif
 
 /* fn:document-uri and fn:generate-id, on xp3UriDoc read from
  * test.xml */
