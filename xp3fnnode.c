@@ -1414,7 +1414,9 @@ isRefAttribute(xmlDocPtr doc, xmlNodePtr element, xmlAttrPtr attr) {
 
 /* The IDs fn:idref looks for, sorted for bsearch() */
 typedef struct {
-    const xmlChar **ids;        /* borrowed from the argument */
+    /* Borrowed from the argument. Passed as (void *): MSVC warns
+     * when a pointer to const pointers becomes void * */
+    const xmlChar **ids;
     size_t count;
 } xp3IdSet;
 
@@ -1468,7 +1470,7 @@ collectIds(xp3FuncCall *call, const xp3Value *arg, xp3IdSet *set) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
         return(-1);
     }
-    qsort(set->ids, set->count, sizeof(const xmlChar *), compareIds);
+    qsort((void *) set->ids, set->count, sizeof(const xmlChar *), compareIds);
     return(0);
 }
 
@@ -1603,11 +1605,11 @@ xp3FnIdref(xp3FuncCall *call, xp3Value **args, int count) {
     if (!hasRefDeclarations(root->doc))
         return(xp3ValueEmpty());
     if (collectIds(call, args[0], &set) < 0) {
-        xmlFree(set.ids);
+        xmlFree((void *) set.ids);
         return(NULL);
     }
     if (set.count == 0) {
-        xmlFree(set.ids);
+        xmlFree((void *) set.ids);
         return(xp3ValueEmpty());
     }
 
@@ -1622,12 +1624,12 @@ xp3FnIdref(xp3FuncCall *call, xp3Value **args, int count) {
                                    &set) < 0)
             goto error;
     }
-    xmlFree(set.ids);
+    xmlFree((void *) set.ids);
     /* The scan visits each attribute once, in document order */
     return(xp3FuncBuilderFinish(call, &builder));
 
 error:
-    xmlFree(set.ids);
+    xmlFree((void *) set.ids);
     xp3SeqBuilderClear(&builder);
     return(NULL);
 }

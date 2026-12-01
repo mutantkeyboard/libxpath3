@@ -39,9 +39,12 @@
  * Author: Antonio Nešić <nesic.antonio@gmail.com>
  */
 
-/* realpath() is POSIX, not C99 */
+/*
+ * realpath() is an XSI function, not C99: glibc declares it only
+ * with _XOPEN_SOURCE, which includes POSIX.1-2008.
+ */
 #ifndef _WIN32
-  #define _POSIX_C_SOURCE 200809L
+  #define _XOPEN_SOURCE 700
 #endif
 
 #include <stdio.h>
