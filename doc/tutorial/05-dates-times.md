@@ -9,6 +9,7 @@ You will learn:
 - month arithmetic at the end of a month, and why `P1M` and `P30D` can't be compared
 - which strings are dates, and how to guard a cast
 - that the component functions return the local value, not UTC
+- how `format-date` and `format-dateTime` treat a missing timezone, a width that cuts a name, a language they don't have, and a component the value lacks
 
 The full program is [`examples/05-dates-times.c`](../../examples/05-dates-times.c), its document [`examples/data/timetable.xml`](../../examples/data/timetable.xml), and its output [`examples/expected/05-dates-times.txt`](../../examples/expected/05-dates-times.txt).
 
@@ -352,6 +353,30 @@ xs:date('2147483647-12-31') + xs:yearMonthDuration('P1Y') -> ERROR FODT0001
 ```
 
 **Why:** implementations must keep at least milliseconds and may keep more ([F&O 3.1, 9.1.1](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#date-time-duration-conformance)). libxpath3 keeps nanoseconds and truncates further digits (`doc/DESIGN.md` 4.2), so t6's two times, which differ in the tenth digit, are equal, and t6 took no time at all. XML Schema 1.1 has a year 0, which is 1 BCE, so t8 takes two hours from 23:00 on 31 December of year -1; the specification leaves arithmetic across year 0 to the implementation. Years are limited to ±2,147,483,647, and going beyond is `FODT0001`, never a silent wrap-around (Saxon-HE 12.5 returns the year -3648 here).
+
+## Formatting for display
+
+```c
+    /* Formatting for display, where the value or the language falls
+     * short */
+    { "//trip[@id = ('t1', 't3')]"
+      "/format-dateTime(xs:dateTime(depart), '[H01]:[m01] ([Z]) [ZZ]')",
+      NULL },
+    { "format-date(xs:date('2026-03-29'), '[FNn,*-3] [D1o] [MNn,*-3]')",
+      NULL },
+    { "format-date(xs:date('2026-03-29'), '[D] [MNn] [Y]', 'de', (), ())",
+      NULL },
+    { "format-date(xs:date('2026-03-29'), '[H01]:[m01]')", "FOFD1350" },
+```
+
+```text
+//trip[@id = ('t1', 't3')]/format-dateTime(xs:dateTime(depart), '[H01]:[m01] ([Z]) [ZZ]') -> xs:string "01:30 (+00:00) Z", xs:string "08:00 () J"
+format-date(xs:date('2026-03-29'), '[FNn,*-3] [D1o] [MNn,*-3]') -> xs:string "Sun 29th Mar"
+format-date(xs:date('2026-03-29'), '[D] [MNn] [Y]', 'de', (), ()) -> xs:string "[Language: en]29 March 2026"
+format-date(xs:date('2026-03-29'), '[H01]:[m01]') -> ERROR FOFD1350
+```
+
+**Why:** a picture is literal text with variable markers in brackets: a component such as `H` or `MN`, how to show it, and after a comma a minimum and maximum width ([F&O 3.1, 9.8.4.1](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#date-picture-string)). A value without a timezone gives nothing for `[Z]`, so t3 shows empty parentheses, while the military form `[ZZ]` writes `J`, local time, and `Z` for UTC ([9.8.4.6](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#formatting-timezones)). If the time is wanted in one zone, adjust it first: the picture doesn't. A maximum width shortens a name: days to their usual abbreviations, months to their first letters ([9.8.4.3](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#formatting-integer-valued-components)), and `o` after the `1` makes an ordinal. libxpath3 has only English names, so another language gets English with the prefix `[Language: en]`, which the spec requires when the output isn't in the language asked for ([9.8.4.8](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#lang-cal-place)); the same goes for calendars other than the Gregorian and ISO ones, with `[Calendar: AD]`. A date has no hours, and asking for them is `FOFD1350`, not an empty string.
 
 ## The clock stands still
 

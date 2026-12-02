@@ -19,9 +19,11 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <libxml/tree.h>
+#include <libxml/valid.h>
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 #include <libxml/xmlversion.h>
@@ -29,6 +31,7 @@
 #include "private/xp3context.h"
 #include "private/xp3func.h"
 #include "private/xp3nodes.h"
+#include "private/xp3ops.h"
 #include "private/xp3types.h"
 #include "private/xp3value.h"
 
@@ -778,23 +781,51 @@ error:
 xp3Value *
 xp3FnNamespaceUriForPrefix(xp3FuncCall *call, xp3Value **args, int count) {
     const xmlChar *prefix = xp3FuncString(args[0]);
+    const xmlChar *uri;
     xmlNodePtr element;
-    xmlNsPtr decl;
 
     (void) count;
     if (argNode(call, args + 1, 1, &element) < 0)
         return(NULL);
-    if (xmlStrEqual(prefix, BAD_CAST "xml"))
-        return(newString(call, XP3_TYPE_ANY_URI, XML_XML_NAMESPACE));
+    if (xp3FuncInScopeNamespace(call, element, prefix, &uri) < 0)
+        return(NULL);
+    if (uri == NULL)
+        return(xp3ValueEmpty());
+    return(newString(call, XP3_TYPE_ANY_URI, uri));
+}
+
+/**
+ * Find the URI a prefix is bound to in the in-scope namespaces of an
+ * element, for fn:namespace-uri-for-prefix and fn:resolve-QName: the
+ * nearest declaration of the prefix, unless it undeclares it, and the
+ * xml namespace for xml, which is always bound.
+ *
+ * @param call     the call
+ * @param element  the element
+ * @param prefix   the prefix, NULL or "" for the default namespace
+ * @param uri      set to the URI, borrowed from the tree or a constant,
+ *                 or to NULL if the prefix is not bound
+ * @returns 0, or -1 after recording LIMIT
+ */
+int
+xp3FuncInScopeNamespace(xp3FuncCall *call, xmlNodePtr element,
+                        const xmlChar *prefix, const xmlChar **uri) {
+    xmlNsPtr decl;
+
+    *uri = NULL;
+    if (xmlStrEqual(prefix, BAD_CAST "xml")) {
+        *uri = XML_XML_NAMESPACE;
+        return(0);
+    }
 
     /* libxml2 declares the default namespace with a NULL prefix */
-    if (prefix[0] == 0)
+    if ((prefix != NULL) && (prefix[0] == 0))
         prefix = NULL;
     if (nearestDeclaration(call, element, prefix, &decl) < 0)
-        return(NULL);
-    if (!isBinding(decl))
-        return(xp3ValueEmpty());
-    return(newString(call, XP3_TYPE_ANY_URI, decl->href));
+        return(-1);
+    if (isBinding(decl))
+        *uri = decl->href;
+    return(0);
 }
 
 /* The xml:lang attribute of an element, or NULL */
@@ -1051,6 +1082,28 @@ xp3FnDocumentUri(xp3FuncCall *call, xp3Value **args, int count) {
     return(newString(call, XP3_TYPE_ANY_URI, doc->URL));
 }
 
+/**
+ * fn:nilled#0 and #1 (F&O 3.1, 2.2): false for an element, since no
+ * document is validated against a schema, so no element is nilled; the
+ * empty sequence for other nodes and the empty sequence.
+ *
+ * @param call   the call
+ * @param args   the node, node()?
+ * @param count  0 or 1
+ * @returns an xs:boolean or the empty sequence, or NULL on error
+ */
+xp3Value *
+xp3FnNilled(xp3FuncCall *call, xp3Value **args, int count) {
+    xmlNodePtr node;
+    int ret = argNode(call, args, count, &node);
+
+    if (ret < 0)
+        return(NULL);
+    if ((ret == 0) || !isElement(node))
+        return(xp3ValueEmpty());
+    return(xp3FuncAtomic(call, xp3AtomicNewBoolean(0)));
+}
+
 /*
  * Node identifiers
  */
@@ -1090,4 +1143,493 @@ xp3FnGenerateId(xp3FuncCall *call, xp3Value **args, int count) {
         return(NULL);
     snprintf(id, sizeof(id), "id%zu", position + 1);
     return(newString(call, XP3_TYPE_STRING, BAD_CAST id));
+}
+
+/*
+ * IDs and references (F&O 3.1, 14.5.1 to 14.5.3). Without schema
+ * types, IDs and IDREFs are what libxml2 knows of: xml:id attributes,
+ * and attributes that a DTD declares as ID, IDREF or IDREFS. No element
+ * has the is-id property, so fn:element-with-id is fn:id.
+ */
+
+/* Whether a byte is XML whitespace, which separates the tokens of
+ * IDREFS */
+static int
+isXmlSpace(xmlChar c) {
+    return((c == ' ') || (c == '\t') || (c == '\n') || (c == '\r'));
+}
+
+/*
+ * The next token of a string separated by whitespace, which the string
+ * is changed to end with a NUL. *cur is where to look from and is moved
+ * past the token. Returns the token, or NULL if there is none left.
+ */
+static xmlChar *
+nextToken(xmlChar **cur) {
+    xmlChar *start = *cur;
+    xmlChar *end;
+
+    while (isXmlSpace(*start))
+        start++;
+    if (*start == 0) {
+        *cur = start;
+        return(NULL);
+    }
+    end = start;
+    while ((*end != 0) && !isXmlSpace(*end))
+        end++;
+    if (*end != 0) {
+        *end = 0;
+        end++;
+    }
+    *cur = end;
+    return(start);
+}
+
+/*
+ * The node an ID function works in: its node() argument, or the context
+ * item for the form without one. Returns it, or NULL after recording an
+ * error.
+ */
+static xmlNodePtr
+idNode(xp3FuncCall *call, xp3Value **args, int count) {
+    xmlNodePtr node;
+    int ret;
+
+    if (count == 1)
+        ret = argNode(call, NULL, 0, &node);
+    else
+        ret = argNode(call, args + 1, 1, &node);
+    /* A node() argument is never the empty sequence */
+    if (ret <= 0)
+        return(NULL);
+    return(node);
+}
+
+/*
+ * The root of the tree of a node, which must be a document node
+ * [err:FODC0001]. Counts a step per ancestor. Returns the root, or NULL
+ * after recording an error.
+ */
+static xmlNodePtr
+documentRoot(xp3FuncCall *call, xmlNodePtr node) {
+    xmlNodePtr root = node;
+    xmlNodePtr parent;
+
+    for (parent = xp3NodeParent(node); parent != NULL;
+         parent = xp3NodeParent(parent)) {
+        if (xp3FuncSteps(call, 1) < 0)
+            return(NULL);
+        root = parent;
+    }
+    if (xp3NodeGetKind(root) != XP3_NODE_DOCUMENT) {
+        xp3FuncError(call, XP3_ERR_FODC0001, "the node is in a tree whose "
+                     "root is not a document node");
+        return(NULL);
+    }
+    return(root);
+}
+
+/*
+ * The element with an ID in the tree below a document node, from
+ * libxml2's ID table (xmlGetID()). The table holds the xml:id
+ * attributes and the attributes a DTD declares as ID that libxml2 has
+ * registered: the parser registers them, and so do xmlNewNsProp() and
+ * xmlSetNsProp() on an element already in the document. With the same
+ * ID twice it keeps the first one registered, which for a parsed
+ * document is the first in document order. An entry whose element is
+ * not in this tree, as after xmlUnlinkNode(), is ignored. Counts a step
+ * per ancestor of the element. Sets *element to it or to NULL. Returns
+ * 0, or -1 after recording LIMIT.
+ */
+static int
+elementWithId(xp3FuncCall *call, xmlNodePtr root, const xmlChar *id,
+              xmlNodePtr *element) {
+    xmlAttrPtr attr;
+    xmlNodePtr candidate;
+    xmlNodePtr cur;
+
+    *element = NULL;
+    if (root->doc == NULL)
+        return(0);
+    /* A document parsed by a streaming reader has entries without an
+     * attribute, for which xmlGetID() returns the document */
+    attr = xmlGetID(root->doc, id);
+    if ((attr == NULL) || (attr->type != XML_ATTRIBUTE_NODE))
+        return(0);
+    candidate = attr->parent;
+    if ((candidate == NULL) || !isElement(candidate))
+        return(0);
+    cur = candidate;
+    while ((cur != NULL) && (cur != root)) {
+        if (xp3FuncSteps(call, 1) < 0)
+            return(-1);
+        cur = xp3NodeParent(cur);
+    }
+    if (cur == root)
+        *element = candidate;
+    return(0);
+}
+
+/*
+ * Add the elements with the IDs in one argument string, a list of
+ * IDREFs separated by whitespace. A token that is not an NCName can't
+ * be an ID and is skipped. Returns 0, or -1 after recording an error.
+ */
+static int
+addElementsWithIds(xp3FuncCall *call, xp3SeqBuilder *builder,
+                   xmlNodePtr root, const xmlChar *idrefs) {
+    xmlChar *copy;
+    xmlChar *cur;
+    int ret = 0;
+
+    if (xp3FuncBytes(call, strlen((const char *) idrefs)) < 0)
+        return(-1);
+    copy = xmlStrdup(idrefs);
+    if (copy == NULL) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    cur = copy;
+    for (;;) {
+        xmlChar *token = nextToken(&cur);
+        xmlNodePtr element;
+
+        if (token == NULL)
+            break;
+        if (xp3FuncSteps(call, 1) < 0) {
+            ret = -1;
+            break;
+        }
+        if (!xp3IsNCName(token))
+            continue;
+        if (elementWithId(call, root, token, &element) < 0) {
+            ret = -1;
+            break;
+        }
+        if (element == NULL)
+            continue;
+        if (xp3FuncBuilderAdd(call, builder, xp3ItemFromNode(element)) < 0) {
+            ret = -1;
+            break;
+        }
+    }
+    xmlFree(copy);
+    return(ret);
+}
+
+/**
+ * fn:id#1 and #2 (F&O 3.1, 14.5.1), and fn:element-with-id#1 and #2
+ * (14.5.2), which are the same here: the elements of the document of
+ * the node (the context item for #1) with an ID that is one of the
+ * IDREFs in the argument strings, split at whitespace, in document
+ * order without duplicates. A token that is not an NCName is skipped,
+ * and an ID that no element has is no error. Errors: FODC0001 if the
+ * root of the node's tree is not a document node, and for #1 XPDY0002
+ * without a context item and XPTY0004 if it is not a node.
+ *
+ * @param call   the call
+ * @param args   the IDREFs (xs:string*) and the node (node())
+ * @param count  1 or 2
+ * @returns the elements, or NULL on error
+ */
+xp3Value *
+xp3FnId(xp3FuncCall *call, xp3Value **args, int count) {
+    xp3SeqBuilder builder;
+    xmlNodePtr node;
+    xmlNodePtr root;
+    xp3Iter iter;
+    xp3Item item;
+    int found;
+
+    node = idNode(call, args, count);
+    if (node == NULL)
+        return(NULL);
+    root = documentRoot(call, node);
+    if (root == NULL)
+        return(NULL);
+
+    xp3FuncBuilderInit(call, &builder);
+    xp3IterInit(&iter, args[0]);
+    while ((found = xp3IterNext(&iter, &item)) > 0) {
+        int ret;
+
+        /* Converted to xs:string: atomic values only */
+        ret = addElementsWithIds(call, &builder, root, item.u.atomic->u.str);
+        xp3ItemUnref(item);
+        if (ret < 0)
+            goto error;
+    }
+    if (found < 0) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        goto error;
+    }
+    if (xp3FuncSortNodes(call, &builder) < 0)
+        goto error;
+    return(xp3FuncBuilderFinish(call, &builder));
+
+error:
+    xp3SeqBuilderClear(&builder);
+    return(NULL);
+}
+
+/*
+ * Whether a DTD of a document declares an attribute of an element as
+ * IDREF or IDREFS. The declaration is looked up by the qualified name
+ * of the element, in the internal subset and then the external one,
+ * as xmlIsID() looks up ID. xmlIsRef() would do this, but it is
+ * deprecated, and it ignores the prefix of the element. Returns 1, 0,
+ * or -1 if memory ran out.
+ */
+static int
+isRefAttribute(xmlDocPtr doc, xmlNodePtr element, xmlAttrPtr attr) {
+    xmlChar buf[50];
+    const xmlChar *elementName = element->name;
+    const xmlChar *attrPrefix = NULL;
+    xmlChar *built = NULL;
+    xmlAttributePtr decl = NULL;
+
+    if ((element->ns != NULL) && (element->ns->prefix != NULL)) {
+        built = xmlBuildQName(element->name, element->ns->prefix, buf,
+                              sizeof(buf));
+        if (built == NULL)
+            return(-1);
+        elementName = built;
+    }
+    if (attr->ns != NULL)
+        attrPrefix = attr->ns->prefix;
+    if (doc->intSubset != NULL)
+        decl = xmlGetDtdQAttrDesc(doc->intSubset, elementName, attr->name,
+                                  attrPrefix);
+    if ((decl == NULL) && (doc->extSubset != NULL))
+        decl = xmlGetDtdQAttrDesc(doc->extSubset, elementName, attr->name,
+                                  attrPrefix);
+    if ((built != NULL) && (built != buf))
+        xmlFree(built);
+    if (decl == NULL)
+        return(0);
+    return((decl->atype == XML_ATTRIBUTE_IDREF) ||
+           (decl->atype == XML_ATTRIBUTE_IDREFS));
+}
+
+/* The IDs fn:idref looks for, sorted for bsearch() */
+typedef struct {
+    /* Borrowed from the argument. Passed as (void *): MSVC warns
+     * when a pointer to const pointers becomes void * */
+    const xmlChar **ids;
+    size_t count;
+} xp3IdSet;
+
+static int
+compareIds(const void *first, const void *second) {
+    const xmlChar *const *id1 = first;
+    const xmlChar *const *id2 = second;
+
+    return(strcmp((const char *) *id1, (const char *) *id2));
+}
+
+/*
+ * The candidate IDs of fn:idref: the argument strings that are NCNames,
+ * sorted. Returns 0, or -1 after recording an error. The caller frees
+ * set->ids.
+ */
+static int
+collectIds(xp3FuncCall *call, const xp3Value *arg, xp3IdSet *set) {
+    uint64_t length = xp3ValueCount(arg);
+    xp3Iter iter;
+    xp3Item item;
+    int found;
+
+    set->ids = NULL;
+    set->count = 0;
+    if (length == 0)
+        return(0);
+    if (length > SIZE_MAX / sizeof(const xmlChar *)) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    set->ids = xmlMalloc((size_t) length * sizeof(const xmlChar *));
+    if (set->ids == NULL) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    xp3IterInit(&iter, arg);
+    while ((found = xp3IterNext(&iter, &item)) > 0) {
+        /* Converted to xs:string; the argument keeps the string */
+        const xmlChar *str = item.u.atomic->u.str;
+
+        xp3ItemUnref(item);
+        if (xp3FuncSteps(call, 1) < 0)
+            return(-1);
+        if (xp3FuncBytes(call, strlen((const char *) str)) < 0)
+            return(-1);
+        if (xp3IsNCName(str))
+            set->ids[set->count++] = str;
+    }
+    if (found < 0) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    qsort((void *) set->ids, set->count, sizeof(const xmlChar *), compareIds);
+    return(0);
+}
+
+/*
+ * Whether the value of an IDREF or IDREFS attribute has one of the
+ * IDs among its tokens. Counts the bytes read and a step per token.
+ * Returns 1, 0, or -1 after recording an error.
+ */
+static int
+refersToId(xp3FuncCall *call, xmlAttrPtr attr, const xp3IdSet *set) {
+    xmlChar *value;
+    xmlChar *cur;
+    size_t len;
+    xp3ErrCode err;
+    int ret = 0;
+
+    err = xp3NodeStringValue((xmlNodePtr) attr, &value, &len);
+    if (err == XP3_ERR_LIMIT) {
+        xp3FuncError(call, err, "the string value of a node is longer "
+                     "than 2 GB");
+        return(-1);
+    }
+    if (err != XP3_ERR_OK) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    if (xp3FuncBytes(call, len) < 0) {
+        xmlFree(value);
+        return(-1);
+    }
+    cur = value;
+    for (;;) {
+        xmlChar *token = nextToken(&cur);
+
+        if (token == NULL)
+            break;
+        if (xp3FuncSteps(call, 1) < 0) {
+            ret = -1;
+            break;
+        }
+        if (bsearch(&token, set->ids, set->count, sizeof(const xmlChar *),
+                    compareIds) != NULL) {
+            ret = 1;
+            break;
+        }
+    }
+    xmlFree(value);
+    return(ret);
+}
+
+/*
+ * Add the IDREF and IDREFS attributes of an element that refer to one
+ * of the IDs. Returns 0, or -1 after recording an error.
+ */
+static int
+addReferringAttributes(xp3FuncCall *call, xp3SeqBuilder *builder,
+                       xmlDocPtr doc, xmlNodePtr element,
+                       const xp3IdSet *set) {
+    xmlNodePtr attr;
+
+    for (attr = xp3AxisNext(XP3_AXIS_ATTRIBUTE, element, NULL);
+         attr != NULL;
+         attr = xp3AxisNext(XP3_AXIS_ATTRIBUTE, element, attr)) {
+        int ret;
+
+        if (xp3FuncSteps(call, 1) < 0)
+            return(-1);
+        ret = isRefAttribute(doc, element, (xmlAttrPtr) attr);
+        if (ret < 0) {
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            return(-1);
+        }
+        if (ret == 0)
+            continue;
+        ret = refersToId(call, (xmlAttrPtr) attr, set);
+        if (ret < 0)
+            return(-1);
+        if (ret == 0)
+            continue;
+        if (xp3FuncBuilderAdd(call, builder, xp3ItemFromNode(attr)) < 0)
+            return(-1);
+    }
+    return(0);
+}
+
+/* Whether references can be found in a document at all: it is not an
+ * HTML document and it has a DTD */
+static int
+hasRefDeclarations(const xmlDoc *doc) {
+    if (doc == NULL)
+        return(0);
+    if (doc->type == XML_HTML_DOCUMENT_NODE)
+        return(0);
+    return((doc->intSubset != NULL) || (doc->extSubset != NULL));
+}
+
+/**
+ * fn:idref#1 and #2 (F&O 3.1, 14.5.3): the attributes of the document
+ * of the node (the context item for #1) that a DTD declares as IDREF
+ * or IDREFS and whose value has one of the argument strings among its
+ * tokens, in document order without duplicates. An argument string
+ * that is not an NCName can't be an ID and is skipped. Without schema
+ * types no element is an IDREF, and without a DTD the result is
+ * empty.
+ *
+ * libxml2's table of references (xmlGetRefs()) is not used: it is
+ * deprecated, it is keyed by the whole value of an IDREFS attribute,
+ * not by each IDREF in it, and the tree API never updates it. Instead
+ * the elements of the document are scanned in document order, a step
+ * per element and per attribute, so the step limit bounds the scan.
+ * Errors as for fn:id.
+ *
+ * @param call   the call
+ * @param args   the IDs (xs:string*) and the node (node())
+ * @param count  1 or 2
+ * @returns the attributes, or NULL on error
+ */
+xp3Value *
+xp3FnIdref(xp3FuncCall *call, xp3Value **args, int count) {
+    xp3SeqBuilder builder;
+    xp3IdSet set;
+    xmlNodePtr node;
+    xmlNodePtr root;
+    xmlNodePtr cur;
+
+    node = idNode(call, args, count);
+    if (node == NULL)
+        return(NULL);
+    root = documentRoot(call, node);
+    if (root == NULL)
+        return(NULL);
+    if (!hasRefDeclarations(root->doc))
+        return(xp3ValueEmpty());
+    if (collectIds(call, args[0], &set) < 0) {
+        xmlFree((void *) set.ids);
+        return(NULL);
+    }
+    if (set.count == 0) {
+        xmlFree((void *) set.ids);
+        return(xp3ValueEmpty());
+    }
+
+    xp3FuncBuilderInit(call, &builder);
+    for (cur = xp3AxisNext(XP3_AXIS_DESCENDANT, root, NULL); cur != NULL;
+         cur = xp3AxisNext(XP3_AXIS_DESCENDANT, root, cur)) {
+        if (xp3FuncSteps(call, 1) < 0)
+            goto error;
+        if (!isElement(cur))
+            continue;
+        if (addReferringAttributes(call, &builder, root->doc, cur,
+                                   &set) < 0)
+            goto error;
+    }
+    xmlFree((void *) set.ids);
+    /* The scan visits each attribute once, in document order */
+    return(xp3FuncBuilderFinish(call, &builder));
+
+error:
+    xmlFree((void *) set.ids);
+    xp3SeqBuilderClear(&builder);
+    return(NULL);
 }

@@ -110,6 +110,16 @@ static const Query queries[] = {
     { "year-from-dateTime(xs:dateTime(//trip[@id = 't8']/arrive))", NULL },
     { "xs:date('2147483647-12-31') + xs:yearMonthDuration('P1Y')",
       "FODT0001" },
+    /* Formatting for display, where the value or the language falls
+     * short */
+    { "//trip[@id = ('t1', 't3')]"
+      "/format-dateTime(xs:dateTime(depart), '[H01]:[m01] ([Z]) [ZZ]')",
+      NULL },
+    { "format-date(xs:date('2026-03-29'), '[FNn,*-3] [D1o] [MNn,*-3]')",
+      NULL },
+    { "format-date(xs:date('2026-03-29'), '[D] [MNn] [Y]', 'de', (), ())",
+      NULL },
+    { "format-date(xs:date('2026-03-29'), '[H01]:[m01]')", "FOFD1350" },
     /* The clock stands still during an evaluation */
     { "current-dateTime() eq current-dateTime()", NULL },
     { "current-date()", NULL }

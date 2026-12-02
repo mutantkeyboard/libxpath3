@@ -5,7 +5,7 @@
 
 libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https://gitlab.gnome.org/GNOME/libxml2). It evaluates expressions directly on libxml2's tree, so existing libxml2 code can use it without converting documents.
 
-> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, and functions the application registers. Still to come are the rest of the 2.0 library (`format-number`, `format-integer`, `format-date`, `format-time`, `format-dateTime`, the QName functions, `resolve-uri` and `doc`) and, from XPath 3.0 and 3.1, maps, arrays, higher-order functions and JSON. [Conformance](#conformance) has the details and the test results.
+> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, and functions the application registers. Still to come, from XPath 3.0 and 3.1, are maps, arrays, higher-order functions and JSON. [Conformance](#conformance) has the details and the test results.
 
 ## Features and scope
 
@@ -14,7 +14,7 @@ libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https:
 - **Exact arithmetic.** `xs:decimal` and `xs:integer` have arbitrary precision.
 - **Dates, times and durations** as XML Schema 1.1 defines them: all nine date and time types and the three duration types, years from -2,147,483,647 to 2,147,483,647 with a year 0, and seconds to the nanosecond.
 - **Extension functions in C**, registered with a signature as the specification writes them, such as `u:f($a as xs:string?) as xs:decimal`. Arguments and results are converted and checked like those of the built-in functions.
-- **Safe for untrusted input.** Limits on recursion, operation count and sizes, and no file or network access unless the application allows it.
+- **Safe for untrusted input.** Limits on recursion, operation count and sizes, and no file or network access: `doc()` reads only the documents that a resolver the application installs gives it.
 - **A foundation for XSLT 2.0 and 3.0** in libxslt, in coordination with the libxslt maintainer.
 - **Close to libxml2.** MIT licensed and following libxml2's conventions: its memory functions, error reporting, and Meson and CMake builds.
 
@@ -91,6 +91,30 @@ xp3SetImplicitTimezone(dctx, 60);           /* minutes; XP3_TIMEZONE_LOCAL: the 
 
 Without `xp3SetImplicitTimezone()`, the timezone of a current dateTime that was set is the implicit timezone. With both set, `current-dateTime()` gives the instant that was set in the implicit timezone, as F&O 3.1, 15.3 requires.
 
+The static context can have a static base URI, which `static-base-uri()` returns and `resolve-uri()` with one argument and relative collation URIs resolve against. Expressions keep a copy, so the static context can be freed after compiling. The dynamic context can have a trace function, which `trace()` calls with its value and label; without one, `trace()` returns its value and the library prints nothing:
+
+```c
+xp3SetBaseURI(sctx, BAD_CAST "http://example.com/docs/");  /* absolute; NULL: none */
+xp3SetTraceFunc(dctx, myTrace, myData);  /* void myTrace(const xp3Sequence *value, const xmlChar *label, void *data) */
+```
+
+The dynamic context can also have a document resolver, the only way `doc()` and `doc-available()` reach a document. It gets an absolute URI, which the library resolves against the static base URI first, and returns a parsed document or NULL. One evaluation asks it once per URI, so the same URI gives the same document, and the application owns the documents. Without a resolver, `doc()` raises `FODC0002`. [Tutorial 7](doc/tutorial/07-untrusted-expressions.md) has one that serves the files of one directory:
+
+```c
+xp3SetDocumentResolver(dctx, myResolver, myData);  /* xmlDocPtr myResolver(const xmlChar *uri, void *data); NULL: none */
+```
+
+`format-number()` with three arguments names a decimal format of the static context, which the application declares, as an XSLT processor does for `xsl:decimal-format`. Properties not listed keep their defaults, declaring a name again replaces it, NULL as the name declares the unnamed format of `format-number()` with two arguments, and expressions keep a copy of the formats they were compiled with:
+
+```c
+static const xp3DecimalFormatSetting european[] = {
+    { XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR, BAD_CAST "," },
+    { XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR, BAD_CAST "." }
+};
+xp3DeclareDecimalFormat(sctx, NULL, BAD_CAST "european", european, 2);
+/* format-number(1234.5, '#.##0,00', 'european') is "1.234,50" */
+```
+
 ### Tutorials
 
 [`doc/tutorial/`](doc/tutorial/README.md) has seven tutorials, from a first query to accepting expressions from users. Each walks through a complete program in `examples/`, run as a test on a document full of the input that real data contains: mixed content, namespaces bound twice, numbers in five notations, dates in every timezone.
@@ -105,7 +129,7 @@ The gate is compile-only mode: each expression is compiled with the namespaces a
 
 | Spec | Passed | Failed | Not applicable |
 |---|---|---|---|
-| XPath 2.0 | 15,293 | 0 | 16,528 |
+| XPath 2.0 | 15,292 | 0 | 16,529 |
 | XPath 3.0 | 19,372 | 1 (known) | 12,448 |
 | XPath 3.1 | 22,030 | 1 (known) | 9,790 |
 
@@ -115,36 +139,43 @@ The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, th
 
 | Area | Functions |
 |---|---|
-| Booleans and sequences | `true`, `false`, `not`, `boolean`, `exists`, `empty`, `count`, `sum`, `avg`, `min`, `max`, `distinct-values`, `index-of`, `deep-equal`, `exactly-one`, `zero-or-one`, `one-or-more`, `position`, `last`, `head`, `tail`, `reverse`, `subsequence`, `remove`, `insert-before` |
-| Accessors and errors | `string`, `data`, `number`, `error` |
+| Booleans and sequences | `true`, `false`, `not`, `boolean`, `exists`, `empty`, `count`, `sum`, `avg`, `min`, `max`, `distinct-values`, `index-of`, `deep-equal`, `exactly-one`, `zero-or-one`, `one-or-more`, `position`, `last`, `head`, `tail`, `reverse`, `subsequence`, `remove`, `insert-before`, `unordered` |
+| Accessors, errors and tracing | `string`, `data`, `number`, `nilled`, `error`, `trace` |
 | Strings | `concat`, `string-join`, `string-length`, `substring`, `substring-before`, `substring-after`, `contains`, `starts-with`, `ends-with`, `normalize-space`, `normalize-unicode` (NFC, NFD, NFKC and NFKD), `upper-case`, `lower-case`, `translate`, `compare`, `codepoint-equal`, `codepoints-to-string`, `string-to-codepoints`, `contains-token`, `tokenize` with one argument, `default-collation` |
 | Regular expressions | `matches`, `replace`, `tokenize` with a pattern |
-| URIs | `encode-for-uri`, `iri-to-uri`, `escape-html-uri` |
-| Nodes and namespaces | `name`, `local-name`, `namespace-uri`, `node-name`, `lang`, `root`, `path`, `has-children`, `innermost`, `outermost`, `base-uri`, `document-uri`, `generate-id`, `in-scope-prefixes`, `namespace-uri-for-prefix` |
+| URIs | `resolve-uri`, `static-base-uri`, `encode-for-uri`, `iri-to-uri`, `escape-html-uri` |
+| Documents | `doc`, `doc-available`; `collection` and `uri-collection` raise an error, as there are no collections |
+| Nodes and namespaces | `name`, `local-name`, `namespace-uri`, `node-name`, `lang`, `root`, `path`, `has-children`, `innermost`, `outermost`, `base-uri`, `document-uri`, `generate-id`, `id`, `element-with-id`, `idref`, `in-scope-prefixes`, `namespace-uri-for-prefix` |
+| QNames | `QName`, `resolve-QName`, `prefix-from-QName`, `local-name-from-QName`, `namespace-uri-from-QName`, and the cast and constructor `xs:QName('p:local')`, which resolve the prefix with the namespaces of the static context |
 | Numbers | `abs`, `ceiling`, `floor`, `round`, `round-half-to-even`, and the `math:` functions `pi`, `exp`, `exp10`, `log`, `log10`, `pow`, `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
 | Durations | `years-from-duration`, `months-from-duration`, `days-from-duration`, `hours-from-duration`, `minutes-from-duration`, `seconds-from-duration` |
 | Dates and times | `year-from-dateTime`, `month-from-dateTime`, `day-from-dateTime`, `hours-from-dateTime`, `minutes-from-dateTime`, `seconds-from-dateTime`, `timezone-from-dateTime`, `year-from-date`, `month-from-date`, `day-from-date`, `timezone-from-date`, `hours-from-time`, `minutes-from-time`, `seconds-from-time`, `timezone-from-time`, `dateTime`, `adjust-dateTime-to-timezone`, `adjust-date-to-timezone`, `adjust-time-to-timezone`, `parse-ietf-date`, `current-dateTime`, `current-date`, `current-time`, `implicit-timezone` |
+| Formatting | `format-integer`, `format-number`, `format-date`, `format-time`, `format-dateTime` (XPath 3.0 and later) |
 
 Where the specifications leave room, or where the behaviour is worth knowing before relying on it:
 
-- **Collations.** The Unicode codepoint collation and the HTML ASCII case-insensitive collation are supported. UCA collation URIs fall back to the codepoint collation.
-- **Casts.** `cast` and `castable` cover every built-in atomic type except strings to `xs:QName` and `xs:NOTATION`. Casting an `xs:double` or `xs:float` to `xs:decimal` gives the exact value of the binary number, so `xs:decimal(0.1e0)` is `0.1000000000000000055511151231257827021181583404541015625` (`doc/DESIGN.md` 4.2).
+- **Collations.** The Unicode codepoint collation and the HTML ASCII case-insensitive collation are supported. UCA collation URIs fall back to the codepoint collation. A relative collation URI is resolved against the static base URI.
+- **`resolve-uri`** resolves with libxml2, so it takes URIs, not IRIs: a reference or base with characters outside ASCII raises `FORG0002`. Where libxml2 resolves differently from RFC 3986, as for `..` above the root, the result is libxml2's (`doc/DESIGN.md` 6.3).
+- **Documents.** `doc` and `doc-available` ask the resolver of the dynamic context, once per URI and evaluation, and keep its answer for the evaluation. Relative URIs are resolved with libxml2, as for `resolve-uri`, so an IRI with characters outside ASCII raises `FODC0005`. One evaluation asks for at most 1,000 different URIs, and each call of the resolver counts 1,000 steps (`doc/DESIGN.md` 6.3, 7.3). There is no collection resolver: `collection` and `uri-collection` raise `FODC0002`. These functions behave as F&O 3.1 defines them at every level, so `collection` raises `FODC0002` also where F&O 1.0 named `FODC0004`, and `doc-available` returns false for an argument that isn't a URI also where F&O 1.0 and 3.0 named `FODC0005` (`doc/DESIGN.md` 5.1, 6.3).
+- **IDs.** `id`, `element-with-id` and `idref` know `xml:id` and the attributes a DTD declares as ID, IDREF or IDREFS, as libxml2 does; nothing is typed by a schema, so `element-with-id` is `id`, and `nilled` is false for every element (`doc/DESIGN.md` 4.5).
+- **Casts.** `cast` and `castable` cover every built-in atomic type. A string cast to `xs:QName` takes its prefix from the namespaces of the static context, also when the string is only known at run time, as in `xs:QName(string(@ref))`; XPath 2.0 casts only a string literal (`doc/DESIGN.md` 4.2). `xs:NOTATION` is abstract, so a cast to it is a static error. Casting an `xs:double` or `xs:float` to `xs:decimal` gives the exact value of the binary number, so `xs:decimal(0.1e0)` is `0.1000000000000000055511151231257827021181583404541015625` (`doc/DESIGN.md` 4.2).
 - **Date, time and duration values.** They are cast, compared with the value and general comparisons, and handled by `distinct-values`, `index-of`, `deep-equal`, `min` and `max`. Fractional seconds beyond nanoseconds are truncated, and a timezone beyond ±14:00 is an invalid value, as XML Schema 1.1 says (`doc/DESIGN.md` 4.2).
 - **Date and duration arithmetic.** The arithmetic operators take these values as F&O 3.1, 8.4 and 9.7 define, and `sum` and `avg` add up durations. Adding months pins the day to the end of a shorter month. A dayTimeDuration multiplied or divided by a number is truncated to the nanosecond, and a yearMonthDuration is rounded to the month. A duration divided by a duration gives an `xs:decimal` with 20 digits after the point. A result beyond the limits raises `FODT0001` or `FODT0002` and never wraps around (`doc/DESIGN.md` 4.2).
 - **Date and time functions.** They take the local value apart, never normalized to UTC, combine a date and a time, and adjust to a timezone, raising `FODT0003` for one beyond ±14:00 or not in whole minutes.
 - **The clock.** `current-dateTime()` is an `xs:dateTimeStamp` with the microseconds of the system clock, read once per evaluation, in the implicit timezone.
 - **`parse-ietf-date`,** at XPath 3.1, reads the date formats of F&O 3.1, 9.9.1 and keeps the timezone they give.
-- **Not yet.** `format-date`, `format-time` and `format-dateTime` come with `format-integer` (`doc/DESIGN.md` 4.2).
+- **Formatting.** `format-integer` handles decimal digit patterns with grouping of any size and every Unicode digit family, letters, Roman numerals up to 9999, English words up to 10^36 − 1, ordinals, Greek letters and the enclosed digits ①, ⑴ and ⒈; anything else, and a number outside a sequence's range, is written with digits. `format-date`, `format-time` and `format-dateTime` support every component and width rule of F&O 3.1, 9.8.4, with fractional seconds to the nanosecond. The limits: **English only**, so another language gets English names after the prefix `[Language: en]`; **Gregorian and ISO calendars only**, so another calendar gets `[Calendar: AD]`; and **no timezone database**, so the place argument changes nothing and `[ZN]` gives the numeric offset (`doc/DESIGN.md` 4.2). A semicolon in a date marker is an error unless the marker's picture has digits: the ordinal is `[D1o]`, not `[D1;o]`.
+- **`format-number`** follows F&O 3.1, 4.7 with the decimal formats the application declares (see Usage). Decimals are formatted exactly at any size; a double or float is first turned into the decimal with the fewest digits that reads back as it, so `format-number(2.675e0, '0.00')` is `2.68` and `xs:float('0.1')` shows as `0.1`. Percent and per-mille multiply in the type of the value, so a double can overflow to infinity. The 3.1 rules apply at XPath 3.0 too, as QT3 expects, except that 3.0 has no exponent separator, so there `e` is an ordinary character (`doc/DESIGN.md` 4.2).
 
-`qt3run -e` evaluates each test and checks its assertions; tests that need anything not implemented yet are "not judged" rather than failed. Against the same commit:
+`qt3run -e` evaluates each test and checks its assertions; tests that need anything not implemented yet, a collection among them, are "not judged" rather than failed. Each test gets the static base URI the catalog gives it, the `file:` URI of the file that holds its expression unless its environment declares another, and a document resolver that serves the sources of its environment and the files of the test suite, and nothing else. Against the same commit:
 
 | Spec | Passed | Failed | Not judged |
 |---|---|---|---|
-| XPath 2.0 | 14,731 | 4 | 558 |
-| XPath 3.0 | 16,673 | 5 (1 known) | 2,695 |
-| XPath 3.1 | 17,163 | 59 (1 known) | 4,809 |
+| XPath 2.0 | 15,174 | 4 | 114 |
+| XPath 3.0 | 17,651 | 7 (2 known) | 1,715 |
+| XPath 3.1 | 18,623 | 82 (2 known) | 3,326 |
 
-The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.1, the other 56 failures use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
+The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.0 and 3.1, `fn-resolve-uri/fn-resolve-uri-30` resolves an IRI with characters outside ASCII, which libxml2 doesn't parse (`doc/DESIGN.md` 6.3), and `fn-format-date/format-date-011` expects 30 January 2006 in the fifth week of January, where F&O 3.1, 9.8.4.8 puts each week in the month of its Thursday, which is 2 February, so in the first week of February (`doc/DESIGN.md` 4.2); `qt3/known-failures-*.txt` lists it as a failure of evaluation only (`eval:`), which compile-only mode leaves out. The other 77 failures at 3.1 use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
 
 To run it yourself, check out the test suite at the same commit and pass its directory to Meson. `meson test --suite qt3` then runs all three levels:
 

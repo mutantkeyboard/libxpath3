@@ -1,6 +1,6 @@
 /*
- * 03-numbers.c: decimals and doubles, casts, sums, and reading typed
- * results in C
+ * 03-numbers.c: decimals and doubles, casts, sums, formatting, and
+ * reading typed results in C
  *
  * The program of doc/tutorial/03-numbers.md. Run it with the directory
  * of the example documents:
@@ -75,6 +75,24 @@ static const Query queries[] = {
     { "xs:long('9223372036854775807') + 1", NULL },
     { "xs:integer(//item[@sku = 'A8']/@qty) * 2", NULL },
     { "xs:double(//item[@sku = 'A8']/@qty)", NULL },
+    /* Formatting integers: grouping, ordinals and words */
+    { "format-integer(1234567, '#,##0')", NULL },
+    { "format-integer(xs:integer(//item[@sku = 'A8']/@qty), '#,##0')",
+      NULL },
+    { "format-integer(21, '1;o') || ' ' || format-integer(21, 'w;o')", NULL },
+    { "format-integer(-1250, 'Ww')", NULL },
+    { "format-integer(xs:integer(//item[@sku = 'A8']/@qty), 'w')", NULL },
+    { "format-integer(1234, '#,##0;q')", "FODF1310" },
+    /* Formatting numbers: a declared format, a negative sub-picture,
+     * halves to even, a double's shortest form, and NaN */
+    { "format-number(1234567.891, '#,##0.00')", NULL },
+    { "format-number(1234567.891, '#.##0,00', 'decimal-comma')", NULL },
+    { "format-number(-1234.5, '#,##0.00;(#,##0.00)')", NULL },
+    { "format-number(2.5, '0') || ' ' || format-number(3.5, '0')", NULL },
+    { "format-number(2.675e0, '0.00') || ' ' || round(2.675e0, 2)", NULL },
+    { "format-number(number(//item[@sku = 'A6']/@price), '#,##0.00')",
+      NULL },
+    { "format-number(1234.5, '#.##0,00', 'decimal_comma')", "FODF1280" },
     /* Lexical forms: what each type accepts */
     { "xs:decimal('1e3')", "FORG0001" },
     { "xs:double('1e3')", NULL },
@@ -159,6 +177,11 @@ readNumber(const xp3StaticContext *sctx, xp3DynamicContext *dctx,
 
 int
 main(int argc, char **argv) {
+    /* A format with the decimal comma, for fn:format-number */
+    static const xp3DecimalFormatSetting decimalComma[] = {
+        { XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR, BAD_CAST "," },
+        { XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR, BAD_CAST "." }
+    };
     static const char *const readQueries[] = {
         "count(//item)",
         "xs:integer(//item[@sku = 'A8']/@qty)",
@@ -183,6 +206,11 @@ main(int argc, char **argv) {
     sctx = xp3NewStaticContext();
     dctx = xp3NewDynamicContext();
     if ((doc == NULL) || (sctx == NULL) || (dctx == NULL)) {
+        failures++;
+        goto done;
+    }
+    if (xp3DeclareDecimalFormat(sctx, NULL, BAD_CAST "decimal-comma",
+                                decimalComma, 2) < 0) {
         failures++;
         goto done;
     }

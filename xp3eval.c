@@ -313,6 +313,50 @@ xp3SetImplicitTimezone(xp3DynamicContext *ctx, int minutes) {
     return(0);
 }
 
+/**
+ * Set the function that fn:trace calls. Without one, fn:trace returns
+ * its argument and does nothing else: the library never writes to
+ * stderr on its own. Calls of fn:trace are never evaluated while
+ * compiling, so the function is called once for each call that an
+ * evaluation makes, in the order the evaluation makes them.
+ *
+ * @param ctx       the dynamic context
+ * @param func      the function, or NULL for none
+ * @param userData  passed to func
+ * @returns 0, or -1 if ctx is NULL
+ */
+int
+xp3SetTraceFunc(xp3DynamicContext *ctx, xp3TraceFunc func, void *userData) {
+    if (ctx == NULL)
+        return(-1);
+    ctx->traceFunc = func;
+    ctx->traceData = userData;
+    return(0);
+}
+
+/**
+ * Set the document resolver. Without one, fn:doc raises FODC0002 and
+ * fn:doc-available returns false for every URI. fn:doc and
+ * fn:doc-available are never evaluated while compiling, and an
+ * evaluation calls the resolver at most once per absolute URI, at most
+ * XP3_MAX_DOC_URIS times; each call counts as steps against
+ * xp3SetMaxSteps().
+ *
+ * @param ctx       the dynamic context
+ * @param resolver  the resolver, or NULL for none
+ * @param userData  passed to the resolver
+ * @returns 0, or -1 if ctx is NULL
+ */
+int
+xp3SetDocumentResolver(xp3DynamicContext *ctx, xp3DocumentResolver resolver,
+                       void *userData) {
+    if (ctx == NULL)
+        return(-1);
+    ctx->docResolver = resolver;
+    ctx->docResolverData = userData;
+    return(0);
+}
+
 /*
  * Evaluation state
  */
@@ -331,8 +375,25 @@ typedef struct {
     xp3Focus focus;
     xp3DocOrder *order;         /* created when first needed */
     xp3RegexCache *regexes;     /* created when first needed */
+    xp3DocCache *docs;          /* created when first needed */
     size_t maxItems;
     xp3LanguageLevel level;
+    const xp3StaticNamespaces *namespaces; /* of the expression, for
+                                 * casting strings to xs:QName, the
+                                 * calendar of the date formatting
+                                 * functions and the decimal format of
+                                 * fn:format-number, NULL if it kept
+                                 * none */
+    const xmlChar *baseUri;     /* the static base URI the expression
+                                 * keeps, or NULL */
+    const xp3DecimalFormats *decimalFormats; /* that the expression
+                                 * keeps for fn:format-number, NULL if
+                                 * it kept none */
+    xp3TraceFunc traceFunc;     /* of the dynamic context, or NULL */
+    void *traceData;
+    xp3DocumentResolver docResolver; /* of the dynamic context, or
+                                 * NULL */
+    void *docResolverData;
     uint64_t operations;        /* steps taken so far */
     uint64_t maxOperations;     /* 0 for no limit */
     size_t maxBytes;            /* folding only: most bytes of a value,
@@ -1625,6 +1686,31 @@ castSteps(xp3Eval *ev, const xp3AstNode *node, const xp3Atomic *value,
     return(evalSteps(ev, node, len / XP3_BYTES_PER_STEP));
 }
 
+/* Whether a cast goes from a string or untyped value to xs:QName,
+ * which needs the namespaces of the expression */
+static int
+isStringToQName(xp3TypeId source, int target) {
+    if (target != XP3_TYPE_QNAME)
+        return(0);
+    return(xp3TypeDerivesFrom(source, XP3_TYPE_STRING) ||
+           (source == XP3_TYPE_UNTYPED_ATOMIC));
+}
+
+/*
+ * Cast a string or untyped value to xs:QName with the namespaces of
+ * the expression (F&O 3.1, 18.2). XPath 2.0 casts only a string
+ * literal (XPath 2.0, 3.10.2) and no untyped value (F&O 1.0, 17.1.1):
+ * anything else is a type error there.
+ */
+static xp3ErrCode
+castStringToQName(const xp3Eval *ev, const xp3Atomic *value, int literal,
+                  xp3Atomic **res) {
+    *res = NULL;
+    if ((ev->level == XP3_XPATH_20) && !literal)
+        return(XP3_ERR_XPTY0004);
+    return(xp3CastToQName(value->u.str, ev->namespaces, res));
+}
+
 /* Cast an untyped value for an operator, recording a failure. Takes
  * over the reference to value. */
 static xp3Atomic *
@@ -1637,7 +1723,10 @@ castUntyped(xp3Eval *ev, xp3Atomic *value, xp3TypeId type,
         xp3AtomicUnref(value);
         return(NULL);
     }
-    err = xp3CastAtomic(value, type, &result);
+    if (type == XP3_TYPE_QNAME)
+        err = castStringToQName(ev, value, 0, &result);
+    else
+        err = xp3CastAtomic(value, type, &result);
     if (err == XP3_ERR_FORG0001)
         evalError(ev, err, node, "the untyped value \"%.40s\" is not a "
                   "valid xs:%s", (const char *) value->u.str,
@@ -1646,6 +1735,14 @@ castUntyped(xp3Eval *ev, xp3Atomic *value, xp3TypeId type,
         evalError(ev, err, node, "the untyped value \"%.40s\" is out of "
                   "the range of xs:%s", (const char *) value->u.str,
                   typeName(type));
+    else if (err == XP3_ERR_XPTY0004)
+        evalError(ev, err, node, "the untyped value \"%.40s\" can't be "
+                  "cast to xs:%s", (const char *) value->u.str,
+                  typeName(type));
+    else if (err == XP3_ERR_FONS0004)
+        evalError(ev, err, node, "the prefix of the untyped value "
+                  "\"%.40s\" is not bound in the static context",
+                  (const char *) value->u.str);
     else if (err == XP3_ERR_UNSUPPORTED)
         evalError(ev, err, node, "casting to xs:%s is not implemented "
                   "yet", typeName(type));
@@ -2526,12 +2623,21 @@ castValue(xp3Eval *ev, const xp3AstNode *node, xp3Value *value) {
         return(NULL);
     }
     builderInit(ev, &builder);
-    err = castToTarget(item.u.atomic, target->op, &builder);
+    if (isStringToQName(item.u.atomic->type, target->op)) {
+        int literal = ((node->flags & XP3_AST_LITERAL_OPERAND) != 0);
+        xp3Atomic *qname;
+
+        err = castStringToQName(ev, item.u.atomic, literal, &qname);
+        if (err == XP3_ERR_OK)
+            err = xp3SeqBuilderAdd(&builder, xp3ItemFromAtomic(qname));
+    } else {
+        err = castToTarget(item.u.atomic, target->op, &builder);
+    }
     if (castable && ((err == XP3_ERR_OK) || (err == XP3_ERR_FORG0001) ||
                      (err == XP3_ERR_XPTY0004) || (err == XP3_ERR_FOCA0001) ||
                      (err == XP3_ERR_FOCA0002) || (err == XP3_ERR_FOCA0003) ||
-                     (err == XP3_ERR_FODT0001) ||
-                     (err == XP3_ERR_FODT0002))) {
+                     (err == XP3_ERR_FODT0001) || (err == XP3_ERR_FODT0002) ||
+                     (err == XP3_ERR_FONS0004))) {
         xp3SeqBuilderClear(&builder);
         xp3ItemUnref(item);
         return(evalBoolean(ev, err == XP3_ERR_OK));
@@ -2550,9 +2656,19 @@ castValue(xp3Eval *ev, const xp3AstNode *node, xp3Value *value) {
                           displayName(target, name, sizeof(name)));
             break;
         case XP3_ERR_XPTY0004:
-            evalError(ev, err, node, "xs:%s can't be cast to %s",
-                      typeName(item.u.atomic->type),
-                      displayName(target, name, sizeof(name)));
+            if (isStringToQName(item.u.atomic->type, target->op))
+                evalError(ev, err, node, "XPath 2.0 casts only a string "
+                          "literal to %s",
+                          displayName(target, name, sizeof(name)));
+            else
+                evalError(ev, err, node, "xs:%s can't be cast to %s",
+                          typeName(item.u.atomic->type),
+                          displayName(target, name, sizeof(name)));
+            break;
+        case XP3_ERR_FONS0004:
+            evalError(ev, err, node, "the prefix of \"%.40s\" is not bound "
+                      "in the static context",
+                      (const char *) item.u.atomic->u.str);
             break;
         case XP3_ERR_FOCA0001:
         case XP3_ERR_FOCA0003:
@@ -2884,8 +3000,14 @@ convertAtomic(xp3Eval *ev, xp3Atomic *atomic, const xp3FuncType *type,
             return(castUntyped(ev, atomic, XP3_TYPE_DOUBLE, arg));
         if (xp3TypeDerivesFrom((xp3TypeId) type->type, XP3_TYPE_QNAME) ||
             xp3TypeDerivesFrom((xp3TypeId) type->type, XP3_TYPE_NOTATION)) {
-            evalError(ev, XP3_ERR_XPTY0117, arg, "an untyped value can't "
-                      "be converted to the namespace-sensitive xs:%s",
+            /* XPTY0117 is new in 3.0; XPath 2.0 had no cast from an
+             * untyped value to these types (F&O 1.0, 17.1.1) */
+            xp3ErrCode code = XP3_ERR_XPTY0117;
+
+            if (ev->level == XP3_XPATH_20)
+                code = XP3_ERR_XPTY0004;
+            evalError(ev, code, arg, "an untyped value can't be converted "
+                      "to the namespace-sensitive xs:%s",
                       typeName((xp3TypeId) type->type));
             xp3AtomicUnref(atomic);
             return(NULL);
@@ -3348,6 +3470,65 @@ xp3FuncClock(xp3FuncCall *call) {
 }
 
 /**
+ * Get the static base URI of the evaluation, which the compiled
+ * expression keeps. While folding there is none.
+ *
+ * @param call  the call
+ * @returns the URI, or NULL if there is none
+ */
+const xmlChar *
+xp3FuncBaseUri(xp3FuncCall *call) {
+    return(call->ev->baseUri);
+}
+
+/**
+ * Find the namespace URI of a prefix among the statically known
+ * namespaces, which the compiled expression keeps for the calls that
+ * need them (xp3FuncNeedsNamespaces()).
+ *
+ * @param call    the call
+ * @param prefix  the prefix
+ * @returns the URI, or NULL if the prefix is not bound or the
+ *          expression kept no namespaces
+ */
+const xmlChar *
+xp3FuncStaticNamespace(xp3FuncCall *call, const xmlChar *prefix) {
+    return(xp3StaticNamespaceUri(call->ev->namespaces, prefix));
+}
+
+/**
+ * Find a decimal format among those the compiled expression keeps for
+ * fn:format-number (xp3FuncNeedsDecimalFormats()), also while folding.
+ *
+ * @param call  the call
+ * @param uri   the namespace URI of the name, NULL for none
+ * @param name  the local name, or NULL for the unnamed format
+ * @returns the format, or NULL if none has a name given
+ */
+const xp3DecimalFormat *
+xp3FuncDecimalFormat(xp3FuncCall *call, const xmlChar *uri,
+                     const xmlChar *name) {
+    return(xp3DecimalFormatFind(call->ev->decimalFormats, uri, name));
+}
+
+/**
+ * Pass a value and its label to the trace function of the evaluation,
+ * if the dynamic context has one; otherwise do nothing.
+ *
+ * @param call   the call
+ * @param value  the value, borrowed for the call
+ * @param label  the label, or NULL
+ */
+void
+xp3FuncTrace(xp3FuncCall *call, const xp3Value *value, const xmlChar *label) {
+    xp3Eval *ev = call->ev;
+
+    if (ev->traceFunc == NULL)
+        return;
+    ev->traceFunc(value, label, ev->traceData);
+}
+
+/**
  * Start building a sequence with the limits of the evaluation.
  *
  * @param call     the call
@@ -3455,6 +3636,35 @@ xp3FuncRegexCache(xp3FuncCall *call) {
             evalNoMemory(ev);
     }
     return(ev->regexes);
+}
+
+/**
+ * Get the documents of the evaluation, the table that keeps fn:doc
+ * stable (xp3fndoc.c), created when first needed and freed with the
+ * evaluation, as the cache of regular expressions is. Without a
+ * resolver in the dynamic context there is no table, and while
+ * folding there is no resolver.
+ *
+ * @param call   the call
+ * @param cache  set to the table, or to NULL if there is no resolver
+ * @returns 0, or -1 after recording NO_MEMORY
+ */
+int
+xp3FuncDocCache(xp3FuncCall *call, xp3DocCache **cache) {
+    xp3Eval *ev = call->ev;
+
+    *cache = NULL;
+    if (ev->docResolver == NULL)
+        return(0);
+    if (ev->docs == NULL) {
+        ev->docs = xp3DocCacheNew(ev->docResolver, ev->docResolverData);
+        if (ev->docs == NULL) {
+            evalNoMemory(ev);
+            return(-1);
+        }
+    }
+    *cache = ev->docs;
+    return(0);
 }
 
 /**
@@ -3731,8 +3941,15 @@ evalSetup(xp3Eval *ev, const xp3Expr *expr, const xp3DynamicContext *ctx) {
     ev->maxOperations = (ctx != NULL) ? ctx->maxOperations : 0;
     ev->userData = (ctx != NULL) ? ctx->userData : NULL;
     ev->level = expr->level;
+    ev->namespaces = expr->namespaces;
+    ev->baseUri = expr->baseUri;
+    ev->decimalFormats = expr->decimalFormats;
     ev->clock.available = 1;
     if (ctx != NULL) {
+        ev->traceFunc = ctx->traceFunc;
+        ev->traceData = ctx->traceData;
+        ev->docResolver = ctx->docResolver;
+        ev->docResolverData = ctx->docResolverData;
         ev->clock.source = ctx->clockSource;
         ev->clock.hasNow = ctx->hasCurrentDateTime;
         ev->clock.now = ctx->currentDateTime;
@@ -3802,6 +4019,7 @@ evalCleanup(xp3Eval *ev) {
     xmlFree(ev->slots);
     xp3DocOrderFree(ev->order);
     xp3RegexCacheFree(ev->regexes);
+    xp3DocCacheFree(ev->docs);
 }
 
 /**
@@ -3911,6 +4129,8 @@ xp3EvaluateBoolean(const xp3Expr *expr, xp3DynamicContext *ctx,
  * @param slots          the slots of the whole expression, all NULL
  * @param slotCount      their number
  * @param level          the language level
+ * @param namespaces     the namespaces the expression keeps, or NULL
+ * @param decimalFormats the decimal formats it keeps, or NULL
  * @param maxOperations  the most steps, see evalCount()
  * @param maxItems       the most items of any sequence built
  * @param maxBytes       the most bytes of any value made, see
@@ -3921,15 +4141,19 @@ xp3EvaluateBoolean(const xp3Expr *expr, xp3DynamicContext *ctx,
  */
 xp3ErrCode
 xp3EvalConstant(const xp3AstNode *node, xp3Value **slots, int slotCount,
-                xp3LanguageLevel level, uint64_t maxOperations,
-                size_t maxItems, size_t maxBytes, xp3Value **value,
-                uint64_t *operations) {
+                xp3LanguageLevel level,
+                const xp3StaticNamespaces *namespaces,
+                const xp3DecimalFormats *decimalFormats,
+                uint64_t maxOperations, size_t maxItems, size_t maxBytes,
+                xp3Value **value, uint64_t *operations) {
     xp3ErrCode ret = XP3_ERR_OK;
     xp3Eval ev;
 
     *value = NULL;
     memset(&ev, 0, sizeof(ev));
     ev.level = level;
+    ev.namespaces = namespaces;
+    ev.decimalFormats = decimalFormats;
     ev.maxItems = maxItems;
     ev.maxBytes = maxBytes;
     ev.maxOperations = maxOperations;

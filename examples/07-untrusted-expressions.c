@@ -1,6 +1,6 @@
 /*
- * 07-untrusted-expressions.c: limits, error codes and the language
- * level, for expressions that come from users
+ * 07-untrusted-expressions.c: limits, error codes, a document resolver
+ * and the language level, for expressions that come from users
  *
  * The program of doc/tutorial/07-untrusted-expressions.md. Run it with
  * the directory of the example documents:
@@ -13,10 +13,12 @@
  * Author: Antonio Nešić <nesic.antonio@gmail.com>
  */
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <libxml/parser.h>
 #include <libxml/tree.h>
 #include <libxpath3/xpath3.h>
 
@@ -25,6 +27,13 @@
 /* The limits of every evaluation in this program */
 #define MAX_STEPS 1000000
 #define MAX_ITEMS 100000
+
+/* The URI under which expressions find the files of the data
+ * directory: a name the program chooses, never a path */
+#define LIBRARY_URI "http://library.example/"
+
+/* The most documents the resolver reads before it refuses */
+#define MAX_READ 16
 
 /*
  * Build an expression: prefix repeated count times, then middle, then
@@ -205,12 +214,102 @@ outsideTheProcess(const xp3StaticContext *sctx, xp3DynamicContext *dctx) {
     int failures = 0;
 
     failures += untrusted(sctx, dctx, NULL, "doc('file:///etc/passwd')",
-                          "UNSUPPORTED");
+                          "FODC0002");
     failures += untrusted(sctx, dctx, NULL,
                           "unparsed-text('file:///etc/passwd')",
                           "UNSUPPORTED");
     failures += untrusted(sctx, dctx, NULL, "environment-variable('HOME')",
                           "UNSUPPORTED");
+    return(failures);
+}
+
+/* What the resolver may read, and what it has read */
+typedef struct {
+    const char *dataDir;
+    xmlDocPtr read[MAX_READ];   /* freed after the results */
+    int count;
+} DataDirectory;
+
+/* A file name of letters, digits, '-', '_' and '.', not starting with
+ * '.': no separator, no "..", nothing to decode */
+static int
+plainFileName(const char *name) {
+    const char *cur;
+
+    if ((name[0] == 0) || (name[0] == '.'))
+        return(0);
+    for (cur = name; *cur != 0; cur++) {
+        if (!isalnum((unsigned char) *cur) && (strchr("-_.", *cur) == NULL))
+            return(0);
+    }
+    return(1);
+}
+
+/*
+ * The document resolver: LIBRARY_URI followed by a plain file name is
+ * that file of the data directory. Every other URI is refused. Nothing
+ * is cached: each document read is only remembered, to be freed.
+ */
+static xmlDocPtr
+readFromDataDirectory(const xmlChar *uri, void *userData) {
+    DataDirectory *dir = userData;
+    size_t prefixLength = strlen(LIBRARY_URI);
+    const char *name;
+    xmlDocPtr doc;
+
+    if (strncmp((const char *) uri, LIBRARY_URI, prefixLength) != 0)
+        return(NULL);
+    name = (const char *) uri + prefixLength;
+    if (!plainFileName(name) || (dir->count == MAX_READ))
+        return(NULL);
+    doc = exReadDocument(dir->dataDir, name, XML_PARSE_NONET |
+                         XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+    if (doc != NULL) {
+        dir->read[dir->count] = doc;
+        dir->count++;
+    }
+    return(doc);
+}
+
+static int
+documents(xp3DynamicContext *dctx, const char *dataDir) {
+    DataDirectory dir;
+    xp3StaticContext *sctx = xp3NewStaticContext();
+    int failures = 0;
+    int i;
+
+    dir.dataDir = dataDir;
+    dir.count = 0;
+    /* Relative URIs in doc() are resolved against this */
+    if ((sctx == NULL) ||
+        (xp3SetBaseURI(sctx, BAD_CAST LIBRARY_URI) < 0)) {
+        xp3FreeStaticContext(sctx);
+        return(1);
+    }
+    xp3SetDocumentResolver(dctx, readFromDataDirectory, &dir);
+
+    failures += exRun(sctx, dctx, NULL,
+                      "doc('loans.xml')//loan/@book/string()", NULL);
+    failures += exRun(sctx, dctx, NULL,
+                      "//book[@id = doc('loans.xml')//loan/@book]/title/"
+                      "string()", NULL);
+    failures += exRun(sctx, dctx, NULL, "doc('loans.xml') is "
+                      "doc('" LIBRARY_URI "loans.xml')", NULL);
+    failures += exRun(sctx, dctx, NULL, "doc-available('returns.xml')",
+                      NULL);
+    failures += exRun(sctx, dctx, NULL,
+                      "doc('../expected/07-untrusted-expressions.txt')",
+                      "FODC0002");
+    failures += exRun(sctx, dctx, NULL, "doc('file:///etc/passwd')",
+                      "FODC0002");
+    failures += exRun(sctx, dctx, NULL, "doc('library.xml') is root()",
+                      NULL);
+
+    /* No result holds their nodes any more */
+    xp3SetDocumentResolver(dctx, NULL, NULL);
+    for (i = 0; i < dir.count; i++)
+        xmlFreeDoc(dir.read[i]);
+    xp3FreeStaticContext(sctx);
     return(failures);
 }
 
@@ -272,6 +371,8 @@ main(int argc, char **argv) {
     failures += badBytes(sctx, dctx);
     printf("Outside the process:\n");
     failures += outsideTheProcess(sctx, dctx);
+    printf("Documents from a resolver:\n");
+    failures += documents(dctx, argv[1]);
     printf("XPath 2.0 only:\n");
     failures += xpath20(dctx);
 
