@@ -2,11 +2,11 @@
  * qt3run.c: run the W3C QT3 test suite against libxpath3
  *
  * Compile-only mode, the default, compiles each expression with the
- * namespaces and variables of its environment. A test passes if it
- * compiles and the expected result allows that, or if compiling fails
- * with an error code the expected result names. Static errors (XPST,
- * XQST) must be raised by compiling; any other expected error counts
- * as "may compile", because evaluation raises it.
+ * namespaces, decimal formats and variables of its environment. A test
+ * passes if it compiles and the expected result allows that, or if
+ * compiling fails with an error code the expected result names. Static
+ * errors (XPST, XQST) must be raised by compiling; any other expected
+ * error counts as "may compile", because evaluation raises it.
  *
  * Evaluation mode (-e) also evaluates the expression, with the source
  * documents and parameters of its environment, and checks the result
@@ -67,6 +67,9 @@
 #include "private/xp3value.h"
 
 #define QT3_NS "http://www.w3.org/2010/09/qt-fots-catalog"
+
+/* Marks a known failure of evaluation mode only */
+#define QT3_EVAL_ONLY "eval:"
 
 /* Longest part of an expression or result shown for a failure */
 #define QT3_MAX_SHOWN 300
@@ -146,14 +149,44 @@ static const struct {
     /* One current Unicode version, no older ones (D4) */
     { "unicode-version", NULL },
     { "unicode-normalization-form", "FULLY-NORMALIZED" },
-    /* Formatting beyond the defaults is not planned yet */
-    { "format-integer-sequence", NULL },
-    { "calendar", NULL },
-    { "limits", NULL }
+    /* No timezone database: the place of the date formatting
+     * functions changes nothing (DESIGN.md, D52) */
+    { "feature", "olson-timezone" },
+    /* Only the Gregorian and ISO calendars (D52) */
+    { "calendar", NULL }
 };
 
 /* Languages for date and number formatting */
 static const char *const qt3Languages[] = { "en" };
+
+/* The numbering sequences of fn:format-integer that QT3 asks about and
+ * the library has (D56): Arabic-Indic digits as one of the decimal
+ * digit families, Greek letters and enclosed digits. Chinese numerals
+ * are not among them. */
+static const char *const qt3Sequences[] = {
+    "\xD9\xA1",       /* U+0661, Arabic-Indic digit one */
+    "\xCE\xB1",       /* U+03B1, Greek small letter alpha */
+    "\xCE\x91",       /* U+0391, Greek capital letter alpha */
+    "\xE2\x91\xA0",   /* U+2460, circled digit one */
+    "\xE2\x91\xB4",   /* U+2474, parenthesized digit one */
+    "\xE2\x92\x88"    /* U+2488, digit one full stop */
+};
+
+/* The limits QT3 asks about that the library has: years before 1 */
+static const char *const qt3Limits[] = { "year_lt_0" };
+
+/* Whether a token is one of a list of strings */
+static int
+tokenListed(const char *const *list, size_t count, const char *token,
+            size_t len) {
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        if ((strlen(list[i]) == len) && (strncmp(list[i], token, len) == 0))
+            return(1);
+    }
+    return(0);
+}
 
 static int
 isElement(xmlNodePtr node, const char *name) {
@@ -199,14 +232,15 @@ tokenSupported(const char *type, const char *token, size_t len) {
     size_t i;
 
     if ((strcmp(type, "language") == 0) ||
-        (strcmp(type, "default-language") == 0)) {
-        for (i = 0; i < sizeof(qt3Languages) / sizeof(qt3Languages[0]); i++) {
-            if ((strlen(qt3Languages[i]) == len) &&
-                (strncmp(qt3Languages[i], token, len) == 0))
-                return(1);
-        }
-        return(0);
-    }
+        (strcmp(type, "default-language") == 0))
+        return(tokenListed(qt3Languages, sizeof(qt3Languages) /
+                           sizeof(qt3Languages[0]), token, len));
+    if (strcmp(type, "format-integer-sequence") == 0)
+        return(tokenListed(qt3Sequences, sizeof(qt3Sequences) /
+                           sizeof(qt3Sequences[0]), token, len));
+    if (strcmp(type, "limits") == 0)
+        return(tokenListed(qt3Limits, sizeof(qt3Limits) /
+                           sizeof(qt3Limits[0]), token, len));
     for (i = 0; i < sizeof(qt3Unsupported) / sizeof(qt3Unsupported[0]); i++) {
         if (strcmp(qt3Unsupported[i].type, type) != 0)
             continue;
@@ -506,11 +540,80 @@ declareVariable(xp3StaticContext *ctx, xmlNodePtr node, const xmlChar *name) {
     return(ret);
 }
 
+/* The attributes of <decimal-format> and the properties they set */
+static const struct {
+    const char *name;
+    xp3DecimalFormatProperty property;
+} qt3FormatProperties[] = {
+    { "decimal-separator",  XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR },
+    { "grouping-separator", XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR },
+    { "infinity",           XP3_DECIMAL_FORMAT_INFINITY },
+    { "minus-sign",         XP3_DECIMAL_FORMAT_MINUS_SIGN },
+    { "NaN",                XP3_DECIMAL_FORMAT_NAN },
+    { "percent",            XP3_DECIMAL_FORMAT_PERCENT },
+    { "per-mille",          XP3_DECIMAL_FORMAT_PER_MILLE },
+    { "zero-digit",         XP3_DECIMAL_FORMAT_ZERO_DIGIT },
+    { "digit",              XP3_DECIMAL_FORMAT_DIGIT },
+    { "pattern-separator",  XP3_DECIMAL_FORMAT_PATTERN_SEPARATOR },
+    { "exponent-separator", XP3_DECIMAL_FORMAT_EXPONENT_SEPARATOR }
+};
+
+#define QT3_FORMAT_PROPERTIES \
+    (sizeof(qt3FormatProperties) / sizeof(qt3FormatProperties[0]))
+
+/*
+ * Declare the decimal format of a <decimal-format> element: unnamed
+ * without a name attribute, else named by a QName whose prefix is
+ * bound in the catalog, and in no namespace without a prefix. Each
+ * attribute of the catalog schema sets its property.
+ */
+static int
+declareDecimalFormat(xp3StaticContext *ctx, xmlNodePtr node) {
+    xp3DecimalFormatSetting settings[QT3_FORMAT_PROPERTIES];
+    xmlChar *values[QT3_FORMAT_PROPERTIES];
+    xmlChar *name = xmlGetProp(node, BAD_CAST "name");
+    const xmlChar *local = name;
+    const xmlChar *uri = NULL;
+    size_t count = 0;
+    size_t i;
+    int ret = -1;
+
+    if (name != NULL) {
+        xmlChar *colon = BAD_CAST strchr((const char *) name, ':');
+
+        if (colon != NULL) {
+            xmlNsPtr ns;
+
+            *colon = 0;
+            ns = xmlSearchNs(node->doc, node, name);
+            if (ns == NULL)
+                goto done;
+            uri = ns->href;
+            local = colon + 1;
+        }
+    }
+    for (i = 0; i < QT3_FORMAT_PROPERTIES; i++) {
+        values[i] = xmlGetProp(node, BAD_CAST qt3FormatProperties[i].name);
+        if (values[i] == NULL)
+            continue;
+        settings[count].property = qt3FormatProperties[i].property;
+        settings[count].value = values[i];
+        count++;
+    }
+    ret = xp3DeclareDecimalFormat(ctx, uri, local, settings, count);
+    for (i = 0; i < QT3_FORMAT_PROPERTIES; i++)
+        xmlFree(values[i]);
+
+done:
+    xmlFree(name);
+    return(ret);
+}
+
 /*
  * Apply what an environment declares for compiling: namespaces, where
  * the empty prefix sets the default element namespace, the static base
- * URI, where "#UNDEFINED" means none, and the variables of <param> and
- * <source role="$name">.
+ * URI, where "#UNDEFINED" means none, decimal formats, and the
+ * variables of <param> and <source role="$name">.
  */
 static int
 applyEnvironment(xp3StaticContext *ctx, xmlNodePtr env) {
@@ -536,6 +639,8 @@ applyEnvironment(xp3StaticContext *ctx, xmlNodePtr env) {
             else
                 ret = xp3SetBaseURI(ctx, uri);
             xmlFree(uri);
+        } else if (isElement(cur, "decimal-format")) {
+            ret = declareDecimalFormat(ctx, cur);
         } else if (isElement(cur, "param")) {
             xmlChar *name = xmlGetProp(cur, BAD_CAST "name");
 
@@ -883,11 +988,11 @@ applyDynamic(qt3Run *run, xmlNodePtr env, xp3DynamicContext *ctx) {
             xmlFree(uri);
         } else if (!isElement(cur, "namespace") &&
                    !isElement(cur, "static-base-uri") &&
+                   !isElement(cur, "decimal-format") &&
                    !isElement(cur, "description") &&
                    !isElement(cur, "created") &&
                    !isElement(cur, "modified")) {
-            /* collection, resource, context-item, decimal-format,
-             * schema */
+            /* collection, resource, context-item, schema */
             ret = QT3_NOT_JUDGED;
         }
     }
@@ -1560,7 +1665,9 @@ done:
 }
 
 /*
- * Load known failures: one "set/case" per line, # starts a comment.
+ * Load known failures: one "set/case" per line, # starts a comment. A
+ * line that starts with "eval:" is a failure of evaluation mode only,
+ * and is left out in compile-only mode.
  */
 static int
 loadKnown(qt3Run *run, const char *path) {
@@ -1588,6 +1695,13 @@ loadKnown(qt3Run *run, const char *path) {
         end = line + strlen(line);
         while ((end > line) && ((end[-1] == ' ') || (end[-1] == '\t')))
             *--end = 0;
+        if (strncmp(line, QT3_EVAL_ONLY, strlen(QT3_EVAL_ONLY)) == 0) {
+            /* A compiled expression passes compile-only mode, and the
+             * entry would count as fixed there */
+            if (!run->evaluate)
+                continue;
+            line += strlen(QT3_EVAL_ONLY);
+        }
         if (*line != 0)
             xmlHashAddEntry(run->known, BAD_CAST line, (void *) 1);
     }

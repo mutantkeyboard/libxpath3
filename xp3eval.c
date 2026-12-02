@@ -379,9 +379,16 @@ typedef struct {
     size_t maxItems;
     xp3LanguageLevel level;
     const xp3StaticNamespaces *namespaces; /* of the expression, for
-                                 * casting strings to xs:QName */
+                                 * casting strings to xs:QName, the
+                                 * calendar of the date formatting
+                                 * functions and the decimal format of
+                                 * fn:format-number, NULL if it kept
+                                 * none */
     const xmlChar *baseUri;     /* the static base URI the expression
                                  * keeps, or NULL */
+    const xp3DecimalFormats *decimalFormats; /* that the expression
+                                 * keeps for fn:format-number, NULL if
+                                 * it kept none */
     xp3TraceFunc traceFunc;     /* of the dynamic context, or NULL */
     void *traceData;
     xp3DocumentResolver docResolver; /* of the dynamic context, or
@@ -3475,6 +3482,36 @@ xp3FuncBaseUri(xp3FuncCall *call) {
 }
 
 /**
+ * Find the namespace URI of a prefix among the statically known
+ * namespaces, which the compiled expression keeps for the calls that
+ * need them (xp3FuncNeedsNamespaces()).
+ *
+ * @param call    the call
+ * @param prefix  the prefix
+ * @returns the URI, or NULL if the prefix is not bound or the
+ *          expression kept no namespaces
+ */
+const xmlChar *
+xp3FuncStaticNamespace(xp3FuncCall *call, const xmlChar *prefix) {
+    return(xp3StaticNamespaceUri(call->ev->namespaces, prefix));
+}
+
+/**
+ * Find a decimal format among those the compiled expression keeps for
+ * fn:format-number (xp3FuncNeedsDecimalFormats()), also while folding.
+ *
+ * @param call  the call
+ * @param uri   the namespace URI of the name, NULL for none
+ * @param name  the local name, or NULL for the unnamed format
+ * @returns the format, or NULL if none has a name given
+ */
+const xp3DecimalFormat *
+xp3FuncDecimalFormat(xp3FuncCall *call, const xmlChar *uri,
+                     const xmlChar *name) {
+    return(xp3DecimalFormatFind(call->ev->decimalFormats, uri, name));
+}
+
+/**
  * Pass a value and its label to the trace function of the evaluation,
  * if the dynamic context has one; otherwise do nothing.
  *
@@ -3906,6 +3943,7 @@ evalSetup(xp3Eval *ev, const xp3Expr *expr, const xp3DynamicContext *ctx) {
     ev->level = expr->level;
     ev->namespaces = expr->namespaces;
     ev->baseUri = expr->baseUri;
+    ev->decimalFormats = expr->decimalFormats;
     ev->clock.available = 1;
     if (ctx != NULL) {
         ev->traceFunc = ctx->traceFunc;
@@ -4092,6 +4130,7 @@ xp3EvaluateBoolean(const xp3Expr *expr, xp3DynamicContext *ctx,
  * @param slotCount      their number
  * @param level          the language level
  * @param namespaces     the namespaces the expression keeps, or NULL
+ * @param decimalFormats the decimal formats it keeps, or NULL
  * @param maxOperations  the most steps, see evalCount()
  * @param maxItems       the most items of any sequence built
  * @param maxBytes       the most bytes of any value made, see
@@ -4104,6 +4143,7 @@ xp3ErrCode
 xp3EvalConstant(const xp3AstNode *node, xp3Value **slots, int slotCount,
                 xp3LanguageLevel level,
                 const xp3StaticNamespaces *namespaces,
+                const xp3DecimalFormats *decimalFormats,
                 uint64_t maxOperations, size_t maxItems, size_t maxBytes,
                 xp3Value **value, uint64_t *operations) {
     xp3ErrCode ret = XP3_ERR_OK;
@@ -4113,6 +4153,7 @@ xp3EvalConstant(const xp3AstNode *node, xp3Value **slots, int slotCount,
     memset(&ev, 0, sizeof(ev));
     ev.level = level;
     ev.namespaces = namespaces;
+    ev.decimalFormats = decimalFormats;
     ev.maxItems = maxItems;
     ev.maxBytes = maxBytes;
     ev.maxOperations = maxOperations;

@@ -106,6 +106,18 @@ static xp3Sequence *fuzzVariable;           /* bound to $v */
 static xp3Sequence *fuzzString;             /* bound to $ex:w */
 static int fuzzInjects;
 
+/* The decimal format ex:n, for fn:format-number#3: separators swapped,
+ * Arabic-Indic digits and its own strings */
+static const xp3DecimalFormatSetting xp3FuzzFormat[] = {
+    { XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR, BAD_CAST "," },
+    { XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR, BAD_CAST "." },
+    { XP3_DECIMAL_FORMAT_ZERO_DIGIT, BAD_CAST "\xD9\xA0" },
+    { XP3_DECIMAL_FORMAT_MINUS_SIGN, BAD_CAST "~" },
+    { XP3_DECIMAL_FORMAT_EXPONENT_SEPARATOR, BAD_CAST "E" },
+    { XP3_DECIMAL_FORMAT_INFINITY, BAD_CAST "inf" },
+    { XP3_DECIMAL_FORMAT_NAN, BAD_CAST "nan" }
+};
+
 static xp3StaticContext *
 newContext(xp3LanguageLevel level, int optimize) {
     xp3StaticContext *ctx = xp3NewStaticContext();
@@ -118,7 +130,11 @@ newContext(xp3LanguageLevel level, int optimize) {
         (xp3SetBaseURI(ctx, BAD_CAST XP3_FUZZ_BASE) < 0) ||
         (xp3DeclareVariable(ctx, NULL, BAD_CAST "v") < 0) ||
         (xp3DeclareVariable(ctx, BAD_CAST "urn:example",
-                            BAD_CAST "w") < 0)) {
+                            BAD_CAST "w") < 0) ||
+        (xp3DeclareDecimalFormat(ctx, BAD_CAST "urn:example", BAD_CAST "n",
+                                 xp3FuzzFormat,
+                                 sizeof(xp3FuzzFormat) /
+                                 sizeof(xp3FuzzFormat[0])) < 0)) {
         fprintf(stderr, "xp3eval: cannot create the contexts\n");
         exit(1);
     }

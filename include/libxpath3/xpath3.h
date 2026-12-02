@@ -279,6 +279,50 @@ typedef void (*xp3TraceFunc)(const xp3Sequence *value,
 typedef xmlDocPtr (*xp3DocumentResolver)(const xmlChar *uri,
                                          void *userData);
 
+/**
+ * The properties of a decimal format (XPath 3.1, 2.1.1, "statically
+ * known decimal formats"; F&O 3.1, 4.7.1).
+ */
+typedef enum {
+    /** separates the integer and the fraction part; default "." */
+    XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR = 0,
+    /** separates groups of digits; default "," */
+    XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR,
+    /** the string for infinity; default "Infinity" */
+    XP3_DECIMAL_FORMAT_INFINITY,
+    /** the sign of a negative number; default "-" */
+    XP3_DECIMAL_FORMAT_MINUS_SIGN,
+    /** the string for NaN; default "NaN" */
+    XP3_DECIMAL_FORMAT_NAN,
+    /** the percent sign; default "%" */
+    XP3_DECIMAL_FORMAT_PERCENT,
+    /** the per-mille sign; default U+2030 */
+    XP3_DECIMAL_FORMAT_PER_MILLE,
+    /** the digit zero, which selects the family of ten digits;
+     *  default "0" */
+    XP3_DECIMAL_FORMAT_ZERO_DIGIT,
+    /** an optional digit in the picture; default "#" */
+    XP3_DECIMAL_FORMAT_DIGIT,
+    /** separates the positive and the negative sub-picture;
+     *  default ";" */
+    XP3_DECIMAL_FORMAT_PATTERN_SEPARATOR,
+    /** separates the mantissa and the exponent in the picture and in
+     *  the result; default "e". Used at XPath 3.1 only. */
+    XP3_DECIMAL_FORMAT_EXPONENT_SEPARATOR
+} xp3DecimalFormatProperty;
+
+/**
+ * One property of a decimal format and its value.
+ */
+typedef struct {
+    /** which property */
+    xp3DecimalFormatProperty property;
+    /** the value in UTF-8: one character, except for
+     *  XP3_DECIMAL_FORMAT_INFINITY and XP3_DECIMAL_FORMAT_NAN, which
+     *  take any string */
+    const xmlChar *value;
+} xp3DecimalFormatSetting;
+
 /*
  * Version
  */
@@ -327,6 +371,12 @@ XP3PUBFUN int
 XP3PUBFUN int
 		    xp3SetBaseURI		(xp3StaticContext *ctx,
 						 const xmlChar *uri);
+XP3PUBFUN int
+		    xp3DeclareDecimalFormat	(xp3StaticContext *ctx,
+						 const xmlChar *uri,
+						 const xmlChar *name,
+						 const xp3DecimalFormatSetting *settings,
+						 size_t count);
 
 /*
  * Extension functions

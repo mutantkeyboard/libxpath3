@@ -26,9 +26,12 @@
  * The results are stored in the tree itself (xp3ast.h says which
  * fields). A constructor function call such as xs:integer($x) becomes
  * ($x cast as xs:integer?), which is how XPath 3.1, 3.14.4 defines it.
- * An expression that may cast a string to xs:QName also keeps a copy
- * of the statically known namespaces (saveNamespaces()), and every
- * expression a copy of the static base URI, if there is one
+ * An expression that may cast a string to xs:QName, or that calls a
+ * function that resolves a prefix when it is evaluated
+ * (xp3FuncNeedsNamespaces()), also keeps a copy of the statically
+ * known namespaces (saveNamespaces()), one that calls fn:format-number
+ * a copy of the declared decimal formats (saveDecimalFormats()), and
+ * every expression a copy of the static base URI, if there is one
  * (saveBaseUri()).
  *
  * The signatures of extension functions are resolved with the same
@@ -113,9 +116,14 @@ typedef struct {
         const xp3ExtFunction *copy; /* in the tree */
     } funcs[XP3_FUNC_CACHE];
     int funcCount;
-    int needsNamespaces;            /* a string may be cast to xs:QName */
+    int needsNamespaces;            /* a string may be cast to xs:QName,
+                                     * or a call resolves a prefix */
     const xp3StaticNamespaces *namespaces; /* copied after analysis if
                                      * needed, see saveNamespaces() */
+    int needsDecimalFormats;        /* fn:format-number is called */
+    const xp3DecimalFormats *decimalFormats; /* copied after analysis
+                                     * if needed and declared, see
+                                     * saveDecimalFormats() */
 } xp3Analysis;
 
 /* The built-in schema types that are not atomic, see xp3SchemaType */
@@ -816,6 +824,10 @@ resolveFunction(xp3Analysis *st, xp3AstNode *node, int arity) {
     info = xp3FuncLookup(node->uri, node->text, arity, st->level);
     if (info != NULL) {
         node->func = info;
+        if (xp3FuncNeedsNamespaces(info))
+            st->needsNamespaces = 1;
+        if (xp3FuncNeedsDecimalFormats(info))
+            st->needsDecimalFormats = 1;
         return(0);
     }
     ext = lookupExtension(st, node->uri, node->text, arity);
@@ -1181,7 +1193,8 @@ tryFold(xp3Optimizer *opt, xp3AstNode *node) {
         xp3ErrCode err;
 
         err = xp3EvalConstant(node, opt->slots, opt->st->slotCount,
-                              opt->st->level, opt->st->namespaces, limit,
+                              opt->st->level, opt->st->namespaces,
+                              opt->st->decimalFormats, limit,
                               XP3_FOLD_ITEMS, maxBytes, &value, &used);
         opt->budget -= (used < opt->budget) ? used : opt->budget;
         if (err == XP3_ERR_NO_MEMORY) {
@@ -1714,6 +1727,57 @@ saveNamespaces(xp3Analysis *st) {
     return(0);
 }
 
+/* A copy of a string in the tree, or NULL if memory ran out */
+static const xmlChar *
+treeString(xp3Analysis *st, const xmlChar *str) {
+    return(xp3AstStrndup(st->ast, str, strlen((const char *) str)));
+}
+
+/*
+ * Copy the decimal formats the static context declares into the tree,
+ * once, for an expression that calls fn:format-number: all of them, as
+ * the name of a format may only be known when the call is evaluated.
+ * Evaluation and folding read them from the expression, never from the
+ * static context, as the namespaces of saveNamespaces(). Without
+ * declared formats nothing is copied, and the unnamed format is the
+ * default one.
+ */
+static int
+saveDecimalFormats(xp3Analysis *st) {
+    xp3DecimalFormats *saved;
+    xp3DecimalFormat *formats;
+    int count;
+    int i;
+
+    if ((st->ctx == NULL) || (st->ctx->decimalFormatCount == 0))
+        return(0);
+    count = st->ctx->decimalFormatCount;
+    formats = xp3AstAlloc(st->ast, (size_t) count * sizeof(*formats));
+    saved = xp3AstAlloc(st->ast, sizeof(*saved));
+    if ((formats == NULL) || (saved == NULL))
+        return(staticNoMemory(st));
+    for (i = 0; i < count; i++) {
+        const xp3DecimalFormat *from = st->ctx->decimalFormats[i];
+        xp3DecimalFormat *copy = &formats[i];
+
+        *copy = *from;
+        if (from->uri != NULL)
+            copy->uri = staticUri(st, from->uri);
+        if (from->name != NULL)
+            copy->name = treeString(st, from->name);
+        copy->infinity = treeString(st, from->infinity);
+        copy->nan = treeString(st, from->nan);
+        if (((from->uri != NULL) && (copy->uri == NULL)) ||
+            ((from->name != NULL) && (copy->name == NULL)) ||
+            (copy->infinity == NULL) || (copy->nan == NULL))
+            return(staticNoMemory(st));
+    }
+    saved->formats = formats;
+    saved->count = count;
+    st->decimalFormats = saved;
+    return(0);
+}
+
 /*
  * Copy the static base URI, if the context has one, into the tree.
  * fn:static-base-uri, fn:resolve-uri#1 and relative collation URIs
@@ -1785,6 +1849,8 @@ xp3CompileLength(const xp3StaticContext *ctx, const xmlChar *expr,
         goto done;
     if (st.needsNamespaces && (saveNamespaces(&st) < 0))
         goto done;
+    if (st.needsDecimalFormats && (saveDecimalFormats(&st) < 0))
+        goto done;
     if (((ctx == NULL) || !ctx->noOptimize) && (optimize(&st) < 0))
         goto done;
 
@@ -1797,6 +1863,7 @@ xp3CompileLength(const xp3StaticContext *ctx, const xmlChar *expr,
     ret->level = st.level;
     ret->slotCount = st.slotCount;
     ret->namespaces = st.namespaces;
+    ret->decimalFormats = st.decimalFormats;
     if ((saveVariables(&st, ret) < 0) || (saveBaseUri(&st, ret) < 0)) {
         xmlFree(ret);
         ret = NULL;

@@ -1937,13 +1937,22 @@ xp3LexicalQNameClear(xp3LexicalQName *qname) {
     qname->local = NULL;
 }
 
-/* The URI a prefix is bound to in the statically known namespaces, or
- * NULL */
-static const xmlChar *
-lookupStaticPrefix(const xp3StaticNamespaces *namespaces,
-                   const xmlChar *prefix) {
+/**
+ * Find the URI a prefix is bound to in the statically known namespaces
+ * a compiled expression keeps.
+ *
+ * @param namespaces  the namespaces, or NULL if the expression kept
+ *                    none
+ * @param prefix      the prefix
+ * @returns the URI, or NULL if the prefix is not bound
+ */
+const xmlChar *
+xp3StaticNamespaceUri(const xp3StaticNamespaces *namespaces,
+                      const xmlChar *prefix) {
     int i;
 
+    if (namespaces == NULL)
+        return(NULL);
     for (i = 0; i < namespaces->count; i++) {
         if (xmlStrEqual(namespaces->bindings[i].prefix, prefix))
             return(namespaces->bindings[i].uri);
@@ -1980,7 +1989,7 @@ xp3CastToQName(const xmlChar *str, const xp3StaticNamespaces *namespaces,
         return(err);
 
     if (qname.prefix != NULL)
-        uri = lookupStaticPrefix(namespaces, qname.prefix);
+        uri = xp3StaticNamespaceUri(namespaces, qname.prefix);
     else
         uri = namespaces->defaultElementNs;
 

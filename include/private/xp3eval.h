@@ -20,6 +20,7 @@
 
 #include <libxpath3/xpath3.h>
 #include "private/xp3ast.h"
+#include "private/xp3context.h"
 #include "private/xp3error.h"
 #include "private/xp3ops.h"
 #include "private/xp3value.h"
@@ -66,6 +67,7 @@ xp3ErrCode
 xp3EvalConstant(const xp3AstNode *node, xp3Value **slots, int slotCount,
                 xp3LanguageLevel level,
                 const xp3StaticNamespaces *namespaces,
+                const xp3DecimalFormats *decimalFormats,
                 uint64_t maxOperations, size_t maxItems, size_t maxBytes,
                 xp3Value **value, uint64_t *operations);
 

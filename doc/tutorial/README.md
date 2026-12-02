@@ -6,9 +6,9 @@ Seven tutorials for C programmers who know libxml2 and XPath 1.0 and want to emb
 |---|---|---|---|
 | 1 | [First query](01-first-query.md): parse, compile, evaluate, walk the result, report errors | [`01-first-query.c`](../../examples/01-first-query.c) | [`library.xml`](../../examples/data/library.xml) |
 | 2 | [Variables, namespaces, reuse](02-namespaces-variables.md): prefixes, default namespaces, variables, one expression on many nodes | [`02-namespaces-variables.c`](../../examples/02-namespaces-variables.c) | [`feed.xml`](../../examples/data/feed.xml) |
-| 3 | [Numbers](03-numbers.md): decimals and doubles, sums, division, rounding, reading numbers in C | [`03-numbers.c`](../../examples/03-numbers.c) | [`inventory.xml`](../../examples/data/inventory.xml) |
+| 3 | [Numbers](03-numbers.md): decimals and doubles, sums, division, rounding, formatting integers and numbers, reading numbers in C | [`03-numbers.c`](../../examples/03-numbers.c) | [`inventory.xml`](../../examples/data/inventory.xml) |
 | 4 | [Strings and regular expressions](04-strings-regex.md): Unicode, case, whitespace, patterns and flags | [`04-strings-regex.c`](../../examples/04-strings-regex.c) | [`contacts.xml`](../../examples/data/contacts.xml) |
-| 5 | [Dates, times and durations](05-dates-times.md): timezones, month arithmetic, a fixed clock | [`05-dates-times.c`](../../examples/05-dates-times.c) | [`timetable.xml`](../../examples/data/timetable.xml) |
+| 5 | [Dates, times and durations](05-dates-times.md): timezones, month arithmetic, formatting for display, a fixed clock | [`05-dates-times.c`](../../examples/05-dates-times.c) | [`timetable.xml`](../../examples/data/timetable.xml) |
 | 6 | [Extension functions](06-extension-functions.md): C functions with signatures, errors, folding, user data | [`06-extension-functions.c`](../../examples/06-extension-functions.c) | [`inventory.xml`](../../examples/data/inventory.xml) |
 | 7 | [Untrusted expressions](07-untrusted-expressions.md): limits, error codes, a document resolver, XPath 2.0 only, a checklist | [`07-untrusted-expressions.c`](../../examples/07-untrusted-expressions.c) | [`library.xml`](../../examples/data/library.xml), [`loans.xml`](../../examples/data/loans.xml) |
 

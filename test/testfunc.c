@@ -444,6 +444,20 @@ testImplementations(void) {
         { "current-date", 0, XP3_FUNC_CONTEXT },
         { "current-time", 0, XP3_FUNC_CONTEXT },
         { "implicit-timezone", 0, XP3_FUNC_CONTEXT },
+        /* The default language, calendar and place make all but
+         * format-integer#3 context-dependent */
+        { "format-integer", 2, XP3_FUNC_CONTEXT },
+        { "format-integer", 3, 0 },
+        { "format-date", 2, XP3_FUNC_CONTEXT },
+        { "format-date", 5, XP3_FUNC_CONTEXT },
+        { "format-time", 2, XP3_FUNC_CONTEXT },
+        { "format-time", 5, XP3_FUNC_CONTEXT },
+        { "format-dateTime", 2, XP3_FUNC_CONTEXT },
+        { "format-dateTime", 5, XP3_FUNC_CONTEXT },
+        /* Context-dependent with a decimal format name, which the
+         * static context resolves (F&O 3.1, 4.7.2) */
+        { "format-number", 2, 0 },
+        { "format-number", 3, XP3_FUNC_CONTEXT },
         /* Never folded: they ask the resolver of the evaluation */
         { "doc", 1, XP3_FUNC_CONTEXT },
         { "doc-available", 1, XP3_FUNC_CONTEXT },
@@ -498,9 +512,6 @@ testImplementations(void) {
     check(count == sizeof(implemented) / sizeof(implemented[0]) +
                    sizeof(math) / sizeof(math[0]),
           "no other function implemented");
-    check(xp3FuncImplementation(lookup(FN, "format-number", 2,
-                                       XP3_XPATH_31)) == NULL,
-          "fn:format-number#2 is not implemented yet");
     check(xp3FuncImplementation(lookup(FN, "analyze-string", 2,
                                        XP3_XPATH_31)) == NULL,
           "fn:analyze-string#2 is not implemented yet");

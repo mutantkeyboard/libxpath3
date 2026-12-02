@@ -91,6 +91,9 @@ int
 xp3UnicodeIsInGroup(int c, char group);
 
 int
+xp3UnicodeDigitValue(int c, int *zero);
+
+int
 xp3UnicodeBlock(const xmlChar *name, size_t len, int *first, int *last);
 
 int

@@ -75,6 +75,11 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_ROUND_2] = xp3FnRound,
     [XP3_FN_ROUND_HALF_TO_EVEN_1] = xp3FnRoundHalfToEven,
     [XP3_FN_ROUND_HALF_TO_EVEN_2] = xp3FnRoundHalfToEven,
+    /* Formatting integers (4.6) and numbers (4.7) */
+    [XP3_FN_FORMAT_INTEGER_2] = xp3FnFormatInteger,
+    [XP3_FN_FORMAT_INTEGER_3] = xp3FnFormatInteger,
+    [XP3_FN_FORMAT_NUMBER_2] = xp3FnFormatNumber,
+    [XP3_FN_FORMAT_NUMBER_3] = xp3FnFormatNumber,
     /* Trigonometric and exponential functions (4.8) */
     [XP3_FN_MATH_PI_0] = xp3MathPi,
     [XP3_FN_MATH_EXP_1] = xp3MathExp,
@@ -173,6 +178,13 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_ADJUST_DATE_TO_TIMEZONE_2] = xp3FnAdjustDateToTimezone,
     [XP3_FN_ADJUST_TIME_TO_TIMEZONE_1] = xp3FnAdjustTimeToTimezone,
     [XP3_FN_ADJUST_TIME_TO_TIMEZONE_2] = xp3FnAdjustTimeToTimezone,
+    /* Formatting dates and times (9.8) */
+    [XP3_FN_FORMAT_DATETIME_2] = xp3FnFormatDateTime,
+    [XP3_FN_FORMAT_DATETIME_5] = xp3FnFormatDateTime,
+    [XP3_FN_FORMAT_DATE_2] = xp3FnFormatDate,
+    [XP3_FN_FORMAT_DATE_5] = xp3FnFormatDate,
+    [XP3_FN_FORMAT_TIME_2] = xp3FnFormatTime,
+    [XP3_FN_FORMAT_TIME_5] = xp3FnFormatTime,
     /* Parsing dates (9.9) */
     [XP3_FN_PARSE_IETF_DATE_1] = xp3FnParseIetfDate,
     /* QNames (10.1 and 10.2) */
@@ -434,6 +446,41 @@ xp3FuncNeverFolded(const xp3FuncInfo *info) {
     int id = signatureId(info);
 
     return((id == XP3_FN_TRACE_1) || (id == XP3_FN_TRACE_2));
+}
+
+/**
+ * Whether calls of a function need the statically known namespaces
+ * when they are evaluated: fn:format-date, fn:format-time and
+ * fn:format-dateTime with five arguments resolve the prefix of a
+ * calendar name with them (F&O 3.1, 9.8.4.8), and fn:format-number#3
+ * that of a decimal format (4.7.2). Static analysis then keeps a copy
+ * in the compiled expression, as for casts to xs:QName.
+ *
+ * @param info  the signature
+ * @returns 1 or 0
+ */
+int
+xp3FuncNeedsNamespaces(const xp3FuncInfo *info) {
+    int id = signatureId(info);
+
+    return((id == XP3_FN_FORMAT_DATE_5) || (id == XP3_FN_FORMAT_TIME_5) ||
+           (id == XP3_FN_FORMAT_DATETIME_5) ||
+           (id == XP3_FN_FORMAT_NUMBER_3));
+}
+
+/**
+ * Whether calls of a function need the decimal formats of the static
+ * context when they are evaluated: fn:format-number (F&O 3.1, 4.7).
+ * Static analysis then keeps a copy in the compiled expression.
+ *
+ * @param info  the signature
+ * @returns 1 or 0
+ */
+int
+xp3FuncNeedsDecimalFormats(const xp3FuncInfo *info) {
+    int id = signatureId(info);
+
+    return((id == XP3_FN_FORMAT_NUMBER_2) || (id == XP3_FN_FORMAT_NUMBER_3));
 }
 
 /**

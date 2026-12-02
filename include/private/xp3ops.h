@@ -74,6 +74,10 @@ xp3ParseLexicalQName(const xmlChar *str, xp3LexicalQName *qname);
 void
 xp3LexicalQNameClear(xp3LexicalQName *qname);
 
+const xmlChar *
+xp3StaticNamespaceUri(const xp3StaticNamespaces *namespaces,
+                      const xmlChar *prefix);
+
 xp3ErrCode
 xp3CastToQName(const xmlChar *str, const xp3StaticNamespaces *namespaces,
                xp3Atomic **res);

@@ -20,6 +20,7 @@
 
 #include <libxpath3/xpath3.h>
 #include "private/xp3ast.h"
+#include "private/xp3context.h"
 #include "private/xp3error.h"
 #include "private/xp3value.h"
 
@@ -126,6 +127,12 @@ xp3FuncCount(void);
 int
 xp3FuncNeverFolded(const xp3FuncInfo *info);
 
+int
+xp3FuncNeedsNamespaces(const xp3FuncInfo *info);
+
+int
+xp3FuncNeedsDecimalFormats(const xp3FuncInfo *info);
+
 const xp3FuncInfo *
 xp3FuncAt(size_t index);
 
@@ -193,6 +200,13 @@ xp3FuncClock(xp3FuncCall *call);
 
 const xmlChar *
 xp3FuncBaseUri(xp3FuncCall *call);
+
+const xmlChar *
+xp3FuncStaticNamespace(xp3FuncCall *call, const xmlChar *prefix);
+
+const xp3DecimalFormat *
+xp3FuncDecimalFormat(xp3FuncCall *call, const xmlChar *uri,
+                     const xmlChar *name);
 
 void
 xp3FuncTrace(xp3FuncCall *call, const xp3Value *value, const xmlChar *label);
@@ -704,6 +718,22 @@ xp3FnImplicitTimezone(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnParseIetfDate(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnformat.c */
+xp3Value *
+xp3FnFormatInteger(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFormatNumber(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFormatDateTime(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFormatDate(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFormatTime(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnqname.c */
 xp3Value *

@@ -82,9 +82,16 @@ typedef enum
     XP3_ERR_FODC0001,  /* fn:id or fn:idref outside a document */
     XP3_ERR_FODC0002,  /* no document or collection for a URI */
     XP3_ERR_FODC0005,  /* the argument of fn:doc is not a URI */
+    XP3_ERR_FODF1280,  /* invalid or undeclared decimal format name */
+    XP3_ERR_FODF1310,  /* invalid picture of fn:format-integer or
+                        * fn:format-number */
     XP3_ERR_FODT0001,  /* overflow in date or time arithmetic */
     XP3_ERR_FODT0002,  /* overflow in duration arithmetic */
     XP3_ERR_FODT0003,  /* invalid timezone value */
+    XP3_ERR_FOFD1340,  /* invalid picture, calendar or language of a
+                        * date formatting function */
+    XP3_ERR_FOFD1350,  /* a date formatting picture asks for a component
+                        * the value doesn't have */
     XP3_ERR_FONS0004,  /* no namespace bound to a prefix */
     XP3_ERR_FONS0005,  /* no static base URI to resolve against */
     XP3_ERR_FOTY0013,  /* atomizing a function item */

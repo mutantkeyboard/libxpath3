@@ -126,6 +126,24 @@ static const char xp3ThreadDocExpr[] =
 
 static const char xp3ThreadDocExpected[] = "x y true false 2 true";
 
+/* fn:format-number with a named format, its prefix resolved and the
+ * name and value known only from the document */
+static const char xp3ThreadFormatExpr[] =
+    "(format-number(number(//c) * 1000, '#.##0,00', 'ex:' || name(/r)), "
+    "format-number(-number(//c), '0.0', string(//a[1]/@id)), "
+    "format-number(xs:decimal(//c), '0,0e0', 'Q{urn:example}r'))";
+
+static const char xp3ThreadFormatExpected[] = "4.500,00 [4.5 4,5e0";
+
+static const xp3DecimalFormatSetting xp3ThreadFormat[] = {
+    { XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR, BAD_CAST "," },
+    { XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR, BAD_CAST "." }
+};
+
+static const xp3DecimalFormatSetting xp3ThreadBrackets[] = {
+    { XP3_DECIMAL_FORMAT_MINUS_SIGN, BAD_CAST "[" }
+};
+
 /* The URIs the resolver is asked for in each evaluation */
 #define XP3_THREAD_DOC_URIS 3
 
@@ -138,6 +156,7 @@ static xp3Expr *threadClockExpr;
 static xp3Expr *threadQNameExpr;
 static xp3Expr *threadIdExpr;
 static xp3Expr *threadDocExpr;
+static xp3Expr *threadFormatExpr;
 static char expected[4096];
 
 /* What one thread evaluates with and finds */
@@ -298,6 +317,13 @@ evaluateMany(void *arg) {
             (strcmp(actual, xp3ThreadDocExpected) != 0))
             state->mismatches++;
         xp3FreeSequence(result);
+
+        result = xp3Evaluate(threadFormatExpr, ctx, NULL);
+        describe(result, actual, sizeof(actual));
+        if ((result == NULL) ||
+            (strcmp(actual, xp3ThreadFormatExpected) != 0))
+            state->mismatches++;
+        xp3FreeSequence(result);
     }
     if (state->resolverCalls != XP3_THREAD_DOC_URIS * XP3_EVALUATIONS)
         state->mismatches++;
@@ -326,7 +352,11 @@ testSetUp(void) {
         (xp3RegisterFunction(sctx, BAD_CAST "ex:twice($a as xs:integer) as "
                              "xs:integer", XP3_FUNCTION_DETERMINISTIC,
                              threadTwice, NULL, NULL) < 0) ||
-        (xp3SetBaseURI(sctx, BAD_CAST "http://example.com/base/") < 0)) {
+        (xp3SetBaseURI(sctx, BAD_CAST "http://example.com/base/") < 0) ||
+        (xp3DeclareDecimalFormat(sctx, BAD_CAST "urn:example", BAD_CAST "r",
+                                 xp3ThreadFormat, 2) < 0) ||
+        (xp3DeclareDecimalFormat(sctx, NULL, BAD_CAST "i1",
+                                 xp3ThreadBrackets, 1) < 0)) {
         xp3TestFail("test set up");
         xp3FreeStaticContext(sctx);
         return;
@@ -338,11 +368,13 @@ testSetUp(void) {
     threadQNameExpr = xp3Compile(sctx, BAD_CAST xp3ThreadQNameExpr, NULL);
     threadIdExpr = xp3Compile(sctx, BAD_CAST xp3ThreadIdExpr, NULL);
     threadDocExpr = xp3Compile(sctx, BAD_CAST xp3ThreadDocExpr, NULL);
+    threadFormatExpr = xp3Compile(sctx, BAD_CAST xp3ThreadFormatExpr, NULL);
     xp3FreeStaticContext(sctx);
     xp3TestCheck((threadExpr != NULL) && (threadExtExpr != NULL) &&
                  (threadRegexExpr != NULL) && (threadClockExpr != NULL) &&
                  (threadQNameExpr != NULL) && (threadIdExpr != NULL) &&
-                 (threadDocExpr != NULL), "expression compiled");
+                 (threadDocExpr != NULL) && (threadFormatExpr != NULL),
+                 "expression compiled");
 }
 
 /* The expected result, from one thread first */
@@ -416,6 +448,7 @@ main(void) {
     xp3FreeExpr(threadQNameExpr);
     xp3FreeExpr(threadIdExpr);
     xp3FreeExpr(threadDocExpr);
+    xp3FreeExpr(threadFormatExpr);
     xmlFreeDoc(threadDoc);
     xmlFreeDoc(threadOtherDoc);
     return(xp3TestDone());
