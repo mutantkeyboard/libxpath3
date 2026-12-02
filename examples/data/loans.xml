@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Loans of the books in library.xml, by id. b9 is not in the catalogue. -->
+<loans>
+  <loan book="b3" due="2026-12-01"/>
+  <loan book="b1" due="2026-11-20"/>
+  <loan book="b9" due="2026-12-24"/>
+</loans>

@@ -20,7 +20,9 @@
 
 #include <libxpath3/xpath3.h>
 #include "private/xp3ast.h"
+#include "private/xp3context.h"
 #include "private/xp3error.h"
+#include "private/xp3ops.h"
 #include "private/xp3value.h"
 
 /* A variable bound in a dynamic context */
@@ -51,6 +53,11 @@ struct _xp3DynamicContext {
     int implicitTimezone;       /* minutes east of UTC */
     xp3ClockSource clockSource; /* internal, for tests: read instead of
                                  * the system clock; NULL for it */
+    xp3TraceFunc traceFunc;     /* called by fn:trace, or NULL */
+    void *traceData;            /* passed to traceFunc */
+    xp3DocumentResolver docResolver; /* called by fn:doc and
+                                 * fn:doc-available, or NULL */
+    void *docResolverData;      /* passed to docResolver */
 };
 
 xp3ErrCode
@@ -58,8 +65,10 @@ xp3EffectiveBoolean(const xp3Value *value, int *result);
 
 xp3ErrCode
 xp3EvalConstant(const xp3AstNode *node, xp3Value **slots, int slotCount,
-                xp3LanguageLevel level, uint64_t maxOperations,
-                size_t maxItems, size_t maxBytes, xp3Value **value,
-                uint64_t *operations);
+                xp3LanguageLevel level,
+                const xp3StaticNamespaces *namespaces,
+                const xp3DecimalFormats *decimalFormats,
+                uint64_t maxOperations, size_t maxItems, size_t maxBytes,
+                xp3Value **value, uint64_t *operations);
 
 #endif /* XP3_XP3EVAL_H */

@@ -7,6 +7,7 @@ You will learn:
 - which limits libxpath3 has built in, and which ones you have to set
 - what each of them reports, and that a limit is an error like any other
 - what the C API can't check for you
+- how to let expressions read documents, and only the ones you choose
 - how to restrict expressions to XPath 2.0
 
 The full program is [`examples/07-untrusted-expressions.c`](../../examples/07-untrusted-expressions.c) and its output [`examples/expected/07-untrusted-expressions.txt`](../../examples/expected/07-untrusted-expressions.txt). The test runs it under a timeout, and the CI runs it under AddressSanitizer and LeakSanitizer, which is what "returned promptly" and "nothing leaked" rest on; the program itself prints only what is the same on every machine.
@@ -164,7 +165,7 @@ Bytes that are not UTF-8, including overlong forms that some decoders accept as 
 
 ```c
     failures += untrusted(sctx, dctx, NULL, "doc('file:///etc/passwd')",
-                          "UNSUPPORTED");
+                          "FODC0002");
     failures += untrusted(sctx, dctx, NULL,
                           "unparsed-text('file:///etc/passwd')",
                           "UNSUPPORTED");
@@ -174,7 +175,7 @@ Bytes that are not UTF-8, including overlong forms that some decoders accept as 
 
 ```text
 Outside the process:
-doc('file:///etc/passwd') -> ERROR UNSUPPORTED
+doc('file:///etc/passwd') -> ERROR FODC0002
   afterwards count(//book) -> xs:integer 6
 unparsed-text('file:///etc/passwd') -> ERROR UNSUPPORTED
   afterwards count(//book) -> xs:integer 6
@@ -182,7 +183,102 @@ environment-variable('HOME') -> ERROR UNSUPPORTED
   afterwards count(//book) -> xs:integer 6
 ```
 
-These functions compile, because they exist in XPath 3.1, and fail when called. At the time of writing they are not implemented yet (`UNSUPPORTED`, `doc/DESIGN.md` 7.2); when they are, the design is that they reach nothing unless the application installs a resolver (`doc/DESIGN.md` 5). Don't rely on the code staying `UNSUPPORTED`; treat any error from these calls as a refusal.
+These functions compile, because they exist in XPath 3.1, and fail when called. libxpath3 reads no file and opens no connection of its own: `doc()` gets documents only from a resolver that the application installs, and without one every call raises `FODC0002`, the error F&O 3.1, 14.6.1 gives for a URI without a document, without any I/O. `unparsed-text()` and `environment-variable()` are not implemented yet (`UNSUPPORTED`, `doc/DESIGN.md` 7.2); when they are, they too will reach nothing unless the application allows it (`doc/DESIGN.md` 5). Don't rely on the codes staying the same; treat any error from these calls as a refusal.
+
+## Letting expressions read documents
+
+Sometimes expressions should read other documents, for example to join the catalogue with a list of loans in [`loans.xml`](../../examples/data/loans.xml). The application then installs a document resolver on the dynamic context: a function that gets an absolute URI and returns a parsed document, or NULL to refuse. Here the URIs are names the program chooses, not paths: `http://library.example/` followed by a file name stands for that file of the data directory, and nothing else is served.
+
+```c
+/* The URI under which expressions find the files of the data
+ * directory: a name the program chooses, never a path */
+#define LIBRARY_URI "http://library.example/"
+```
+
+```c
+/* A file name of letters, digits, '-', '_' and '.', not starting with
+ * '.': no separator, no "..", nothing to decode */
+static int
+plainFileName(const char *name) {
+    const char *cur;
+
+    if ((name[0] == 0) || (name[0] == '.'))
+        return(0);
+    for (cur = name; *cur != 0; cur++) {
+        if (!isalnum((unsigned char) *cur) && (strchr("-_.", *cur) == NULL))
+            return(0);
+    }
+    return(1);
+}
+
+/*
+ * The document resolver: LIBRARY_URI followed by a plain file name is
+ * that file of the data directory. Every other URI is refused. Nothing
+ * is cached: each document read is only remembered, to be freed.
+ */
+static xmlDocPtr
+readFromDataDirectory(const xmlChar *uri, void *userData) {
+    DataDirectory *dir = userData;
+    size_t prefixLength = strlen(LIBRARY_URI);
+    const char *name;
+    xmlDocPtr doc;
+
+    if (strncmp((const char *) uri, LIBRARY_URI, prefixLength) != 0)
+        return(NULL);
+    name = (const char *) uri + prefixLength;
+    if (!plainFileName(name) || (dir->count == MAX_READ))
+        return(NULL);
+    doc = exReadDocument(dir->dataDir, name, XML_PARSE_NONET |
+                         XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+    if (doc != NULL) {
+        dir->read[dir->count] = doc;
+        dir->count++;
+    }
+    return(doc);
+}
+```
+
+The library resolves a relative URI against the static base URI before it calls the resolver, so the static context gets `LIBRARY_URI` as its base, and `doc('loans.xml')` asks for `http://library.example/loans.xml`:
+
+```c
+    /* Relative URIs in doc() are resolved against this */
+    if ((sctx == NULL) ||
+        (xp3SetBaseURI(sctx, BAD_CAST LIBRARY_URI) < 0)) {
+        xp3FreeStaticContext(sctx);
+        return(1);
+    }
+    xp3SetDocumentResolver(dctx, readFromDataDirectory, &dir);
+```
+
+```text
+Documents from a resolver:
+doc('loans.xml')//loan/@book/string() -> xs:string "b3", xs:string "b1", xs:string "b9"
+//book[@id = doc('loans.xml')//loan/@book]/title/string() -> xs:string "The Art of Fiction", xs:string "Three Hands"
+doc('loans.xml') is doc('http://library.example/loans.xml') -> xs:boolean true
+doc-available('returns.xml') -> xs:boolean false
+doc('../expected/07-untrusted-expressions.txt') -> ERROR FODC0002
+doc('file:///etc/passwd') -> ERROR FODC0002
+doc('library.xml') is root() -> xs:boolean false
+```
+
+**Why:**
+
+- The loans are in the order of the file. The join keeps the books in document order of the catalogue, and `b9`, which isn't in it, matches nothing.
+- `loans.xml` and its absolute URI are the same URI after resolving, so they give the same document node, as F&O 3.1, 14.6.1 requires. Within one evaluation, libxpath3 asks the resolver once per URI and keeps its answer, a NULL one too, so the resolver can't break that rule by answering differently the second time. The next evaluation asks again.
+- `returns.xml` doesn't exist: the resolver returns NULL, so `doc-available()` is false, and `doc()` would raise `FODC0002`.
+- The path through `..` and the absolute `file:` URI are refused by the resolver, not by the library: the library passes every absolute URI on, and the resolver decides. It accepts only its own prefix and a plain file name, so there is nothing to escape the directory with. Checking names is simpler and safer than checking paths after the fact.
+- `library.xml` read through `doc()` is a second copy of the file, not the document the program set as the context node: the resolver caches nothing, and F&O 3.1, 14.6.1 allows, but doesn't require, the same node for the same resource under different URIs. A resolver that wants one document per file keeps its own table.
+
+The application owns every document the resolver returns and must keep it alive, unchanged, until every result that may hold its nodes is freed; libxpath3 never frees it. Here each result is freed before the next query, so the documents are freed at the end of the section, after the resolver is taken off the context again:
+
+```c
+    /* No result holds their nodes any more */
+    xp3SetDocumentResolver(dctx, NULL, NULL);
+    for (i = 0; i < dir.count; i++)
+        xmlFreeDoc(dir.read[i]);
+```
+
+Every call of the resolver counts against `xp3SetMaxSteps()` like other work, and one evaluation may ask for at most 1,000 different URIs, with or without a document, before it fails with `LIMIT` (`doc/DESIGN.md` 7.3). The resolver may run in several threads at once when they evaluate with dynamic contexts of their own, and it must not evaluate expressions with the dynamic context that called it.
 
 ## XPath 2.0 only
 
@@ -227,6 +323,7 @@ environment-variable('HOME') -> ERROR XPST0017 when compiling
 4. **Compile and evaluate separately**, and report both kinds of error. A static error (`XPST…`) is the user's mistake; `LIMIT` means the expression asked too much; `NO_MEMORY` means the process ran out.
 5. **Show the code, not only the message.** Codes are stable; messages may change between versions.
 6. **Declare only what users may see**: the prefixes, the variables and the extension functions in the static context are the whole vocabulary an expression has. Don't register extension functions with side effects in a context that compiles user input.
-7. **Restrict the language level** to `XP3_XPATH_20` if expressions must stay portable to 2.0 engines.
-8. **Parse documents safely too**: the limits above protect the evaluation, not libxml2. Don't use `XML_PARSE_NOENT` on untrusted documents without `XML_PARSE_NO_XXE`, and keep `XML_PARSE_HUGE` off.
-9. **Reuse the contexts**: an error never leaves a static or dynamic context in a broken state, as every "afterwards" line above shows.
+7. **Serve documents by name**: install a document resolver only if expressions need documents, and let it map names you choose to files you choose, refusing everything else.
+8. **Restrict the language level** to `XP3_XPATH_20` if expressions must stay portable to 2.0 engines.
+9. **Parse documents safely too**: the limits above protect the evaluation, not libxml2. Don't use `XML_PARSE_NOENT` on untrusted documents without `XML_PARSE_NO_XXE`, and keep `XML_PARSE_HUGE` off.
+10. **Reuse the contexts**: an error never leaves a static or dynamic context in a broken state, as every "afterwards" line above shows.

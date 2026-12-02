@@ -249,6 +249,11 @@ struct _xp3Value;
  * document order without duplicates, so evaluation needs no sort */
 #define XP3_AST_SORTED (1 << 0)
 
+/* A cast or castable to xs:QName, or a constructor call that became
+ * one, whose operand is a string literal: XPath 2.0 casts no other
+ * string to xs:QName (XPath 2.0, 3.10.2) */
+#define XP3_AST_LITERAL_OPERAND (1 << 1)
+
 typedef struct _xp3AstNode xp3AstNode;
 typedef struct _xp3AstBlock xp3AstBlock;
 typedef struct _xp3Ast xp3Ast;
@@ -271,7 +276,8 @@ struct _xp3AstNode {
     const struct _xp3FuncInfo *func; /* see the node kinds */
     struct _xp3Value *value;    /* CONSTANT: owned by the compiled
                                  * expression, see xp3static.h */
-    int flags;                  /* XP3_AST_SORTED */
+    int flags;                  /* XP3_AST_SORTED,
+                                 * XP3_AST_LITERAL_OPERAND */
 };
 
 /*

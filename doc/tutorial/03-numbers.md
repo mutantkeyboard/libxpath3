@@ -7,6 +7,8 @@ You will learn:
 - the difference between `xs:decimal` and `xs:double`, and how a literal or a cast picks one
 - what `sum`, `avg`, division and rounding do with empty input, zero, NaN, negative zero and halves
 - which strings each numeric type accepts
+- how `format-integer` groups digits and writes ordinals and words
+- how `format-number` formats decimals and doubles with a picture and a declared decimal format
 - how to read a result in C when it doesn't fit in `int64_t` or `double`
 
 The full program is [`examples/03-numbers.c`](../../examples/03-numbers.c), its document [`examples/data/inventory.xml`](../../examples/data/inventory.xml), and its output [`examples/expected/03-numbers.txt`](../../examples/expected/03-numbers.txt).
@@ -186,6 +188,75 @@ xs:double(//item[@sku = 'A8']/@qty) -> xs:double 1.2345678901234568E39
 ```
 
 **Why:** `xs:integer` has no upper bound in XML Schema, and libxpath3 doesn't impose one, so arithmetic past 64 bits stays exact: no wrap-around, and no `FOAR0002` where a 64-bit implementation would overflow. Arithmetic on `xs:long` gives an `xs:integer`, not an `xs:long` ([F&O 3.1, 4.2](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#op.numeric)), so it can't overflow the type either. The double of the 40-digit quantity keeps 17 significant digits.
+
+## Formatting integers
+
+```c
+    /* Formatting integers: grouping, ordinals and words */
+    { "format-integer(1234567, '#,##0')", NULL },
+    { "format-integer(xs:integer(//item[@sku = 'A8']/@qty), '#,##0')",
+      NULL },
+    { "format-integer(21, '1;o') || ' ' || format-integer(21, 'w;o')", NULL },
+    { "format-integer(-1250, 'Ww')", NULL },
+    { "format-integer(xs:integer(//item[@sku = 'A8']/@qty), 'w')", NULL },
+    { "format-integer(1234, '#,##0;q')", "FODF1310" },
+```
+
+```text
+format-integer(1234567, '#,##0') -> xs:string "1,234,567"
+format-integer(xs:integer(//item[@sku = 'A8']/@qty), '#,##0') -> xs:string "1,234,567,890,123,456,789,012,345,678,901,234,567,890"
+format-integer(21, '1;o') || ' ' || format-integer(21, 'w;o') -> xs:string "21st twenty-first"
+format-integer(-1250, 'Ww') -> xs:string "-One Thousand Two Hundred and Fifty"
+format-integer(xs:integer(//item[@sku = 'A8']/@qty), 'w') -> xs:string "1234567890123456789012345678901234567890"
+format-integer(1234, '#,##0;q') -> ERROR FODF1310
+```
+
+**Why:** in a picture, `#` and the digits mark where digits go and any other character that is neither a letter nor a number groups them; groups of the same size repeat to the left, so `#,##0` puts a comma every three digits of a number of any length ([F&O 3.1, 4.6.1](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#func-format-integer)). After a semicolon, `o` asks for an ordinal, with digits or in words. Words and ordinals are English whatever the language argument says, and words go up to 10^36 - 1; larger numbers, like the 40-digit quantity, are written with digits instead, as the spec requires for a number a numbering can't show. A picture that breaks the rules, here an unknown modifier `q`, is `FODF1310`.
+
+## Formatting numbers
+
+`format-number` takes any number and a picture with a decimal separator, and names its characters in a decimal format of the static context. XPath has no syntax to declare one, so the program declares a format with a decimal comma before it compiles anything:
+
+```c
+    if (xp3DeclareDecimalFormat(sctx, NULL, BAD_CAST "decimal-comma",
+                                decimalComma, 2) < 0) {
+```
+
+with these settings; the properties not listed keep their defaults:
+
+```c
+    static const xp3DecimalFormatSetting decimalComma[] = {
+        { XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR, BAD_CAST "," },
+        { XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR, BAD_CAST "." }
+    };
+```
+
+```c
+    /* Formatting numbers: a declared format, a negative sub-picture,
+     * halves to even, a double's shortest form, and NaN */
+    { "format-number(1234567.891, '#,##0.00')", NULL },
+    { "format-number(1234567.891, '#.##0,00', 'decimal-comma')", NULL },
+    { "format-number(-1234.5, '#,##0.00;(#,##0.00)')", NULL },
+    { "format-number(2.5, '0') || ' ' || format-number(3.5, '0')", NULL },
+    { "format-number(2.675e0, '0.00') || ' ' || round(2.675e0, 2)", NULL },
+    { "format-number(number(//item[@sku = 'A6']/@price), '#,##0.00')",
+      NULL },
+    { "format-number(1234.5, '#.##0,00', 'decimal_comma')", "FODF1280" },
+```
+
+```text
+format-number(1234567.891, '#,##0.00') -> xs:string "1,234,567.89"
+format-number(1234567.891, '#.##0,00', 'decimal-comma') -> xs:string "1.234.567,89"
+format-number(-1234.5, '#,##0.00;(#,##0.00)') -> xs:string "(1,234.50)"
+format-number(2.5, '0') || ' ' || format-number(3.5, '0') -> xs:string "2 4"
+format-number(2.675e0, '0.00') || ' ' || round(2.675e0, 2) -> xs:string "2.68 2.67"
+format-number(number(//item[@sku = 'A6']/@price), '#,##0.00') -> xs:string "NaN"
+format-number(1234.5, '#.##0,00', 'decimal_comma') -> ERROR FODF1280
+```
+
+**Why:** the picture is read with the characters of the decimal format ([F&O 3.1, 4.7.3](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#syntax-of-picture-string)), so in `decimal-comma` the `.` groups and the `,` separates the fraction; the default format's picture `#,##0.00` would be an error there. A second sub-picture after `;` is used for negative numbers instead of the minus sign.
+
+The number is rounded with `round-half-to-even` to the digits the picture allows ([4.7.5](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#formatting-the-number)), so 2.5 becomes 2 and 3.5 becomes 4, unlike `fn:round`. A double is first turned into the decimal with the fewest digits that reads back as it: 2.675e0 is 2.675, a half, which rounds up to the even 2.68, while `round(2.675e0, 2)` rounds the double's exact value, just below 2.675, down to 2.67. Decimals are formatted exactly at any size. NaN is the format's NaN string on its own, without the picture's other characters, and a name that no format has is `FODF1280`, here an underscore where the declaration has a hyphen.
 
 ## What each type accepts
 

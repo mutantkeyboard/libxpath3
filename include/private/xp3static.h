@@ -18,7 +18,9 @@
 
 #include <libxpath3/xpath3.h>
 #include "private/xp3ast.h"
+#include "private/xp3context.h"
 #include "private/xp3func.h"
+#include "private/xp3ops.h"
 #include "private/xp3types.h"
 #include "private/xp3value.h"
 
@@ -61,6 +63,16 @@ struct _xp3Expr {
     int constantCount;
     xp3Value **constants;       /* the values of CONSTANT nodes, see
                                  * xp3ValueMakeConstant() */
+    const xp3StaticNamespaces *namespaces; /* for casting strings to
+                                 * xs:QName and the calls of
+                                 * xp3FuncNeedsNamespaces(), NULL if
+                                 * the expression has neither */
+    const xmlChar *baseUri;     /* the static base URI, NULL if the
+                                 * context had none */
+    const xp3DecimalFormats *decimalFormats; /* the declared decimal
+                                 * formats, for fn:format-number, NULL
+                                 * if it isn't called or the context
+                                 * declared none */
 };
 
 xp3Expr *

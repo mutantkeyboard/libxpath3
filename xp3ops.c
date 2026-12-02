@@ -5,7 +5,8 @@
  * dates, times and durations (8.4 and 9.7), value comparison (XPath
  * 3.1, 3.7.1, and the comparison operators of F&O 3.1, also those of
  * dates, times and durations in 8.2 and 9.4), and casting between the
- * atomic types (F&O 3.1, 19). The evaluator
+ * atomic types (F&O 3.1, 19), strings to xs:QName with the namespaces
+ * the expression keeps (18.2). The evaluator
  * atomizes the operands and handles the empty sequence; the functions
  * here take single atomic values.
  *
@@ -1284,6 +1285,19 @@ isName(const xmlChar *str, int noColon) {
     return(1);
 }
 
+/**
+ * Whether a string is an NCName (Namespaces in XML 1.0, production
+ * NCName), with the name characters of XML 1.0 Fifth Edition, as
+ * castable as xs:NCName accepts it once whitespace is collapsed.
+ *
+ * @param str  the string, UTF-8
+ * @returns 1 or 0
+ */
+int
+xp3IsNCName(const xmlChar *str) {
+    return(isName(str, 1));
+}
+
 /* Whether a string is an NMTOKEN: one or more name characters */
 static int
 isNmtoken(const xmlChar *str) {
@@ -1683,7 +1697,8 @@ castFromString(const xmlChar *str, xp3TypeId target, xp3Atomic **res) {
                 err = newDateTime(target, &dateTime, res);
             break;
         default:
-            /* QNames need the namespaces of the expression */
+            /* QNames need the namespaces of the expression, which
+             * xp3CastToQName() takes */
             err = XP3_ERR_UNSUPPORTED;
             break;
     }
@@ -1784,8 +1799,8 @@ castToBinaryFloat(const xp3Atomic *value, xp3TypeId target,
  *          numbers that can't be converted, XP3_ERR_FODT0001 for a
  *          year beyond +-2,147,483,647, XP3_ERR_FODT0002 for a
  *          duration whose months or seconds don't fit in 64 bits,
- *          XP3_ERR_UNSUPPORTED for QNames from strings, or
- *          XP3_ERR_NO_MEMORY
+ *          XP3_ERR_UNSUPPORTED for QNames from strings, which
+ *          xp3CastToQName() casts, or XP3_ERR_NO_MEMORY
  */
 xp3ErrCode
 xp3CastAtomic(const xp3Atomic *value, xp3TypeId target, xp3Atomic **res) {
@@ -1860,4 +1875,131 @@ xp3CastAtomic(const xp3Atomic *value, xp3TypeId target, xp3Atomic **res) {
             /* xs:anyURI and xs:QName only from strings or themselves */
             return(XP3_ERR_XPTY0004);
     }
+}
+
+/*
+ * Casting to xs:QName (F&O 3.1, 18.2 and 19.2)
+ */
+
+/**
+ * Split a lexical QName, "prefix:local" or "local" (Namespaces in XML,
+ * production QName), after collapsing its whitespace, which removes
+ * the leading and trailing whitespace that F&O 3.1, 10.1 strips from
+ * the arguments of fn:QName and fn:resolve-QName. Both parts must be
+ * NCNames.
+ *
+ * @param str    the string
+ * @param qname  set to the parts, to be freed with
+ *               xp3LexicalQNameClear() on success; cleared on failure
+ * @returns XP3_ERR_OK, XP3_ERR_FORG0001 if the string is not a lexical
+ *          QName, or XP3_ERR_NO_MEMORY
+ */
+xp3ErrCode
+xp3ParseLexicalQName(const xmlChar *str, xp3LexicalQName *qname) {
+    xmlChar *colon;
+    int valid;
+
+    qname->prefix = NULL;
+    qname->local = NULL;
+    qname->text = collapseSpace(str);
+    if (qname->text == NULL)
+        return(XP3_ERR_NO_MEMORY);
+
+    colon = (xmlChar *) xmlStrchr(qname->text, ':');
+    if (colon != NULL) {
+        *colon = 0;
+        qname->prefix = qname->text;
+        qname->local = colon + 1;
+    } else {
+        qname->local = qname->text;
+    }
+
+    valid = isName(qname->local, 1);
+    if ((qname->prefix != NULL) && !isName(qname->prefix, 1))
+        valid = 0;
+    if (!valid) {
+        xp3LexicalQNameClear(qname);
+        return(XP3_ERR_FORG0001);
+    }
+    return(XP3_ERR_OK);
+}
+
+/**
+ * Free the parts of a lexical QName. A cleared one is ignored.
+ *
+ * @param qname  the parts, from xp3ParseLexicalQName()
+ */
+void
+xp3LexicalQNameClear(xp3LexicalQName *qname) {
+    xmlFree(qname->text);
+    qname->text = NULL;
+    qname->prefix = NULL;
+    qname->local = NULL;
+}
+
+/**
+ * Find the URI a prefix is bound to in the statically known namespaces
+ * a compiled expression keeps.
+ *
+ * @param namespaces  the namespaces, or NULL if the expression kept
+ *                    none
+ * @param prefix      the prefix
+ * @returns the URI, or NULL if the prefix is not bound
+ */
+const xmlChar *
+xp3StaticNamespaceUri(const xp3StaticNamespaces *namespaces,
+                      const xmlChar *prefix) {
+    int i;
+
+    if (namespaces == NULL)
+        return(NULL);
+    for (i = 0; i < namespaces->count; i++) {
+        if (xmlStrEqual(namespaces->bindings[i].prefix, prefix))
+            return(namespaces->bindings[i].uri);
+    }
+    return(NULL);
+}
+
+/**
+ * Cast a string or untyped value to xs:QName (F&O 3.1, 18.2): its
+ * prefix is resolved with the statically known namespaces, and a name
+ * without a prefix is in the default element/type namespace. The value
+ * keeps the prefix.
+ *
+ * @param str         the string
+ * @param namespaces  the namespaces of the expression, or NULL if it
+ *                    kept none
+ * @param res         where to store the result, with one reference
+ * @returns XP3_ERR_OK, XP3_ERR_FORG0001 if the string is not a lexical
+ *          QName, XP3_ERR_FONS0004 if its prefix is not bound,
+ *          XP3_ERR_UNSUPPORTED without namespaces, or XP3_ERR_NO_MEMORY
+ */
+xp3ErrCode
+xp3CastToQName(const xmlChar *str, const xp3StaticNamespaces *namespaces,
+               xp3Atomic **res) {
+    xp3LexicalQName qname;
+    const xmlChar *uri;
+    xp3ErrCode err;
+
+    *res = NULL;
+    if (namespaces == NULL)
+        return(XP3_ERR_UNSUPPORTED);
+    err = xp3ParseLexicalQName(str, &qname);
+    if (err != XP3_ERR_OK)
+        return(err);
+
+    if (qname.prefix != NULL)
+        uri = xp3StaticNamespaceUri(namespaces, qname.prefix);
+    else
+        uri = namespaces->defaultElementNs;
+
+    if ((qname.prefix != NULL) && (uri == NULL)) {
+        err = XP3_ERR_FONS0004;
+    } else {
+        *res = xp3AtomicNewQName(uri, qname.prefix, qname.local);
+        if (*res == NULL)
+            err = XP3_ERR_NO_MEMORY;
+    }
+    xp3LexicalQNameClear(&qname);
+    return(err);
 }

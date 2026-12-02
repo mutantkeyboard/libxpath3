@@ -122,20 +122,15 @@ static const char *const xp3UnicodeCategoryNames[] = {
  * Lookups
  */
 
-/**
- * Get the general category of a code point.
- *
- * @param c  the code point
- * @returns the category; Cn for an unassigned code point, and for
- *          anything that isn't a code point
- */
-xp3UnicodeCategory
-xp3UnicodeCategoryOf(int c) {
+/* The range of the category table with a code point, or NULL for an
+ * unassigned code point */
+static const xp3UnicodeCategoryRange *
+findCategoryRange(int c) {
     size_t low = 0;
     size_t high = XP3_TABLE_SIZE(xp3UnicodeCategories);
 
     if (c < 0)
-        return(XP3_UNICODE_CN);
+        return(NULL);
     while (low < high) {
         size_t mid = low + (high - low) / 2;
         const xp3UnicodeCategoryRange *range = &xp3UnicodeCategories[mid];
@@ -145,9 +140,54 @@ xp3UnicodeCategoryOf(int c) {
         else if ((uint32_t) c > range->last)
             low = mid + 1;
         else
-            return((xp3UnicodeCategory) range->category);
+            return(range);
     }
-    return(XP3_UNICODE_CN);
+    return(NULL);
+}
+
+/**
+ * Get the general category of a code point.
+ *
+ * @param c  the code point
+ * @returns the category; Cn for an unassigned code point, and for
+ *          anything that isn't a code point
+ */
+xp3UnicodeCategory
+xp3UnicodeCategoryOf(int c) {
+    const xp3UnicodeCategoryRange *range = findCategoryRange(c);
+
+    if (range == NULL)
+        return(XP3_UNICODE_CN);
+    return((xp3UnicodeCategory) range->category);
+}
+
+/**
+ * Get the value of a decimal digit, a character of category Nd, and
+ * the zero of its digit family, as fn:format-integer needs them (F&O
+ * 3.1, 4.6.1).
+ *
+ * The Unicode Standard encodes the decimal digits of each script as a
+ * run of ten code points, from zero to nine (4.6, Numeric Value), and
+ * every Nd character belongs to such a run. So each run of Nd code
+ * points in the category table starts with a zero, also where two
+ * families follow each other, as the mathematical digits from U+1D7CE
+ * do, and the value is the distance from the start modulo ten.
+ * test/testunicode.c checks this over all of Unicode.
+ *
+ * @param c     the code point
+ * @param zero  set to the zero of its family, if c is a digit
+ * @returns the value, 0 to 9, or -1 if c is not a decimal digit
+ */
+int
+xp3UnicodeDigitValue(int c, int *zero) {
+    const xp3UnicodeCategoryRange *range = findCategoryRange(c);
+    int value;
+
+    if ((range == NULL) || (range->category != XP3_UNICODE_ND))
+        return(-1);
+    value = (int) (((uint32_t) c - range->first) % 10);
+    *zero = c - value;
+    return(value);
 }
 
 /**

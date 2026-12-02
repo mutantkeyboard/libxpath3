@@ -31,6 +31,13 @@
  * is also the implicit timezone: with the system clock, two
  * evaluations of fn:current-dateTime() would differ.
  *
+ * fn:doc reaches two documents, from memory: the fixed document itself
+ * as doc.xml, relative to the static base URI, and a second one as
+ * other.xml; any other URI has none. Nothing is read from files. Nodes
+ * of two trees are in the order in which the evaluation first indexed
+ * the trees, which optimizing changes (doc/DESIGN.md 4.5), so when
+ * other.xml was asked for, the results aren't compared.
+ *
  * Built with -DXP3_FUZZ_DRIVER, the file gets a main() that replays
  * files given as arguments, as xp3parse.c does.
  *
@@ -65,6 +72,12 @@
 /* The current dateTime of every evaluation */
 #define XP3_FUZZ_NOW "2026-11-24T10:20:30.123456+01:00"
 
+/* The static base URI, and the URIs of the documents of fn:doc, which
+ * are served from memory */
+#define XP3_FUZZ_BASE "file:///fuzz/"
+#define XP3_FUZZ_DOC_URI XP3_FUZZ_BASE "doc.xml"
+#define XP3_FUZZ_OTHER_URI XP3_FUZZ_BASE "other.xml"
+
 /* Limits that keep each evaluation short */
 #define XP3_FUZZ_OPERATIONS 200000
 #define XP3_FUZZ_ITEMS 10000
@@ -79,13 +92,31 @@ static const char xp3FuzzDoc[] =
     "<b ex:at='x'/></a><!--c--><?pi data?><b id='i3'>"
     "<a id='i4'>3</a><ex:c>4.5</ex:c></b>tail</r>";
 
+/* The second document of fn:doc */
+static const char xp3FuzzOtherDoc[] =
+    "<o xml:id='o1'><a id='i1'>x</a><!--o--><a>y</a></o>";
+
 static xp3StaticContext *fuzzCtx[3];        /* optimizing, per level */
 static xp3StaticContext *fuzzPlainCtx[3];   /* not optimizing */
 static xmlDocPtr fuzzDoc;
+static xmlDocPtr fuzzOtherDoc;
+static int fuzzOtherServed;                 /* since the last reset */
 static xmlNodePtr fuzzContexts[5];
 static xp3Sequence *fuzzVariable;           /* bound to $v */
 static xp3Sequence *fuzzString;             /* bound to $ex:w */
 static int fuzzInjects;
+
+/* The decimal format ex:n, for fn:format-number#3: separators swapped,
+ * Arabic-Indic digits and its own strings */
+static const xp3DecimalFormatSetting xp3FuzzFormat[] = {
+    { XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR, BAD_CAST "," },
+    { XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR, BAD_CAST "." },
+    { XP3_DECIMAL_FORMAT_ZERO_DIGIT, BAD_CAST "\xD9\xA0" },
+    { XP3_DECIMAL_FORMAT_MINUS_SIGN, BAD_CAST "~" },
+    { XP3_DECIMAL_FORMAT_EXPONENT_SEPARATOR, BAD_CAST "E" },
+    { XP3_DECIMAL_FORMAT_INFINITY, BAD_CAST "inf" },
+    { XP3_DECIMAL_FORMAT_NAN, BAD_CAST "nan" }
+};
 
 static xp3StaticContext *
 newContext(xp3LanguageLevel level, int optimize) {
@@ -96,9 +127,14 @@ newContext(xp3LanguageLevel level, int optimize) {
         (xp3DeclareNamespace(ctx, BAD_CAST "ex",
                              BAD_CAST "urn:example") < 0) ||
         (xp3SetDefaultElementNamespace(ctx, BAD_CAST "urn:default") < 0) ||
+        (xp3SetBaseURI(ctx, BAD_CAST XP3_FUZZ_BASE) < 0) ||
         (xp3DeclareVariable(ctx, NULL, BAD_CAST "v") < 0) ||
         (xp3DeclareVariable(ctx, BAD_CAST "urn:example",
-                            BAD_CAST "w") < 0)) {
+                            BAD_CAST "w") < 0) ||
+        (xp3DeclareDecimalFormat(ctx, BAD_CAST "urn:example", BAD_CAST "n",
+                                 xp3FuzzFormat,
+                                 sizeof(xp3FuzzFormat) /
+                                 sizeof(xp3FuzzFormat[0])) < 0)) {
         fprintf(stderr, "xp3eval: cannot create the contexts\n");
         exit(1);
     }
@@ -106,12 +142,12 @@ newContext(xp3LanguageLevel level, int optimize) {
     return(ctx);
 }
 
-/* Number the nodes in document order, so results show identity */
-static void
-numberNodes(void) {
-    xmlNodePtr root = (xmlNodePtr) fuzzDoc;
+/* Number the nodes of a document in document order, from a number on,
+ * so results show identity. Returns the next number. */
+static intptr_t
+numberNodes(xmlDocPtr doc, intptr_t number) {
+    xmlNodePtr root = (xmlNodePtr) doc;
     xmlNodePtr node = NULL;
-    intptr_t number = 0;
 
     while ((node = xp3AxisNext(XP3_AXIS_DESCENDANT_OR_SELF, root, node)) !=
            NULL) {
@@ -121,6 +157,20 @@ numberNodes(void) {
         while ((attr = xp3AxisNext(XP3_AXIS_ATTRIBUTE, node, attr)) != NULL)
             attr->_private = (void *) ++number;
     }
+    return(number);
+}
+
+/* The documents of fn:doc, from memory */
+static xmlDocPtr
+resolveDocument(const xmlChar *uri, void *userData) {
+    (void) userData;
+    if (xmlStrEqual(uri, BAD_CAST XP3_FUZZ_DOC_URI))
+        return(fuzzDoc);
+    if (xmlStrEqual(uri, BAD_CAST XP3_FUZZ_OTHER_URI)) {
+        fuzzOtherServed = 1;
+        return(fuzzOtherDoc);
+    }
+    return(NULL);
 }
 
 int
@@ -131,6 +181,7 @@ LLVMFuzzerInitialize(int *argc, char ***argv) {
     const xmlChar *text = BAD_CAST "1.5";
     xmlNodePtr root;
     xmlNodePtr nodes[2];
+    intptr_t next;
     size_t i;
 
     (void) argc;
@@ -144,11 +195,15 @@ LLVMFuzzerInitialize(int *argc, char ***argv) {
     }
     fuzzDoc = xmlReadMemory(xp3FuzzDoc, (int) strlen(xp3FuzzDoc),
                            "fuzz.xml", NULL, XML_PARSE_NOENT);
-    if (fuzzDoc == NULL) {
-        fprintf(stderr, "xp3eval: cannot parse the document\n");
+    fuzzOtherDoc = xmlReadMemory(xp3FuzzOtherDoc,
+                                 (int) strlen(xp3FuzzOtherDoc), "other.xml",
+                                 NULL, XML_PARSE_NOENT);
+    if ((fuzzDoc == NULL) || (fuzzOtherDoc == NULL)) {
+        fprintf(stderr, "xp3eval: cannot parse the documents\n");
         exit(1);
     }
-    numberNodes();
+    next = numberNodes(fuzzDoc, 0);
+    numberNodes(fuzzOtherDoc, next);
 
     root = xmlDocGetRootElement(fuzzDoc);
     fuzzContexts[0] = (xmlNodePtr) fuzzDoc;
@@ -180,6 +235,7 @@ newDynamicContext(xmlNodePtr contextNode) {
     if ((xp3SetMaxSequenceLength(ctx, XP3_FUZZ_ITEMS) < 0) ||
         (xp3SetContextNode(ctx, contextNode) < 0) ||
         (xp3SetCurrentDateTime(ctx, BAD_CAST XP3_FUZZ_NOW) < 0) ||
+        (xp3SetDocumentResolver(ctx, resolveDocument, NULL) < 0) ||
         (xp3BindVariable(ctx, NULL, BAD_CAST "v", fuzzVariable) < 0) ||
         (xp3BindVariable(ctx, BAD_CAST "urn:example", BAD_CAST "w",
                          fuzzString) < 0)) {
@@ -274,9 +330,12 @@ compareBothWays(int level, xmlNodePtr contextNode, const char *data,
         fprintf(stderr, "xp3eval: cannot create a dynamic context\n");
         abort();
     }
+    fuzzOtherServed = 0;
     optimizedResult = xp3Evaluate(optimized, ctx, &optimizedErr);
     plainResult = xp3Evaluate(plain, ctx, &plainErr);
     xp3FreeDynamicContext(ctx);
+    if (fuzzOtherServed)
+        goto done;
 
     if ((optimizedResult != NULL) && (plainResult != NULL)) {
         describe(optimizedResult, optimizedText, sizeof(optimizedText));
