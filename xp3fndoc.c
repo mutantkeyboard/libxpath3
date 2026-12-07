@@ -10,7 +10,8 @@
  * documents from the resolver of the dynamic context
  * (xp3SetDocumentResolver()), and without one there are none. The
  * argument is resolved against the static base URI with libxml2, as
- * fn:resolve-uri resolves it (xp3fnstring.c). Each evaluation keeps a
+ * fn:resolve-uri resolves it (xp3fnstring.c), and has no document if
+ * the result isn't absolute. Each evaluation keeps a
  * table of the absolute URIs it asked the resolver for, with the
  * answers, so a URI gives the same document node, or none, for the
  * whole evaluation, as 14.6.1 requires, and the resolver is called
@@ -144,7 +145,8 @@ typedef enum {
     XP3_DOC_URI_NO_BASE,        /* relative, without a static base
                                  * URI */
     XP3_DOC_URI_UNRESOLVED,     /* relative, and libxml2 can't resolve
-                                 * it against the static base URI */
+                                 * it against the static base URI, or
+                                 * the result is not absolute */
     XP3_DOC_URI_ERROR           /* an error is recorded */
 } xp3DocUri;
 
@@ -153,6 +155,14 @@ typedef enum {
  * parsed with libxml2 and resolved against the static base URI as
  * fn:resolve-uri does; an absolute argument is kept as it is. On
  * XP3_DOC_URI_ABSOLUTE, *uri is set to it, to be freed.
+ *
+ * xp3SetBaseURI() takes any absolute URI, also one that is not
+ * hierarchical, such as urn:x:y or mailto:a@example.com, and against
+ * such a base xmlBuildURI() returns a relative reference unchanged.
+ * fn:resolve-uri rejects these bases (FORG0002); here the result is
+ * parsed again, and one without a scheme is XP3_DOC_URI_UNRESOLVED, so
+ * that the resolver only ever gets an absolute URI, as xpath3.h
+ * promises.
  *
  * libxml2 parses URIs, not IRIs, and only ASCII characters pass its
  * parser, here and in xp3SetBaseURI(), and xmlBuildURI() escapes what
@@ -200,6 +210,26 @@ absoluteUri(xp3FuncCall *call, const xmlChar *arg, xmlChar **uri) {
     if (ret > 0)
         return(XP3_DOC_URI_UNRESOLVED);
 
+    /* Against a base that is not hierarchical the result is still
+     * relative */
+    ret = xp3UriParse(*uri, &parsed);
+    if (ret < 0) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        xmlFree(*uri);
+        *uri = NULL;
+        return(XP3_DOC_URI_ERROR);
+    }
+    absolute = 0;
+    if (ret == 0) {
+        absolute = (parsed->scheme != NULL);
+        xmlFreeURI(parsed);
+    }
+    if (!absolute) {
+        xmlFree(*uri);
+        *uri = NULL;
+        return(XP3_DOC_URI_UNRESOLVED);
+    }
+
     /* The argument is at most XP3_STRING_MAX bytes long, as every
      * string is, but the base may make the URI longer */
     if (strlen((const char *) *uri) > XP3_STRING_MAX) {
@@ -245,8 +275,9 @@ documentOf(xp3FuncCall *call, const xmlChar *arg, xp3DocUri *status,
  * same one for the same URI in the whole evaluation. The empty
  * sequence gives the empty sequence. Errors: FODC0005 for an argument
  * that libxml2 doesn't parse as a URI reference, which the spec
- * allows; FODC0002 for a relative URI without a static base URI, and
- * when there is no document: no resolver, or one that returned NULL.
+ * allows; FODC0002 for a relative URI without a static base URI or
+ * with one it doesn't resolve to an absolute URI against, and when
+ * there is no document: no resolver, or one that returned NULL.
  *
  * @param call   the call
  * @param args   the URI, xs:string?
