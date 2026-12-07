@@ -329,12 +329,29 @@ static const xp3DocCase baseCases[] = {
     { "doc('" HOST "a.xml') ! name(*)", "string:a", 1 }
 };
 
+/* A resolver and a static base URI that is not hierarchical, which
+ * xp3SetBaseURI() takes: libxml2 leaves a relative reference as it is,
+ * so there is no absolute URI to ask the resolver for. A reference
+ * that resolves to the base itself, and an absolute one, are asked
+ * for. */
+static const xp3DocCase opaqueBaseCases[] = {
+    { "doc('a.xml')", "error:FODC0002", 0 },
+    { "doc-available('a.xml')", "boolean:false", 0 },
+    { "doc('../a.xml')", "error:FODC0002", 0 },
+    { "doc-available('/a.xml')", "boolean:false", 0 },
+    { "doc-available('')", "boolean:false", 1 },
+    { "doc('" HOST "a.xml') ! name(*)", "string:a", 1 },
+    { "doc-available('" HOST "b.xml')", "boolean:true", 1 }
+};
+
 static void
 testDoc(void) {
     CHECK_CASES(XP3_XPATH_31, NULL, 0, noResolverCases);
     CHECK_CASES(XP3_XPATH_31, BASE, 0, noResolverCases);
     CHECK_CASES(XP3_XPATH_31, NULL, 1, noBaseCases);
     CHECK_CASES(XP3_XPATH_31, BASE, 1, baseCases);
+    CHECK_CASES(XP3_XPATH_31, "urn:x:y", 1, opaqueBaseCases);
+    CHECK_CASES(XP3_XPATH_31, "mailto:a@example.com", 1, opaqueBaseCases);
 }
 
 /* The URI the resolver gets: absolute, resolved by libxml2 */
