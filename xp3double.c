@@ -165,6 +165,26 @@ shortestDigits(double value, int isFloat, char *digits, int *exponent) {
     return(n);
 }
 
+/**
+ * Find the fewest significant digits of a positive finite value that
+ * read back as it, as fn:format-number takes a double or a float
+ * (F&O 3.1, 4.7.5). Unlike the canonical string, which shows at least
+ * two digits in exponent notation, this is always the shortest form:
+ * 5 for the smallest subnormal double, where the string is 4.9E-324.
+ *
+ * @param value     the value, a double, or a float stored in one
+ * @param isFloat   1 if it is a float
+ * @param digits    receives the ASCII digits and a NUL, in at least
+ *                  XP3_SHORTEST_DIGITS_BUF bytes
+ * @param exponent  set to the power of ten of the first digit
+ * @returns the number of digits, at most 17
+ */
+int
+xp3DoubleShortestDigits(double value, int isFloat, char *digits,
+                        int *exponent) {
+    return(shortestDigits(value, isFloat, digits, exponent));
+}
+
 /*
  * The two significant digits closest to a positive finite value, for
  * exponent notation when one digit would round-trip: "d.d" needs two

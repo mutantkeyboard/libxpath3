@@ -25,12 +25,20 @@ Bytes that are not text:
 '\xC0\xAF', an overlong / -> ERROR XPST0003 when compiling
   afterwards count(//book) -> xs:integer 6
 Outside the process:
-doc('file:///etc/passwd') -> ERROR UNSUPPORTED
+doc('file:///etc/passwd') -> ERROR FODC0002
   afterwards count(//book) -> xs:integer 6
 unparsed-text('file:///etc/passwd') -> ERROR UNSUPPORTED
   afterwards count(//book) -> xs:integer 6
 environment-variable('HOME') -> ERROR UNSUPPORTED
   afterwards count(//book) -> xs:integer 6
+Documents from a resolver:
+doc('loans.xml')//loan/@book/string() -> xs:string "b3", xs:string "b1", xs:string "b9"
+//book[@id = doc('loans.xml')//loan/@book]/title/string() -> xs:string "The Art of Fiction", xs:string "Three Hands"
+doc('loans.xml') is doc('http://library.example/loans.xml') -> xs:boolean true
+doc-available('returns.xml') -> xs:boolean false
+doc('../expected/07-untrusted-expressions.txt') -> ERROR FODC0002
+doc('file:///etc/passwd') -> ERROR FODC0002
+doc('library.xml') is root() -> xs:boolean false
 XPath 2.0 only:
 //book ! title -> ERROR XPST0003 when compiling
   afterwards count(//book) -> xs:integer 6

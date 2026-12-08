@@ -15,10 +15,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <libxml/uri.h>
 #include <libxml/xmlstring.h>
 
 #include <libxpath3/xpath3.h>
 #include "private/xp3ast.h"
+#include "private/xp3context.h"
 #include "private/xp3error.h"
 #include "private/xp3value.h"
 
@@ -122,6 +124,15 @@ xp3FuncNamespaceUri(xp3FuncNamespace ns);
 size_t
 xp3FuncCount(void);
 
+int
+xp3FuncNeverFolded(const xp3FuncInfo *info);
+
+int
+xp3FuncNeedsNamespaces(const xp3FuncInfo *info);
+
+int
+xp3FuncNeedsDecimalFormats(const xp3FuncInfo *info);
+
 const xp3FuncInfo *
 xp3FuncAt(size_t index);
 
@@ -187,6 +198,19 @@ xp3FuncLevel(xp3FuncCall *call);
 xp3Clock *
 xp3FuncClock(xp3FuncCall *call);
 
+const xmlChar *
+xp3FuncBaseUri(xp3FuncCall *call);
+
+const xmlChar *
+xp3FuncStaticNamespace(xp3FuncCall *call, const xmlChar *prefix);
+
+const xp3DecimalFormat *
+xp3FuncDecimalFormat(xp3FuncCall *call, const xmlChar *uri,
+                     const xmlChar *name);
+
+void
+xp3FuncTrace(xp3FuncCall *call, const xp3Value *value, const xmlChar *label);
+
 void
 xp3FuncBuilderInit(xp3FuncCall *call, xp3SeqBuilder *builder);
 
@@ -227,6 +251,34 @@ xp3RegexCacheFree(xp3RegexCache *cache);
 
 xp3RegexCache *
 xp3FuncRegexCache(xp3FuncCall *call);
+
+/*
+ * The documents of an evaluation, in xp3fndoc.c: each absolute URI
+ * fn:doc or fn:doc-available asked the resolver of the dynamic context
+ * for, with its answer, so that the resolver is called once per URI
+ * and the same URI gives the same document (F&O 3.1, 14.6.1). The
+ * evaluation creates the table when a call first needs it, if there is
+ * a resolver, and frees it at its end; the documents belong to the
+ * application.
+ */
+typedef struct _xp3DocCache xp3DocCache;
+
+/* The most URIs one evaluation may ask the resolver for, answered or
+ * not, past which fn:doc and fn:doc-available raise LIMIT */
+#define XP3_MAX_DOC_URIS 1000
+
+/* The steps a call of the resolver costs, besides the bytes of its URI:
+ * it may read and parse a file */
+#define XP3_DOC_RESOLVER_STEPS 1000
+
+xp3DocCache *
+xp3DocCacheNew(xp3DocumentResolver resolver, void *userData);
+
+void
+xp3DocCacheFree(xp3DocCache *cache);
+
+int
+xp3FuncDocCache(xp3FuncCall *call, xp3DocCache **cache);
 
 /*
  * A string being built as the result of a function, in one buffer
@@ -305,6 +357,9 @@ xp3Value *
 xp3FnError(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
+xp3FnTrace(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
 xp3FnPosition(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
@@ -330,6 +385,9 @@ xp3FnRemove(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnReverse(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnUnordered(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnSubsequence(xp3FuncCall *call, xp3Value **args, int count);
@@ -440,6 +498,31 @@ xp3FnIriToUri(xp3FuncCall *call, xp3Value **args, int count);
 xp3Value *
 xp3FnEscapeHtmlUri(xp3FuncCall *call, xp3Value **args, int count);
 
+xp3Value *
+xp3FnResolveUri(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnStaticBaseUri(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Parsing a URI reference and resolving it with libxml2, in
+ * xp3fnstring.c */
+int
+xp3UriParse(const xmlChar *str, xmlURIPtr *uri);
+
+int
+xp3UriBuild(const xmlChar *relative, const xmlChar *base,
+            xmlChar **resolved);
+
+/* Implementations in xp3fndoc.c */
+xp3Value *
+xp3FnDoc(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnDocAvailable(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnCollection(xp3FuncCall *call, xp3Value **args, int count);
+
 /* Implementations in xp3fnregex.c */
 xp3Value *
 xp3FnMatches(xp3FuncCall *call, xp3Value **args, int count);
@@ -495,6 +578,20 @@ xp3FnDocumentUri(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnGenerateId(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnNilled(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnId(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnIdref(xp3FuncCall *call, xp3Value **args, int count);
+
+/* The in-scope namespaces of an element, in xp3fnnode.c */
+int
+xp3FuncInScopeNamespace(xp3FuncCall *call, xmlNodePtr element,
+                        const xmlChar *prefix, const xmlChar **uri);
 
 /* Implementations in xp3fnnumeric.c */
 xp3Value *
@@ -621,5 +718,37 @@ xp3FnImplicitTimezone(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnParseIetfDate(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnformat.c */
+xp3Value *
+xp3FnFormatInteger(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFormatNumber(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFormatDateTime(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFormatDate(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFormatTime(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnqname.c */
+xp3Value *
+xp3FnQName(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnResolveQName(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnPrefixFromQName(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnLocalNameFromQName(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnNamespaceUriFromQName(xp3FuncCall *call, xp3Value **args, int count);
 
 #endif /* XP3_XP3FUNC_H */

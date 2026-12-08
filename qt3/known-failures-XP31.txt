@@ -1,7 +1,14 @@
-# Known compile-only failures for XP31, one test-set/test-case per line.
+# Known failures for XP31, one test-set/test-case per line. Lines that
+# start with eval: fail in evaluation mode (-e) only, and compile-only
+# mode leaves them out.
 
 # Uses the namespace axis without declaring the namespace-axis dependency,
 # and expects the error of serializing a namespace node. Without the axis,
 # XPath 3.1, 3.3.2.1 requires XPST0010, which is what compiling raises.
 # Still the same upstream (checked 2026-10-16).
 fn-serialize/serialize-xml-012
+
+# Expects 2006-01-30 in week 5 of January for [w]. F&O 3.1, 9.8.4.8 puts
+# each week in the month of its Thursday, here 2 February, so the date is
+# in week 1 of February (doc/DESIGN.md 4.2, D57).
+eval:fn-format-date/format-date-011

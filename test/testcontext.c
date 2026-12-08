@@ -490,6 +490,406 @@ testRegisterErrors(void) {
     xp3FreeStaticContext(ctx);
 }
 
+/*
+ * Decimal formats
+ */
+
+/* Evaluate an expression without a dynamic context: its string value,
+ * the error code, or "?" if neither fits in out */
+static void
+evalString(const xp3StaticContext *ctx, const char *expr, char *out,
+           size_t size) {
+    xp3Error *err = NULL;
+    xp3Expr *compiled = xp3Compile(ctx, BAD_CAST expr, &err);
+    xp3Sequence *result = NULL;
+
+    if (compiled != NULL)
+        result = xp3Evaluate(compiled, NULL, &err);
+    if ((result != NULL) && (xp3SequenceLength(result) == 1)) {
+        xmlChar *value = xp3SequenceStringValue(result, 0);
+
+        if (value != NULL)
+            snprintf(out, size, "%s", (const char *) value);
+        else
+            snprintf(out, size, "?");
+        xmlFree(value);
+    } else if (result == NULL) {
+        snprintf(out, size, "error:%s", (const char *) xp3ErrorCode(err));
+    } else {
+        snprintf(out, size, "?");
+    }
+    xp3FreeSequence(result);
+    xp3FreeExpr(compiled);
+    xp3ErrorFree(err);
+}
+
+static int
+evalIs(const xp3StaticContext *ctx, const char *expr, const char *expected) {
+    char actual[256];
+
+    evalString(ctx, expr, actual, sizeof(actual));
+    if (strcmp(actual, expected) != 0) {
+        xp3TestFail("%s\n  expected: %s\n  actual:   %s", expr, expected,
+                    actual);
+        return(0);
+    }
+    return(1);
+}
+
+static const xp3DecimalFormatSetting xp3European[] = {
+    { XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR, BAD_CAST "," },
+    { XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR, BAD_CAST "." }
+};
+
+/* The example of the API documentation, the unnamed format, names in a
+ * namespace, and redeclaring */
+static void
+testDecimalFormats(void) {
+    static const xp3DecimalFormatSetting words[] = {
+        { XP3_DECIMAL_FORMAT_INFINITY, BAD_CAST "endless" },
+        { XP3_DECIMAL_FORMAT_NAN, BAD_CAST "" },
+        { XP3_DECIMAL_FORMAT_MINUS_SIGN, BAD_CAST "\xE2\x88\x92" }
+    };
+    static const xp3DecimalFormatSetting tilde[] = {
+        { XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR, BAD_CAST "~" }
+    };
+    xp3StaticContext *ctx = xp3NewStaticContext();
+    xp3Sequence *result = NULL;
+    xmlChar *value = NULL;
+    xp3Expr *before;
+
+    if ((ctx == NULL) ||
+        (xp3DeclareNamespace(ctx, BAD_CAST "n", BAD_CAST "urn:n") < 0)) {
+        check(0, "context created");
+        xp3FreeStaticContext(ctx);
+        return;
+    }
+    check(ctx->decimalFormatCount == 0, "a new context declares none");
+    check(evalIs(ctx, "format-number(1234.5, '#,##0.00')", "1,234.50"),
+          "the unnamed format exists from the start with the defaults");
+    check(evalIs(ctx, "format-number(1, '0', 'european')", "error:FODF1280"),
+          "an undeclared name is FODF1280");
+
+    check(xp3DeclareDecimalFormat(ctx, NULL, BAD_CAST "european",
+                                  xp3European, 2) == 0,
+          "the example of the documentation is declared");
+    check(evalIs(ctx, "format-number(1234.5, '#.##0,00', 'european')",
+                 "1.234,50"), "and formats as documented");
+    check(xp3DeclareDecimalFormat(ctx, BAD_CAST "urn:n", BAD_CAST "w",
+                                  words, 3) == 0,
+          "a name in a namespace, with strings");
+    check(evalIs(ctx, "format-number(-1 div 0e0, '0', 'n:w') || '|' || "
+                 "format-number(0 div 0e0, '0', 'Q{urn:n}w') || '|' || "
+                 "format-number(-5, '0', 'n:w')",
+                 "\xE2\x88\x92" "endless||\xE2\x88\x92" "5"),
+          "its infinity, empty NaN and minus sign");
+    check(evalIs(ctx, "format-number(1, '0', 'w')", "error:FODF1280"),
+          "the same local name in no namespace is another name");
+    check(xp3DeclareDecimalFormat(ctx, BAD_CAST "", BAD_CAST "plain", NULL,
+                                  0) == 0,
+          "an empty URI is no namespace, and no settings the defaults");
+    check(evalIs(ctx, "format-number(1, '0', 'Q{}plain')", "1"),
+          "Q{} names it");
+
+    before = xp3Compile(ctx, BAD_CAST "format-number(1234.5, '#,##0.0') || "
+                        "format-number(1234.5, '#.##0,0', 'european')",
+                        NULL);
+    check(xp3DeclareDecimalFormat(ctx, NULL, NULL, tilde, 1) == 0,
+          "the unnamed format is declared");
+    check(xp3DeclareDecimalFormat(ctx, NULL, BAD_CAST "european", NULL,
+                                  0) == 0,
+          "a name is declared again");
+    check(ctx->decimalFormatCount == 4,
+          "redeclaring replaces, the unnamed format adds one");
+    check(evalIs(ctx, "format-number(1234.5, '#~##0.0')", "1~234.5"),
+          "format-number#2 uses the declared unnamed format");
+    check(evalIs(ctx, "format-number(1234.5, '#,##0.0', 'european')",
+                 "1,234.5"),
+          "the new declaration replaced the old");
+    xp3FreeStaticContext(ctx);
+    if (before == NULL) {
+        check(0, "expression compiled");
+        return;
+    }
+    /* Evaluated after the context is gone */
+    result = xp3Evaluate(before, NULL, NULL);
+    if (result != NULL)
+        value = xp3SequenceStringValue(result, 0);
+    check(strEq(value, "1,234.51.234,5"),
+          "an expression compiled before keeps the old formats");
+    xmlFree(value);
+    xp3FreeSequence(result);
+    xp3FreeExpr(before);
+}
+
+/* Every failure the documentation lists, each leaving the context as
+ * it was */
+static void
+testDecimalFormatErrors(void) {
+    static const xp3DecimalFormatSetting twice[] = {
+        { XP3_DECIMAL_FORMAT_PERCENT, BAD_CAST "p" },
+        { XP3_DECIMAL_FORMAT_PERCENT, BAD_CAST "q" }
+    };
+    static const xp3DecimalFormatSetting unknown[] = {
+        { (xp3DecimalFormatProperty) 11, BAD_CAST "x" }
+    };
+    static const xp3DecimalFormatSetting negative[] = {
+        { (xp3DecimalFormatProperty) -1, BAD_CAST "x" }
+    };
+    static const xp3DecimalFormatSetting twoChars[] = {
+        { XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR, BAD_CAST "," },
+        { XP3_DECIMAL_FORMAT_MINUS_SIGN, BAD_CAST "--" }
+    };
+    static const xp3DecimalFormatSetting empty[] = {
+        { XP3_DECIMAL_FORMAT_DIGIT, BAD_CAST "" }
+    };
+    static const xp3DecimalFormatSetting nullValue[] = {
+        { XP3_DECIMAL_FORMAT_DIGIT, NULL }
+    };
+    static const xp3DecimalFormatSetting notZero[] = {
+        { XP3_DECIMAL_FORMAT_ZERO_DIGIT, BAD_CAST "1" }
+    };
+    static const xp3DecimalFormatSetting notDigit[] = {
+        { XP3_DECIMAL_FORMAT_ZERO_DIGIT, BAD_CAST "O" }
+    };
+    static const xp3DecimalFormatSetting otherNumber[] = {
+        /* U+2070, superscript zero, is No, not Nd */
+        { XP3_DECIMAL_FORMAT_ZERO_DIGIT, BAD_CAST "\xE2\x81\xB0" }
+    };
+    static const xp3DecimalFormatSetting same[] = {
+        { XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR, BAD_CAST "." }
+    };
+    static const xp3DecimalFormatSetting sameExponent[] = {
+        { XP3_DECIMAL_FORMAT_DIGIT, BAD_CAST "e" }
+    };
+    static const xp3DecimalFormatSetting inFamily[] = {
+        { XP3_DECIMAL_FORMAT_PERCENT, BAD_CAST "7" }
+    };
+    static const xp3DecimalFormatSetting inOtherFamily[] = {
+        { XP3_DECIMAL_FORMAT_ZERO_DIGIT, BAD_CAST "\xD9\xA0" },
+        { XP3_DECIMAL_FORMAT_PATTERN_SEPARATOR, BAD_CAST "\xD9\xA9" }
+    };
+    static const xp3DecimalFormatSetting badUtf8[] = {
+        { XP3_DECIMAL_FORMAT_NAN, BAD_CAST "\xC3" }
+    };
+    static const xp3DecimalFormatSetting badChar[] = {
+        { XP3_DECIMAL_FORMAT_PER_MILLE, BAD_CAST "\x01" }
+    };
+    static const xp3DecimalFormatSetting controlString[] = {
+        { XP3_DECIMAL_FORMAT_INFINITY, BAD_CAST "in\x02" "f" }
+    };
+    static const struct {
+        const char *uri;
+        const char *name;
+        const xp3DecimalFormatSetting *settings;
+        size_t count;
+        const char *what;
+    } cases[] = {
+        { NULL, "1bad", NULL, 0, "a name that isn't an NCName" },
+        { NULL, "p:x", NULL, 0, "a QName" },
+        { NULL, "", NULL, 0, "an empty name" },
+        { "urn:x", NULL, NULL, 0, "a URI without a name" },
+        { "urn:\xFF", "x", NULL, 0, "a URI that isn't UTF-8" },
+        { NULL, "x", NULL, 1, "settings NULL with a count" },
+        { NULL, "x", twice, 2, "a property listed twice" },
+        { NULL, "x", unknown, 1, "an unknown property" },
+        { NULL, "x", negative, 1, "a negative property" },
+        { NULL, "x", twoChars, 2, "two characters for one" },
+        { NULL, "x", empty, 1, "no character for one" },
+        { NULL, "x", nullValue, 1, "a NULL value" },
+        { NULL, "x", notZero, 1, "a zero digit with the value one" },
+        { NULL, "x", notDigit, 1, "a zero digit that is a letter" },
+        { NULL, "x", otherNumber, 1, "a zero digit that isn't Nd" },
+        { NULL, "x", same, 1, "the grouping separator equal to the decimal "
+          "separator" },
+        { NULL, "x", sameExponent, 1, "the digit equal to the exponent "
+          "separator" },
+        { NULL, "x", inFamily, 1, "a percent sign in the digit family" },
+        { NULL, "x", inOtherFamily, 2, "a pattern separator in the family "
+          "of another zero" },
+        { NULL, "x", badUtf8, 1, "a string that isn't UTF-8" },
+        { NULL, "x", badChar, 1, "a character that XML doesn't allow" },
+        { NULL, "x", controlString, 1, "a string with such a character" }
+    };
+    xp3StaticContext *ctx = xp3NewStaticContext();
+    char what[128];
+    size_t i;
+
+    if ((ctx == NULL) ||
+        (xp3DeclareDecimalFormat(ctx, NULL, BAD_CAST "x", xp3European,
+                                 2) < 0)) {
+        check(0, "context created");
+        xp3FreeStaticContext(ctx);
+        return;
+    }
+    check(xp3DeclareDecimalFormat(NULL, NULL, NULL, NULL, 0) < 0,
+          "a NULL context is -1");
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        int ret = xp3DeclareDecimalFormat(ctx, BAD_CAST cases[i].uri,
+                                          BAD_CAST cases[i].name,
+                                          cases[i].settings,
+                                          cases[i].count);
+
+        snprintf(what, sizeof(what), "-1 for %s", cases[i].what);
+        check(ret < 0, what);
+    }
+    check(ctx->decimalFormatCount == 1,
+          "nothing is declared by a failed call");
+    check(evalIs(ctx, "format-number(1234.5, '#.##0,0', 'x')", "1.234,5"),
+          "the earlier declaration is kept whole");
+    xp3FreeStaticContext(ctx);
+}
+
+/* The bounds on the number of formats and on the two strings */
+static void
+testDecimalFormatBounds(void) {
+    char text[XP3_MAX_DECIMAL_FORMAT_STRING + 2];
+    xp3DecimalFormatSetting setting;
+    xp3StaticContext *ctx = xp3NewStaticContext();
+    int declared = 0;
+    int i;
+
+    if (ctx == NULL) {
+        check(0, "context created");
+        return;
+    }
+    memset(text, 'n', sizeof(text) - 1);
+    text[XP3_MAX_DECIMAL_FORMAT_STRING] = 0;
+    setting.property = XP3_DECIMAL_FORMAT_NAN;
+    setting.value = BAD_CAST text;
+    check(xp3DeclareDecimalFormat(ctx, NULL, BAD_CAST "long", &setting,
+                                  1) == 0,
+          "a NaN string at the bound is declared");
+    text[XP3_MAX_DECIMAL_FORMAT_STRING] = 'n';
+    text[XP3_MAX_DECIMAL_FORMAT_STRING + 1] = 0;
+    setting.property = XP3_DECIMAL_FORMAT_INFINITY;
+    check(xp3DeclareDecimalFormat(ctx, NULL, BAD_CAST "longer", &setting,
+                                  1) < 0,
+          "an infinity string beyond it is not");
+    check(evalIs(ctx, "string-length(format-number((), '0', 'long'))",
+                 "256"), "the long NaN string is used");
+
+    for (i = 1; i < XP3_MAX_DECIMAL_FORMATS + 10; i++) {
+        char name[32];
+
+        snprintf(name, sizeof(name), "f%d", i);
+        if (xp3DeclareDecimalFormat(ctx, NULL, BAD_CAST name, NULL, 0) < 0)
+            break;
+        declared++;
+    }
+    check(declared == XP3_MAX_DECIMAL_FORMATS - 1,
+          "a context holds XP3_MAX_DECIMAL_FORMATS formats");
+    check(xp3DeclareDecimalFormat(ctx, NULL, BAD_CAST "f1", xp3European,
+                                  2) == 0,
+          "one of them can still be declared again");
+    check(evalIs(ctx, "format-number(1.5, '0,0', 'f1') || "
+                 "format-number(1.5, '0.0', 'f255')", "1,51.5"),
+          "the first and the last format are found");
+    xp3FreeStaticContext(ctx);
+}
+
+/* Allocation failures declaring a format, and compiling with formats */
+static void
+testDecimalFormatAllocation(void) {
+    int i;
+
+    if (!xp3TestAllocInstall()) {
+        xp3TestSkip("this libxml2 ignores xmlMemSetup()");
+        xp3TestAllocRestore();
+        return;
+    }
+
+    /* A failure returns -1 and keeps the formats as they were */
+    for (i = 0; i < 1000; i++) {
+        xp3StaticContext *ctx;
+        int ret;
+
+        xp3TestAllocFailAt(-1);
+        ctx = xp3NewStaticContext();
+        if ((ctx == NULL) ||
+            (xp3DeclareDecimalFormat(ctx, NULL, BAD_CAST "a", NULL, 0) < 0)) {
+            check(0, "context for the declare test");
+            xp3FreeStaticContext(ctx);
+            break;
+        }
+
+        xp3TestAllocFailAt(i);
+        ret = xp3DeclareDecimalFormat(ctx, BAD_CAST "urn:x", BAD_CAST "b",
+                                      xp3European, 2);
+        if (ret == 0)
+            ret = xp3DeclareDecimalFormat(ctx, NULL, BAD_CAST "a",
+                                          xp3European, 2);
+        if (!xp3TestAllocFailed()) {
+            xp3TestAllocFailAt(-1);
+            check((ret == 0) && (ctx->decimalFormatCount == 2) &&
+                  (ctx->decimalFormats[0]->decimalSeparator == ','),
+                  "formats declared after allocation failures");
+            xp3FreeStaticContext(ctx);
+            break;
+        }
+        check(ret < 0, "xp3DeclareDecimalFormat returns -1 on failure");
+        check((ctx->decimalFormatCount >= 1) &&
+              (ctx->decimalFormatCount <= 2) &&
+              strEq(ctx->decimalFormats[0]->name, "a"),
+              "the earlier format is kept on failure");
+        xp3TestAllocFailAt(-1);
+        xp3FreeStaticContext(ctx);
+    }
+    check(i > 0 && i < 1000,
+          "xp3DeclareDecimalFormat failure points exercised");
+
+    /* Compiling copies the formats: a failure is NO_MEMORY */
+    for (i = 0; i < 2000; i++) {
+        xp3StaticContext *ctx;
+        xp3Error *err = NULL;
+        xp3Expr *expr;
+
+        xp3TestAllocFailAt(-1);
+        ctx = xp3NewStaticContext();
+        if ((ctx == NULL) ||
+            (xp3DeclareNamespace(ctx, BAD_CAST "x", BAD_CAST "urn:x") < 0) ||
+            (xp3DeclareDecimalFormat(ctx, BAD_CAST "urn:x", BAD_CAST "b",
+                                     xp3European, 2) < 0) ||
+            (xp3DeclareDecimalFormat(ctx, NULL, NULL, xp3European, 2) < 0)) {
+            check(0, "context for the compile test");
+            xp3FreeStaticContext(ctx);
+            break;
+        }
+
+        xp3TestAllocFailAt(i);
+        expr = xp3Compile(ctx, BAD_CAST "format-number(1234.5, '#.##0,0') || "
+                          "format-number(-1, '0', 'x:b')", &err);
+        if (!xp3TestAllocFailed()) {
+            xp3TestAllocFailAt(-1);
+            check((expr != NULL) && (expr->decimalFormats != NULL) &&
+                  (expr->decimalFormats->count == 2),
+                  "compiled with formats after allocation failures");
+            xp3FreeStaticContext(ctx);
+            if (expr != NULL) {
+                xp3Sequence *result = xp3Evaluate(expr, NULL, NULL);
+                xmlChar *value = NULL;
+
+                if (result != NULL)
+                    value = xp3SequenceStringValue(result, 0);
+                check(strEq(value, "1.234,5-1"),
+                      "the copied formats outlive the context");
+                xmlFree(value);
+                xp3FreeSequence(result);
+            }
+            xp3FreeExpr(expr);
+            break;
+        }
+        check((expr == NULL) && strEq(xp3ErrorCode(err), "NO_MEMORY"),
+              "a failed compilation is NO_MEMORY");
+        xp3ErrorFree(err);
+        xp3TestAllocFailAt(-1);
+        xp3FreeStaticContext(ctx);
+    }
+    check(i > 0 && i < 2000, "compile failure points with formats exercised");
+
+    xp3TestAllocRestore();
+}
+
 static void
 testAllocationFailures(void) {
     int i;
@@ -711,7 +1111,11 @@ main(void) {
     XP3_TEST_RUN(testRegisterFunction);
     XP3_TEST_RUN(testSignatureTypes);
     XP3_TEST_RUN(testRegisterErrors);
+    XP3_TEST_RUN(testDecimalFormats);
+    XP3_TEST_RUN(testDecimalFormatErrors);
+    XP3_TEST_RUN(testDecimalFormatBounds);
     XP3_TEST_RUN(testAllocationFailures);
+    XP3_TEST_RUN(testDecimalFormatAllocation);
 
     return(xp3TestDone());
 }
