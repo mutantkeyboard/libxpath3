@@ -52,16 +52,56 @@
   #define XP3_DEFAULT_MAX_PARSE_DEPTH 2000
 #endif
 
+/* The most decimal formats one static context declares, the unnamed
+ * one included (xp3DeclareDecimalFormat()) */
+#define XP3_MAX_DECIMAL_FORMATS 256
+
+/* The longest infinity or NaN string of a decimal format, in bytes */
+#define XP3_MAX_DECIMAL_FORMAT_STRING 256
+
+/*
+ * A decimal format (XPath 3.1, 2.1.1; F&O 3.1, 4.7.1): the code point
+ * of each property that is one character, and the two strings. In the
+ * static context the names and strings live in one allocation with the
+ * format; in a compiled expression, in its tree.
+ */
+typedef struct {
+    const xmlChar *uri;         /* NULL for no namespace */
+    const xmlChar *name;        /* NULL for the unnamed format */
+    int decimalSeparator;
+    int groupingSeparator;
+    int exponentSeparator;
+    int minusSign;
+    int percent;
+    int perMille;
+    int zeroDigit;              /* the first of the ten digits */
+    int digit;                  /* the optional digit */
+    int patternSeparator;
+    const xmlChar *infinity;
+    const xmlChar *nan;
+} xp3DecimalFormat;
+
+/* The decimal formats a compiled expression keeps, in its tree */
+typedef struct {
+    const xp3DecimalFormat *formats;
+    int count;
+} xp3DecimalFormats;
+
 struct _xp3StaticContext {
     xp3LanguageLevel level;     /* accepted XPath version */
     xmlHashTable *namespaces;   /* prefix -> namespace URI (xmlChar *) */
     xmlChar *defaultElementNs;  /* for element and type names, or NULL */
+    xmlChar *baseUri;           /* the static base URI, absolute, or
+                                 * NULL for none (xp3SetBaseURI()) */
     xmlHashTable *variables;    /* (local name, URI) of declared
                                  * variables, or NULL if none */
     xmlHashTable *functions;    /* (local name, URI) -> the
                                  * xp3ExtFunction of each registered
                                  * arity, chained by next, or NULL if
                                  * none */
+    xp3DecimalFormat **decimalFormats; /* the declared formats, each
+                                 * one allocation, or NULL if none */
+    int decimalFormatCount;
     size_t maxExprLength;       /* compile-time limit, in bytes */
     int maxParseDepth;          /* compile-time limit on nesting */
     int noOptimize;             /* internal, for tests and the QT3
@@ -70,6 +110,14 @@ struct _xp3StaticContext {
 
 const xmlChar *
 xp3StaticContextLookupNs(const xp3StaticContext *ctx, const xmlChar *prefix);
+
+/* Called for each namespace binding of a static context */
+typedef void (*xp3NsScanner)(const xmlChar *prefix, const xmlChar *uri,
+                             void *data);
+
+void
+xp3StaticContextScanNs(const xp3StaticContext *ctx, xp3NsScanner scan,
+                       void *data);
 
 int
 xp3StaticContextHasVariable(const xp3StaticContext *ctx, const xmlChar *uri,
@@ -80,5 +128,9 @@ struct _xp3ExtFunction;
 const struct _xp3ExtFunction *
 xp3StaticContextFunctions(const xp3StaticContext *ctx, const xmlChar *uri,
                           const xmlChar *localName);
+
+const xp3DecimalFormat *
+xp3DecimalFormatFind(const xp3DecimalFormats *formats, const xmlChar *uri,
+                     const xmlChar *name);
 
 #endif /* XP3_XP3CONTEXT_H */

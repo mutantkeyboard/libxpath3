@@ -70,5 +70,9 @@ seconds-from-dateTime(xs:dateTime(//trip[@id = 't6']/arrive)) -> xs:decimal 0.12
 xs:dateTime(//trip[@id = 't6']/arrive) eq xs:dateTime(//trip[@id = 't6']/depart) -> xs:boolean true
 year-from-dateTime(xs:dateTime(//trip[@id = 't8']/arrive)) -> xs:integer 0
 xs:date('2147483647-12-31') + xs:yearMonthDuration('P1Y') -> ERROR FODT0001
+//trip[@id = ('t1', 't3')]/format-dateTime(xs:dateTime(depart), '[H01]:[m01] ([Z]) [ZZ]') -> xs:string "01:30 (+00:00) Z", xs:string "08:00 () J"
+format-date(xs:date('2026-03-29'), '[FNn,*-3] [D1o] [MNn,*-3]') -> xs:string "Sun 29th Mar"
+format-date(xs:date('2026-03-29'), '[D] [MNn] [Y]', 'de', (), ()) -> xs:string "[Language: en]29 March 2026"
+format-date(xs:date('2026-03-29'), '[H01]:[m01]') -> ERROR FOFD1350
 current-dateTime() eq current-dateTime() -> xs:boolean true
 current-date() -> xs:date 2026-11-25+01:00

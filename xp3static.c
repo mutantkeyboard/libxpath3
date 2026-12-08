@@ -26,6 +26,13 @@
  * The results are stored in the tree itself (xp3ast.h says which
  * fields). A constructor function call such as xs:integer($x) becomes
  * ($x cast as xs:integer?), which is how XPath 3.1, 3.14.4 defines it.
+ * An expression that may cast a string to xs:QName, or that calls a
+ * function that resolves a prefix when it is evaluated
+ * (xp3FuncNeedsNamespaces()), also keeps a copy of the statically
+ * known namespaces (saveNamespaces()), one that calls fn:format-number
+ * a copy of the declared decimal formats (saveDecimalFormats()), and
+ * every expression a copy of the static base URI, if there is one
+ * (saveBaseUri()).
  *
  * The signatures of extension functions are resolved with the same
  * rules, once, when they are registered (xp3CompileSignature()).
@@ -109,6 +116,14 @@ typedef struct {
         const xp3ExtFunction *copy; /* in the tree */
     } funcs[XP3_FUNC_CACHE];
     int funcCount;
+    int needsNamespaces;            /* a string may be cast to xs:QName,
+                                     * or a call resolves a prefix */
+    const xp3StaticNamespaces *namespaces; /* copied after analysis if
+                                     * needed, see saveNamespaces() */
+    int needsDecimalFormats;        /* fn:format-number is called */
+    const xp3DecimalFormats *decimalFormats; /* copied after analysis
+                                     * if needed and declared, see
+                                     * saveDecimalFormats() */
 } xp3Analysis;
 
 /* The built-in schema types that are not atomic, see xp3SchemaType */
@@ -466,6 +481,25 @@ analyzeType(xp3Analysis *st, xp3AstNode *node) {
 }
 
 /*
+ * A cast or castable once its target is known. One to xs:QName needs
+ * the namespaces of the static context, which evaluation gets from the
+ * compiled expression (saveNamespaces()). XPath 2.0 casts only a string
+ * literal to xs:QName (XPath 2.0, 3.10.2): the literal is marked here,
+ * because folding later turns literals and other operands alike into
+ * constants.
+ */
+static void
+markQNameCast(xp3Analysis *st, xp3AstNode *cast) {
+    const xp3AstNode *target = cast->last->first;
+
+    if (target->op != XP3_TYPE_QNAME)
+        return;
+    st->needsNamespaces = 1;
+    if (cast->first->kind == XP3_AST_STRING)
+        cast->flags |= XP3_AST_LITERAL_OPERAND;
+}
+
+/*
  * Variables
  */
 
@@ -690,6 +724,7 @@ rewriteConstructor(xp3Analysis *st, xp3AstNode *node, int type) {
     node->uri = NULL;
     node->text = NULL;
     xp3AstAppend(node, seqType);
+    markQNameCast(st, node);
     return(0);
 }
 
@@ -789,6 +824,10 @@ resolveFunction(xp3Analysis *st, xp3AstNode *node, int arity) {
     info = xp3FuncLookup(node->uri, node->text, arity, st->level);
     if (info != NULL) {
         node->func = info;
+        if (xp3FuncNeedsNamespaces(info))
+            st->needsNamespaces = 1;
+        if (xp3FuncNeedsDecimalFormats(info))
+            st->needsDecimalFormats = 1;
         return(0);
     }
     ext = lookupExtension(st, node->uri, node->text, arity);
@@ -920,7 +959,16 @@ analyzeNode(xp3Analysis *st, xp3AstNode *node) {
         case XP3_AST_CASTABLE_AS:
             if (analyzeNode(st, node->first) < 0)
                 return(-1);
-            return(analyzeCastTarget(st, node->last));
+            if (analyzeCastTarget(st, node->last) < 0)
+                return(-1);
+            markQNameCast(st, node);
+            return(0);
+        case XP3_AST_BINARY:
+            /* An untyped value compared with a QName is cast to one
+             * (XPath 3.1, 3.7.2) */
+            if ((node->op >= XP3_OP_GEN_EQ) && (node->op <= XP3_OP_GEN_GE))
+                st->needsNamespaces = 1;
+            return(analyzeChildren(st, node));
         case XP3_AST_INSTANCE_OF:
         case XP3_AST_TREAT_AS:
             if (analyzeNode(st, node->first) < 0)
@@ -1027,16 +1075,23 @@ isFoldable(xp3AstKind kind) {
  * is implemented, and is neither focus-dependent, context-dependent,
  * nondeterministic nor higher-order (F&O 3.1, 1.7.4). An extension
  * function is nondeterministic unless registered as deterministic. An
- * arrow to a function expression has no func.
+ * arrow to a function expression has no func. fn:trace is never
+ * folded (xp3FuncNeverFolded()).
  */
 static int
 foldableCall(const xp3AstNode *node) {
-    return((node->func != NULL) &&
-           !(node->func->flags & (XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT |
-                                  XP3_FUNC_NONDETERMINISTIC |
-                                  XP3_FUNC_HIGHER_ORDER)) &&
-           ((node->func->flags & XP3_FUNC_EXTENSION) ||
-            (xp3FuncImplementation(node->func) != NULL)));
+    const xp3FuncInfo *func = node->func;
+
+    if (func == NULL)
+        return(0);
+    if (func->flags & (XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT |
+                       XP3_FUNC_NONDETERMINISTIC | XP3_FUNC_HIGHER_ORDER))
+        return(0);
+    if (func->flags & XP3_FUNC_EXTENSION)
+        return(1);
+    if (xp3FuncNeverFolded(func))
+        return(0);
+    return(xp3FuncImplementation(func) != NULL);
 }
 
 /* Turn a node into a CONSTANT node holding a constant value */
@@ -1138,8 +1193,9 @@ tryFold(xp3Optimizer *opt, xp3AstNode *node) {
         xp3ErrCode err;
 
         err = xp3EvalConstant(node, opt->slots, opt->st->slotCount,
-                              opt->st->level, limit, XP3_FOLD_ITEMS,
-                              maxBytes, &value, &used);
+                              opt->st->level, opt->st->namespaces,
+                              opt->st->decimalFormats, limit,
+                              XP3_FOLD_ITEMS, maxBytes, &value, &used);
         opt->budget -= (used < opt->budget) ? used : opt->budget;
         if (err == XP3_ERR_NO_MEMORY) {
             opt->noMemory = 1;
@@ -1600,6 +1656,147 @@ freeConstants(xp3Value **constants, int count) {
     xmlFree(constants);
 }
 
+/* Copies the namespace bindings of the static context into the tree:
+ * the first scan counts them, the second copies */
+typedef struct {
+    xp3Analysis *st;
+    xp3NsBinding *bindings;     /* NULL while counting */
+    int count;
+    int max;
+    int failed;
+} xp3NsCopy;
+
+static void
+copyBinding(const xmlChar *prefix, const xmlChar *uri, void *data) {
+    xp3NsCopy *copy = data;
+    xp3NsBinding *binding;
+
+    if (copy->bindings == NULL) {
+        copy->count++;
+        return;
+    }
+    if (copy->count >= copy->max)
+        return;
+    binding = &copy->bindings[copy->count];
+    binding->prefix = xp3AstStrndup(copy->st->ast, prefix,
+                                    strlen((const char *) prefix));
+    binding->uri = staticUri(copy->st, uri);
+    if ((binding->prefix == NULL) || (binding->uri == NULL))
+        copy->failed = 1;
+    copy->count++;
+}
+
+/*
+ * Copy the statically known namespaces and the default element/type
+ * namespace into the tree, once, for an expression that may cast a
+ * string to xs:QName. Evaluation reads them from the expression, never
+ * from the static context, which may be gone by then.
+ */
+static int
+saveNamespaces(xp3Analysis *st) {
+    xp3StaticNamespaces *namespaces;
+    const xmlChar *defaultNs = NULL;
+    xp3NsCopy copy;
+
+    memset(&copy, 0, sizeof(copy));
+    copy.st = st;
+    xp3StaticContextScanNs(st->ctx, copyBinding, &copy);
+    if (copy.count > 0) {
+        copy.bindings = xp3AstAlloc(st->ast, (size_t) copy.count *
+                                             sizeof(xp3NsBinding));
+        if (copy.bindings == NULL)
+            return(staticNoMemory(st));
+        copy.max = copy.count;
+        copy.count = 0;
+        xp3StaticContextScanNs(st->ctx, copyBinding, &copy);
+        if (copy.failed)
+            return(staticNoMemory(st));
+    }
+    if ((st->ctx != NULL) && (st->ctx->defaultElementNs != NULL)) {
+        defaultNs = staticUri(st, st->ctx->defaultElementNs);
+        if (defaultNs == NULL)
+            return(staticNoMemory(st));
+    }
+    namespaces = xp3AstAlloc(st->ast, sizeof(*namespaces));
+    if (namespaces == NULL)
+        return(staticNoMemory(st));
+    namespaces->bindings = copy.bindings;
+    namespaces->count = copy.count;
+    namespaces->defaultElementNs = defaultNs;
+    st->namespaces = namespaces;
+    return(0);
+}
+
+/* A copy of a string in the tree, or NULL if memory ran out */
+static const xmlChar *
+treeString(xp3Analysis *st, const xmlChar *str) {
+    return(xp3AstStrndup(st->ast, str, strlen((const char *) str)));
+}
+
+/*
+ * Copy the decimal formats the static context declares into the tree,
+ * once, for an expression that calls fn:format-number: all of them, as
+ * the name of a format may only be known when the call is evaluated.
+ * Evaluation and folding read them from the expression, never from the
+ * static context, as the namespaces of saveNamespaces(). Without
+ * declared formats nothing is copied, and the unnamed format is the
+ * default one.
+ */
+static int
+saveDecimalFormats(xp3Analysis *st) {
+    xp3DecimalFormats *saved;
+    xp3DecimalFormat *formats;
+    int count;
+    int i;
+
+    if ((st->ctx == NULL) || (st->ctx->decimalFormatCount == 0))
+        return(0);
+    count = st->ctx->decimalFormatCount;
+    formats = xp3AstAlloc(st->ast, (size_t) count * sizeof(*formats));
+    saved = xp3AstAlloc(st->ast, sizeof(*saved));
+    if ((formats == NULL) || (saved == NULL))
+        return(staticNoMemory(st));
+    for (i = 0; i < count; i++) {
+        const xp3DecimalFormat *from = st->ctx->decimalFormats[i];
+        xp3DecimalFormat *copy = &formats[i];
+
+        *copy = *from;
+        if (from->uri != NULL)
+            copy->uri = staticUri(st, from->uri);
+        if (from->name != NULL)
+            copy->name = treeString(st, from->name);
+        copy->infinity = treeString(st, from->infinity);
+        copy->nan = treeString(st, from->nan);
+        if (((from->uri != NULL) && (copy->uri == NULL)) ||
+            ((from->name != NULL) && (copy->name == NULL)) ||
+            (copy->infinity == NULL) || (copy->nan == NULL))
+            return(staticNoMemory(st));
+    }
+    saved->formats = formats;
+    saved->count = count;
+    st->decimalFormats = saved;
+    return(0);
+}
+
+/*
+ * Copy the static base URI, if the context has one, into the tree.
+ * fn:static-base-uri, fn:resolve-uri#1 and relative collation URIs
+ * read it from the expression while it is evaluated, never from the
+ * static context, as the namespaces of saveNamespaces().
+ */
+static int
+saveBaseUri(xp3Analysis *st, xp3Expr *expr) {
+    const xmlChar *uri;
+
+    if ((st->ctx == NULL) || (st->ctx->baseUri == NULL))
+        return(0);
+    uri = st->ctx->baseUri;
+    expr->baseUri = xp3AstStrndup(st->ast, uri, strlen((const char *) uri));
+    if (expr->baseUri == NULL)
+        return(staticNoMemory(st));
+    return(0);
+}
+
 /* Copy the declared variables in use into the tree. */
 static int
 saveVariables(xp3Analysis *st, xp3Expr *expr) {
@@ -1650,6 +1847,10 @@ xp3CompileLength(const xp3StaticContext *ctx, const xmlChar *expr,
     st.ast = ast;
     if (analyzeNode(&st, ast->root) < 0)
         goto done;
+    if (st.needsNamespaces && (saveNamespaces(&st) < 0))
+        goto done;
+    if (st.needsDecimalFormats && (saveDecimalFormats(&st) < 0))
+        goto done;
     if (((ctx == NULL) || !ctx->noOptimize) && (optimize(&st) < 0))
         goto done;
 
@@ -1661,7 +1862,9 @@ xp3CompileLength(const xp3StaticContext *ctx, const xmlChar *expr,
     memset(ret, 0, sizeof(*ret));
     ret->level = st.level;
     ret->slotCount = st.slotCount;
-    if (saveVariables(&st, ret) < 0) {
+    ret->namespaces = st.namespaces;
+    ret->decimalFormats = st.decimalFormats;
+    if ((saveVariables(&st, ret) < 0) || (saveBaseUri(&st, ret) < 0)) {
         xmlFree(ret);
         ret = NULL;
         goto done;

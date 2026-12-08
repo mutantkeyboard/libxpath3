@@ -29,4 +29,11 @@ xp3DoubleToString(double value);
 xmlChar *
 xp3FloatToString(float value);
 
+/* Room for the digits of xp3DoubleShortestDigits() and their NUL */
+#define XP3_SHORTEST_DIGITS_BUF 32
+
+int
+xp3DoubleShortestDigits(double value, int isFloat, char *digits,
+                        int *exponent);
+
 #endif /* XP3_XP3DOUBLE_H */

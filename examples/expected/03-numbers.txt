@@ -38,6 +38,19 @@ ceiling(-0.5e0) -> xs:double -0
 xs:long('9223372036854775807') + 1 -> xs:integer 9223372036854775808
 xs:integer(//item[@sku = 'A8']/@qty) * 2 -> xs:integer 2469135780246913578024691357802469135780
 xs:double(//item[@sku = 'A8']/@qty) -> xs:double 1.2345678901234568E39
+format-integer(1234567, '#,##0') -> xs:string "1,234,567"
+format-integer(xs:integer(//item[@sku = 'A8']/@qty), '#,##0') -> xs:string "1,234,567,890,123,456,789,012,345,678,901,234,567,890"
+format-integer(21, '1;o') || ' ' || format-integer(21, 'w;o') -> xs:string "21st twenty-first"
+format-integer(-1250, 'Ww') -> xs:string "-One Thousand Two Hundred and Fifty"
+format-integer(xs:integer(//item[@sku = 'A8']/@qty), 'w') -> xs:string "1234567890123456789012345678901234567890"
+format-integer(1234, '#,##0;q') -> ERROR FODF1310
+format-number(1234567.891, '#,##0.00') -> xs:string "1,234,567.89"
+format-number(1234567.891, '#.##0,00', 'decimal-comma') -> xs:string "1.234.567,89"
+format-number(-1234.5, '#,##0.00;(#,##0.00)') -> xs:string "(1,234.50)"
+format-number(2.5, '0') || ' ' || format-number(3.5, '0') -> xs:string "2 4"
+format-number(2.675e0, '0.00') || ' ' || round(2.675e0, 2) -> xs:string "2.68 2.67"
+format-number(number(//item[@sku = 'A6']/@price), '#,##0.00') -> xs:string "NaN"
+format-number(1234.5, '#.##0,00', 'decimal_comma') -> ERROR FODF1280
 xs:decimal('1e3') -> ERROR FORG0001
 xs:double('1e3') -> xs:double 1000
 xs:integer('1.0') -> ERROR FORG0001

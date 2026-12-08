@@ -3,8 +3,9 @@
  *
  * Known characters of each general category, including the inside of
  * the ranges UnicodeData.txt gives by their first and last code point,
- * blocks old and new, case mappings that change the length of a
- * string, case variants, and normalization examples from UAX #15. The
+ * the decimal digit families, blocks old and new, case mappings that
+ * change the length of a string, case variants, and normalization
+ * examples from UAX #15. The
  * whole of NormalizationTest.txt is too large to keep here; the
  * normalization code passes all of it for the version of the tables.
  *
@@ -84,6 +85,82 @@ testCategories(void) {
           !xp3UnicodeIsInGroup(0x0378, 'L'), "not in another group");
     check(xp3UnicodeCategoryName((xp3UnicodeCategory) 30) == NULL,
           "no name for an invalid category");
+}
+
+/*
+ * Decimal digits
+ */
+
+static const struct {
+    int c;
+    int value;
+    int zero;
+} digits[] = {
+    { '0', 0, '0' },
+    { '9', 9, '0' },
+    { 0x0661, 1, 0x0660 },      /* Arabic-Indic */
+    { 0x0E59, 9, 0x0E50 },      /* Thai */
+    { 0xFF11, 1, 0xFF10 },      /* fullwidth */
+    { 0x104A1, 1, 0x104A0 },    /* Osmanya, outside the BMP */
+    /* The mathematical digits are five families in one run of 50 */
+    { 0x1D7CE, 0, 0x1D7CE },
+    { 0x1D7D8, 0, 0x1D7D8 },
+    { 0x1D7D9, 1, 0x1D7D8 },
+    { 0x1D7FF, 9, 0x1D7F6 }
+};
+
+static const int notDigits[] = {
+    '/', ':', 'a', '#', 0x00B2, 0x2460, 0x216B, 0x4E00, -1, 0x110000
+};
+
+/*
+ * Each Nd character is in a family of ten that starts at its zero, as
+ * xp3UnicodeDigitValue() relies on: check it for every code point
+ */
+static void
+testDigitFamilies(void) {
+    int bad = 0;
+    int c;
+    size_t i;
+
+    for (i = 0; i < sizeof(digits) / sizeof(digits[0]); i++) {
+        int zero = -1;
+        int value = xp3UnicodeDigitValue(digits[i].c, &zero);
+
+        if ((value != digits[i].value) || (zero != digits[i].zero))
+            xp3TestFail("U+%04X has the value %d of the family of U+%04X",
+                        (unsigned) digits[i].c, value, (unsigned) zero);
+    }
+    for (i = 0; i < sizeof(notDigits) / sizeof(notDigits[0]); i++) {
+        int zero = -2;
+
+        if ((xp3UnicodeDigitValue(notDigits[i], &zero) != -1) ||
+            (zero != -2))
+            xp3TestFail("U+%04X is not a decimal digit",
+                        (unsigned) notDigits[i]);
+    }
+    for (c = 0; c <= 0x10FFFF; c++) {
+        int zero = -1;
+        int value = xp3UnicodeDigitValue(c, &zero);
+        int isNd = (xp3UnicodeCategoryOf(c) == XP3_UNICODE_ND);
+        int k;
+
+        if (isNd != (value >= 0)) {
+            bad++;
+            continue;
+        }
+        if (value != 0)
+            continue;
+        /* A zero starts ten digits with the values 0 to 9 */
+        for (k = 0; k < 10; k++) {
+            int otherZero = -1;
+
+            if ((xp3UnicodeDigitValue(c + k, &otherZero) != k) ||
+                (otherZero != c))
+                bad++;
+        }
+    }
+    check(bad == 0, "every Nd character is in a family from its zero");
 }
 
 /*
@@ -525,6 +602,7 @@ main(void) {
     makeLongRun();
 
     XP3_TEST_RUN(testCategories);
+    XP3_TEST_RUN(testDigitFamilies);
     XP3_TEST_RUN(testBlocks);
     XP3_TEST_RUN(testCaseMappings);
     XP3_TEST_RUN(testCaseVariants);
