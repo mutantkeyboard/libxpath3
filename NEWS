@@ -4,8 +4,8 @@ v0.5.0: Dec 8 2026
 
 ### The rest of the XPath 2.0 function library
 
-libxpath3 0.5 completes the function library of XPath 2.0 and adds the
-formatting functions of XPath 3.0.
+libxpath3 0.5 adds the functions of XPath 2.0 that were still missing
+and the formatting functions of XPath 3.0.
 
 - QNames: a string can be cast to `xs:QName`, with the prefix resolved
   by the namespaces of the static context, also when the string is only
