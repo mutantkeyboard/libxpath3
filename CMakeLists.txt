@@ -49,8 +49,11 @@ set(XP3_SOURCES
     xp3error.c
     xp3eval.c
     xp3fndatetime.c
+    xp3fndoc.c
+    xp3fnformat.c
     xp3fnnode.c
     xp3fnnumeric.c
+    xp3fnqname.c
     xp3fnregex.c
     xp3fnseq.c
     xp3fnstring.c
@@ -146,7 +149,7 @@ if(BUILD_TESTING)
     # Tests of internal functions compile the library sources directly,
     # because the shared library only exports the public API.
     foreach(name error context lexer ast parser decimal value func static nodes eval
-            unicode regex datetime fndatetime)
+            unicode regex datetime fndatetime qname fnmisc fndoc fnformat)
         add_executable(test${name} test/test${name}.c test/testalloc.c
             test/testtap.c ${XP3_SOURCES})
         target_compile_definitions(test${name} PRIVATE XP3_STATIC)

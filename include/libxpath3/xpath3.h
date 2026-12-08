@@ -239,6 +239,90 @@ typedef enum {
  */
 #define XP3_TIMEZONE_LOCAL INT_MIN
 
+/**
+ * Called by fn:trace (F&O 3.1, 3.2.1) with the value and the label.
+ *
+ * @param value     the first argument; borrowed, valid during the call,
+ *                  read with the xp3Sequence*() accessors
+ * @param label     the second argument in UTF-8, or NULL for fn:trace#1
+ * @param userData  the pointer given to xp3SetTraceFunc()
+ */
+typedef void (*xp3TraceFunc)(const xp3Sequence *value,
+                             const xmlChar *label, void *userData);
+
+/**
+ * Returns the document for a URI, for fn:doc and fn:doc-available
+ * (F&O 3.1, 14.6). The library has no file or network access of its
+ * own: this function is the only way an expression reaches a document
+ * it wasn't given.
+ *
+ * The URI is absolute: the library resolves the argument of fn:doc
+ * against the static base URI first. In one evaluation the resolver is
+ * called once per URI, and the same URI gives the same document, as
+ * the specification requires.
+ *
+ * The application owns the document. It must stay alive, unchanged,
+ * until every result sequence that may hold its nodes is freed. The
+ * library never frees it.
+ *
+ * A compiled expression can be evaluated by several threads at once,
+ * so the resolver may run concurrently; it may evaluate other
+ * expressions, but not with the dynamic context of the evaluation
+ * that called it.
+ *
+ * @param uri       the absolute URI in UTF-8; borrowed
+ * @param userData  the pointer given to xp3SetDocumentResolver()
+ * @returns the document, or NULL if there is none or access is
+ *          refused: fn:doc then raises FODC0002 and fn:doc-available
+ *          returns false
+ */
+typedef xmlDocPtr (*xp3DocumentResolver)(const xmlChar *uri,
+                                         void *userData);
+
+/**
+ * The properties of a decimal format (XPath 3.1, 2.1.1, "statically
+ * known decimal formats"; F&O 3.1, 4.7.1).
+ */
+typedef enum {
+    /** separates the integer and the fraction part; default "." */
+    XP3_DECIMAL_FORMAT_DECIMAL_SEPARATOR = 0,
+    /** separates groups of digits; default "," */
+    XP3_DECIMAL_FORMAT_GROUPING_SEPARATOR,
+    /** the string for infinity; default "Infinity" */
+    XP3_DECIMAL_FORMAT_INFINITY,
+    /** the sign of a negative number; default "-" */
+    XP3_DECIMAL_FORMAT_MINUS_SIGN,
+    /** the string for NaN; default "NaN" */
+    XP3_DECIMAL_FORMAT_NAN,
+    /** the percent sign; default "%" */
+    XP3_DECIMAL_FORMAT_PERCENT,
+    /** the per-mille sign; default U+2030 */
+    XP3_DECIMAL_FORMAT_PER_MILLE,
+    /** the digit zero, which selects the family of ten digits;
+     *  default "0" */
+    XP3_DECIMAL_FORMAT_ZERO_DIGIT,
+    /** an optional digit in the picture; default "#" */
+    XP3_DECIMAL_FORMAT_DIGIT,
+    /** separates the positive and the negative sub-picture;
+     *  default ";" */
+    XP3_DECIMAL_FORMAT_PATTERN_SEPARATOR,
+    /** separates the mantissa and the exponent in the picture and in
+     *  the result; default "e". Used at XPath 3.1 only. */
+    XP3_DECIMAL_FORMAT_EXPONENT_SEPARATOR
+} xp3DecimalFormatProperty;
+
+/**
+ * One property of a decimal format and its value.
+ */
+typedef struct {
+    /** which property */
+    xp3DecimalFormatProperty property;
+    /** the value in UTF-8: one character, except for
+     *  XP3_DECIMAL_FORMAT_INFINITY and XP3_DECIMAL_FORMAT_NAN, which
+     *  take any string */
+    const xmlChar *value;
+} xp3DecimalFormatSetting;
+
 /*
  * Version
  */
@@ -284,6 +368,15 @@ XP3PUBFUN int
 		    xp3DeclareVariable		(xp3StaticContext *ctx,
 						 const xmlChar *uri,
 						 const xmlChar *localName);
+XP3PUBFUN int
+		    xp3SetBaseURI		(xp3StaticContext *ctx,
+						 const xmlChar *uri);
+XP3PUBFUN int
+		    xp3DeclareDecimalFormat	(xp3StaticContext *ctx,
+						 const xmlChar *uri,
+						 const xmlChar *name,
+						 const xp3DecimalFormatSetting *settings,
+						 size_t count);
 
 /*
  * Extension functions
@@ -343,6 +436,14 @@ XP3PUBFUN int
 XP3PUBFUN int
 		    xp3SetImplicitTimezone	(xp3DynamicContext *ctx,
 						 int minutes);
+XP3PUBFUN int
+		    xp3SetTraceFunc		(xp3DynamicContext *ctx,
+						 xp3TraceFunc func,
+						 void *userData);
+XP3PUBFUN int
+		    xp3SetDocumentResolver	(xp3DynamicContext *ctx,
+						 xp3DocumentResolver resolver,
+						 void *userData);
 
 /*
  * Evaluating

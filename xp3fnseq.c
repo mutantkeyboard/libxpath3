@@ -320,6 +320,28 @@ xp3FnError(xp3FuncCall *call, xp3Value **args, int count) {
     return(NULL);
 }
 
+/**
+ * fn:trace#1 and #2 (F&O 3.1, 3.2.1): the value, unchanged. The trace
+ * function of the dynamic context, if there is one, gets the value and
+ * the label; the library writes nothing itself. Calls are never folded
+ * (xp3FuncNeverFolded()), so the trace function sees each call an
+ * evaluation makes.
+ *
+ * @param call   the call
+ * @param args   the value (item()*) and the label (xs:string)
+ * @param count  1 or 2
+ * @returns the value, or NULL on error
+ */
+xp3Value *
+xp3FnTrace(xp3FuncCall *call, xp3Value **args, int count) {
+    const xmlChar *label = NULL;
+
+    if (count == 2)
+        label = xp3FuncString(args[1]);
+    xp3FuncTrace(call, args[0], label);
+    return(xp3ValueRef(args[0]));
+}
+
 /*
  * Numbers
  */
@@ -617,6 +639,22 @@ xp3FnReverse(xp3FuncCall *call, xp3Value **args, int count) {
         return(NULL);
     }
     return(xp3FuncBuilderFinish(call, &builder));
+}
+
+/**
+ * fn:unordered#1 (F&O 3.1, 14.1.9): the items in an order that is
+ * implementation-dependent, here the order they have.
+ *
+ * @param call   the call
+ * @param args   the argument, item()*
+ * @param count  1
+ * @returns the items
+ */
+xp3Value *
+xp3FnUnordered(xp3FuncCall *call, xp3Value **args, int count) {
+    (void) call;
+    (void) count;
+    return(xp3ValueRef(args[0]));
 }
 
 /* fn:round on a double: to the nearest integer, halves up (F&O 3.1,

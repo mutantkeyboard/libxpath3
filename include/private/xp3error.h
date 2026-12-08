@@ -60,11 +60,13 @@ typedef enum
     XP3_ERR_FOAR0001,  /* division by zero */
     XP3_ERR_FOAR0002,  /* number too large, such as an arity */
     XP3_ERR_FORG0001,  /* invalid value for cast */
+    XP3_ERR_FORG0002,  /* invalid argument to fn:resolve-uri */
     XP3_ERR_FORG0003,  /* fn:zero-or-one with more than one item */
     XP3_ERR_FORG0004,  /* fn:one-or-more with the empty sequence */
     XP3_ERR_FORG0005,  /* fn:exactly-one without exactly one item */
     XP3_ERR_FORG0006,  /* no effective boolean value */
     XP3_ERR_FORG0008,  /* fn:dateTime with two different timezones */
+    XP3_ERR_FORG0009,  /* fn:resolve-uri failed to resolve */
     XP3_ERR_FORG0010,  /* fn:parse-ietf-date got an invalid date */
     XP3_ERR_FORX0001,  /* invalid regular expression flags */
     XP3_ERR_FORX0002,  /* invalid regular expression */
@@ -77,9 +79,21 @@ typedef enum
     XP3_ERR_FOCH0001,  /* code point not allowed in XML */
     XP3_ERR_FOCH0002,  /* unsupported collation */
     XP3_ERR_FOCH0003,  /* unsupported normalization form */
+    XP3_ERR_FODC0001,  /* fn:id or fn:idref outside a document */
+    XP3_ERR_FODC0002,  /* no document or collection for a URI */
+    XP3_ERR_FODC0005,  /* the argument of fn:doc is not a URI */
+    XP3_ERR_FODF1280,  /* invalid or undeclared decimal format name */
+    XP3_ERR_FODF1310,  /* invalid picture of fn:format-integer or
+                        * fn:format-number */
     XP3_ERR_FODT0001,  /* overflow in date or time arithmetic */
     XP3_ERR_FODT0002,  /* overflow in duration arithmetic */
     XP3_ERR_FODT0003,  /* invalid timezone value */
+    XP3_ERR_FOFD1340,  /* invalid picture, calendar or language of a
+                        * date formatting function */
+    XP3_ERR_FOFD1350,  /* a date formatting picture asks for a component
+                        * the value doesn't have */
+    XP3_ERR_FONS0004,  /* no namespace bound to a prefix */
+    XP3_ERR_FONS0005,  /* no static base URI to resolve against */
     XP3_ERR_FOTY0013,  /* atomizing a function item */
     XP3_ERR_FOTY0014,  /* the string value of a function item */
     XP3_ERR_USER       /* raised by fn:error, QName stored in the object */

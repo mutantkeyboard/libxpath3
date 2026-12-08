@@ -1,5 +1,87 @@
 NEWS file for libxpath3
 
+v0.5.0: Dec 8 2026
+
+### The rest of the XPath 2.0 function library
+
+libxpath3 0.5 completes the function library of XPath 2.0 and adds the
+formatting functions of XPath 3.0.
+
+- QNames: a string can be cast to `xs:QName`, with the prefix resolved
+  by the namespaces of the static context, also when the string is only
+  known at run time. `QName`, `resolve-QName`, `prefix-from-QName`,
+  `local-name-from-QName` and `namespace-uri-from-QName` are new.
+- `id`, `element-with-id` and `idref`, which know `xml:id` and the
+  attributes a DTD declares as ID, IDREF or IDREFS, as libxml2 does.
+- `static-base-uri`, `resolve-uri`, `trace`, `unordered` and `nilled`.
+  `resolve-uri` resolves with libxml2, so it takes URIs, not IRIs.
+
+### Documents
+
+`doc` and `doc-available` ask a document resolver that the application
+installs with `xp3SetDocumentResolver()`. The library still has no file
+or network access of its own: without a resolver, `doc` raises FODC0002.
+
+- The resolver gets an absolute URI, resolved against the static base
+  URI, and returns a parsed document or NULL. The application owns the
+  documents.
+- In one evaluation the same URI gives the same document, and the
+  resolver is asked once per URI. One evaluation asks for at most 1,000
+  different URIs.
+- A relative URI that can't be made absolute, as against a `urn:` or
+  `mailto:` base, has no document, and the resolver is not asked.
+- `collection` and `uri-collection` raise FODC0002, as there are no
+  collections.
+
+Tutorial 7 has a resolver that serves the files of one directory.
+
+### Formatting
+
+`format-integer`, `format-number`, `format-date`, `format-time` and
+`format-dateTime`, at XPath 3.0 and 3.1.
+
+- `format-integer` writes decimal digits of every Unicode digit family
+  with grouping, letters, Roman numerals, English words and ordinals.
+- `format-number` follows F&O 3.1, 4.7. Decimals are formatted exactly
+  at any size. The application declares decimal formats with
+  `xp3DeclareDecimalFormat()`, as an XSLT processor does for
+  `xsl:decimal-format`.
+- The date and time functions support every component and width rule of
+  F&O 3.1, 9.8.4, with fractional seconds to the nanosecond.
+- The limits: English only, so another language gets English names
+  after the prefix `[Language: en]`; the Gregorian and ISO calendars
+  only, so another calendar gets `[Calendar: AD]`; and no timezone
+  database, so the place argument changes nothing.
+
+### New API
+
+All additions; nothing existing changed.
+
+- `xp3SetBaseURI()`: the static base URI, which `static-base-uri`
+  returns and `resolve-uri`, `doc` and relative collation URIs resolve
+  against.
+- `xp3SetTraceFunc()`: the function `trace` calls with its value and
+  label. Without one, `trace` returns its value and nothing is printed.
+- `xp3SetDocumentResolver()`: the documents `doc` can reach.
+- `xp3DeclareDecimalFormat()`: a decimal format for `format-number`,
+  checked as a whole in one call.
+
+### Conformance
+
+Against the W3C QT3 test suite at commit 201a6e4, compiling passes all
+XPath 2.0 tests and all but one known failure at 3.0 and 3.1.
+Evaluating, XPath 3.1 has 18,623 tests passed, 82 failed and 3,326 not
+judged yet; XPath 2.0 has 15,174 passed, 4 failed and 114 not judged. 77
+of the failures at 3.1 need UCA collations with real tailorings.
+
+### Not yet supported
+
+- `analyze-string`.
+- Maps, arrays, function items and the higher-order functions.
+- JSON.
+
+The namespace axis is not supported by design (XPST0010).
+
 v0.4.0: Nov 27 2026
 
 ### Dates, times and durations
