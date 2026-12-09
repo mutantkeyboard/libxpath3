@@ -15,13 +15,12 @@ libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https:
 - **Dates, times and durations** as XML Schema 1.1 defines them: all nine date and time types and the three duration types, years from -2,147,483,647 to 2,147,483,647 with a year 0, and seconds to the nanosecond.
 - **Extension functions in C**, registered with a signature as the specification writes them, such as `u:f($a as xs:string?) as xs:decimal`. Arguments and results are converted and checked like those of the built-in functions.
 - **Safe for untrusted input.** Limits on recursion, operation count and sizes, and no file or network access: `doc()` reads only the documents that a resolver the application installs gives it.
-- **A foundation for XSLT 2.0 and 3.0** in libxslt, in coordination with the libxslt maintainer.
 - **Close to libxml2.** MIT licensed and following libxml2's conventions: its memory functions, error reporting, and Meson and CMake builds.
 
 Not in scope:
 
 - **libxml2's XPath 1.0 engine.** It stays as it is, and its behaviour does not change.
-- **XSLT.** XSLT 2.0 and 3.0 belong in libxslt.
+- **XSLT.** XSLT 2.0 and 3.0 are not planned. A processor could be built on this library later.
 - **Schema-aware processing.** Only the built-in XML Schema types are supported.
 - **XQuery and streaming.**
 

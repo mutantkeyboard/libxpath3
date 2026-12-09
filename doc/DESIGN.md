@@ -4,7 +4,7 @@ How libxpath3 is built. This document changes along with the code.
 
 ## 1. Purpose
 
-libxpath3 evaluates XPath 3.1 directly on documents parsed with libxml2, without converting them to another tree. It is built in stages: the XPath 2.0 core first, then 3.0 and 3.1. It is meant to be the foundation for XSLT 2.0 and 3.0 in libxslt.
+libxpath3 evaluates XPath 3.1 directly on documents parsed with libxml2, without converting them to another tree. It is built in stages: the XPath 2.0 core first, then 3.0 and 3.1. It stands on its own as an XPath engine. XSLT 2.0 and 3.0 are out of scope for now: a processor could be built on it later, and nothing in the design rules that out.
 
 The README covers scope and building. This document covers how the library works inside.
 
@@ -20,7 +20,7 @@ The specifications this library implements, and related ones:
 | XML Path Language (XPath) 2.0 | https://www.w3.org/TR/xpath20/ |
 | XQuery 1.0 and XPath 2.0 Functions and Operators | https://www.w3.org/TR/xquery-operators/ |
 | XML Schema 1.1 Part 2: Datatypes (atomic types, lexical forms) | https://www.w3.org/TR/xmlschema11-2/ |
-| XSL Transformations (XSLT) 3.0, for the libxslt work | https://www.w3.org/TR/xslt-30/ |
+| XSL Transformations (XSLT) 3.0, for reference | https://www.w3.org/TR/xslt-30/ |
 | W3C QT3 test suite | https://github.com/w3c/qt3tests |
 | XPath 4.0 work (QT4 community group) | https://qt4cg.org/ |
 
