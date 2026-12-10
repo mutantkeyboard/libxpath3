@@ -1,0 +1,4 @@
+args: -n nonsense
+expr: 1
+status: 2
+stderr: expected PREFIX=URI

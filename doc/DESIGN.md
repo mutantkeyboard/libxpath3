@@ -77,6 +77,7 @@ libxpath3/
 ├── codegen/                     generators and their committed output (built-in function table; Unicode tables from the Unicode Character Database)
 ├── fuzz/                        fuzzers and dictionaries, libxml2 style
 ├── test/                        unit tests
+├── tools/                       the xpath3 command-line tool and its tests
 ├── doc/                         Doxygen configuration and this document
 ├── qt3/                         QT3 runner (the test suite itself is fetched at a pinned commit, not vendored)
 ├── meson.build, CMakeLists.txt
@@ -492,6 +493,17 @@ int         xp3GetVersionNumber(void);  /* 100 */
 ```
 
 Schematron-style use: compile each rule once at startup, then evaluate it against each document with a fresh dynamic context. Bindings for Ruby (Nokogiri), Python (lxml) and PHP can be thin, because the API works on the `xmlNode *` they already hold.
+
+## 8a. Command-line tool
+
+`xpath3` (`tools/xp3cli.c`, manual page `doc/xpath3.1`) is installed with the library. It compiles one expression and evaluates it once per XML file, with the document node as the context item, or once without a context item if no file is given, and prints one item per line. It exists so that people can try XPath 3.1 without writing C, in the style of `xmllint --xpath`.
+
+- **Public API only.** The tool includes `xpath3.h` and libxml2's headers and links the shared library, as the examples do, so it shows whether the API is enough for a real program. Trade-off: it can't use internal shortcuts, such as compiling a string with a length, so an expression file with a NUL byte is refused, not compiled.
+- **Output.** By default nodes are serialized as XML by libxml2 and atomic values are printed as their string values; `--text` prints string values only, and `--types` prints each item with its type or node kind. A text node is printed from its XDM string value, because one XDM text node can span several libxml2 nodes (4.5). This is not the adaptive output method of Serialization 3.1: the default follows `xmllint`, which is what shell scripts expect. Trade-off: a string and a text node with the same content look alike unless `--types` is given, and an element is printed without the namespace declarations it inherits.
+- **Exit status.** 0 if a result was not empty, 1 if every result was empty, 2 on any error, as `grep` does. `false()` is a result, so it gives 0. Trade-off: a script that wants the effective boolean value has to test the output.
+- **Documents.** Files are parsed with `XML_PARSE_NOENT`, which the library needs (4.5), and `XML_PARSE_NONET`, plus `XML_PARSE_NO_XXE` from libxml2 2.13 on. `fn:doc` is off, as in the library, unless `--allow-doc` is given; it then reads local files only, with the current directory as the static base URI.
+- **Variables.** `--var NAME=VALUE` binds one `xs:untypedAtomic`, the type of an attribute value, so the value compares as a number with numbers and as a string with strings. Trade-off: no typed values and no sequences from the command line.
+- **Tests.** Each case in `tools/test/` gives the arguments, the expected exit status and the exact output; a driver in C runs them in Meson and CMake, with expressions passed through `-f` so that no test depends on shell quoting.
 
 ## 9. Testing
 

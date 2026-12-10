@@ -120,6 +120,11 @@ if not get_option('examples').disabled()
     subdir('examples')
 endif
 
+# So does the xpath3 command-line tool
+if not get_option('tools').disabled()
+    subdir('tools')
+endif
+
 doxygen = find_program('doxygen', required: get_option('docs'))
 if doxygen.found()
     subdir('doc')
@@ -129,4 +134,5 @@ summary({
     'libxml2': libxml2_dep.version(),
     'docs': doxygen.found(),
     'examples': not get_option('examples').disabled(),
+    'tools': not get_option('tools').disabled(),
 }, section: 'Configuration')

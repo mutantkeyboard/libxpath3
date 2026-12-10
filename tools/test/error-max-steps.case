@@ -1,0 +1,7 @@
+# The limit stops an evaluation that depends on the document, so
+# that compiling cannot have computed it already
+args: --max-steps 100
+expr: sum(for $i in 1 to 100000 return $i * count(//note))
+files: notes.xml
+status: 2
+stderr: xpath3: notes.xml: LIMIT

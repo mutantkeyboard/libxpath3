@@ -1,0 +1,4 @@
+# The expression as an argument, followed by a file
+args: 1+1 notes.xml
+stdout:
+2

@@ -1,0 +1,9 @@
+# The string value of a document node
+args: --text
+expr: /
+files: notes.xml
+stdout:
+
+  one
+  two
+

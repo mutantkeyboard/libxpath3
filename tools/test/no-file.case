@@ -1,0 +1,6 @@
+# Without a file there is no context item, and none is needed here
+expr: 1 to 3
+stdout:
+1
+2
+3

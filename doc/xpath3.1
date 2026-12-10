@@ -1,0 +1,244 @@
+.\" xpath3.1: manual page of the xpath3 command-line tool
+.\"
+.\" Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
+.\" See COPYING for the status of this software.
+.\"
+.\" Author: Antonio Nešić <nesic.antonio@gmail.com>
+.TH XPATH3 1 2026-12-10 libxpath3 "User Commands"
+.SH NAME
+xpath3 \- evaluate an XPath 3.1 expression against XML documents
+.SH SYNOPSIS
+.B xpath3
+.RI [ OPTION ...]
+.I EXPRESSION
+.RI [ FILE ...]
+.br
+.B xpath3
+.RI [ OPTION ...]
+.B \-f
+.I EXPRESSION-FILE
+.RI [ FILE ...]
+.SH DESCRIPTION
+.B xpath3
+compiles one XPath 3.1 expression with libxpath3 and evaluates it once
+per
+.IR FILE ,
+in order, with the document node of the file as the context item, and
+prints each result.
+With no
+.I FILE
+it evaluates the expression once without a context item, so that
+.B xpath3 \(aq1 to 3\(aq
+works and an expression that needs the context item fails with
+XPDY0002.
+A
+.I FILE
+of
+.B \-
+is standard input, which can be given once.
+.PP
+Options come before
+.IR EXPRESSION ;
+they end at the first argument that does not start with
+.BR \- ,
+or at
+.BR \-\- ,
+which is needed before an expression that starts with
+.BR \- .
+.PP
+On Windows the command line is not read as Unicode: give an expression
+with characters outside ASCII in a file, with
+.BR \-f .
+.SH OPTIONS
+.TP
+.BR \-f ", " \-\-file " \fIFILE\fR"
+Read the expression from
+.I FILE
+in UTF-8, instead of from the command line. Every argument after the
+options is then a document. A file that contains a NUL byte is
+refused.
+.TP
+.BR \-n ", " \-\-namespace " \fIPREFIX\fB=\fIURI\fR"
+Declare a namespace prefix for the expression. Can be repeated.
+.TP
+.BI \-\-default\-namespace " URI"
+Use
+.I URI
+as the namespace of unprefixed element and type names.
+.TP
+.BI \-\-var " NAME\fB=\fIVALUE"
+Declare the variable
+.BI $ NAME
+and bind it to
+.I VALUE
+as one
+.BR xs:untypedAtomic ,
+so that it behaves like an attribute value: it compares as a number
+with numbers and as a string with strings.
+.I NAME
+is an NCName in no namespace. Can be repeated.
+.TP
+.BR \-\-level " 2.0|3.0|3.1"
+Compile the expression at this language level. The default is 3.1.
+.TP
+.BR \-t ", " \-\-text
+Print the string value of every item, nodes included.
+.TP
+.B \-\-types
+Print each item with its node kind or atomic type in front, as
+described under OUTPUT.
+.TP
+.B \-\-allow\-doc
+Let
+.B fn:doc
+and
+.B fn:doc\-available
+read local files, through
+.B file:
+URIs; relative URIs are resolved against the current directory, which
+becomes the static base URI. Without this option they read nothing:
+.B fn:doc
+raises an error and
+.B fn:doc\-available
+returns false. Only use it for expressions you trust, since it gives
+them every file that you can read.
+.TP
+.BI \-\-max\-steps " N"
+Stop an evaluation with the error LIMIT after
+.I N
+steps of work, for expressions you don't trust. 0, the default, is no
+limit.
+.TP
+.BR \-h ", " \-\-help
+Print a short usage message on standard output and exit with status 0.
+.TP
+.BR \-V ", " \-\-version
+Print
+.B xpath3 (libxpath3)
+and the version of the library, and exit with status 0.
+.TP
+.B \-\-
+End the options.
+.PP
+.B \-\-text
+and
+.B \-\-types
+cannot be used together.
+.SH OUTPUT
+Each item of a result is printed on a line of its own, in UTF-8, in
+sequence order; an empty sequence prints nothing. By default:
+.IP \(bu 2
+an element, a comment or a processing instruction is serialized as XML
+by libxml2, without added formatting;
+.IP \(bu 2
+a document node is serialized without the XML declaration, each of its
+children on a line of its own;
+.IP \(bu 2
+a text node is its string value with
+.BR & ,
+.B <
+and
+.B >
+escaped; adjacent text and CDATA sections are one text node, as in
+XPath;
+.IP \(bu 2
+an attribute is printed as
+.IB name =\(dq value \(dq\fR,
+with its prefix, and its value escaped as in an attribute;
+.IP \(bu 2
+an atomic value is its string value.
+.PP
+As with
+.BR "xmllint \-\-xpath" ,
+an element is serialized with the namespace declarations it carries
+itself, not those it inherits from its ancestors.
+.PP
+With
+.BR \-\-types ,
+each line starts with the kind of the node, such as
+.B element(title)
+or
+.BR text() ,
+or with the type of the atomic value, such as
+.BR xs:integer ,
+followed by a space and the string value. Values of string types and
+of nodes are in double quotes, and control characters are escaped as
+in C, so that each item stays on one line. A document node is printed
+as
+.B document\-node()
+alone.
+.PP
+Functions, maps and arrays are printed as
+.BR "(a function, map or array)" .
+.PP
+.B fn:trace
+writes a line to standard error for each call:
+.B trace:
+and the label, then the value as
+.B \-\-types
+prints items, separated by commas.
+.SH "PARSER OPTIONS"
+Documents are parsed by libxml2 with entities substituted and without
+network access. With libxml2 2.13 or later, external entities are not
+loaded; with older versions they are read from local files. libxml2
+reports parse errors on standard error.
+.SH "EXIT STATUS"
+.TP
+.B 0
+Every evaluation succeeded, and at least one result was not empty. A
+result of
+.B false()
+is not empty.
+.TP
+.B 1
+Every evaluation succeeded, and every result was the empty sequence.
+.TP
+.B 2
+A usage error, a file that could not be read or parsed, a static or
+dynamic error in the expression, or no memory. The first error ends
+the run; results printed for earlier files stay. XPath errors are
+reported as
+.IB "xpath3: CODE" ": " MESSAGE\fR,
+with the line and column in the expression after the code when the
+error has a position, and with the file in front of the code for an
+error during the evaluation on a file. Codes outside the standard
+namespace are written
+.BI Q{ uri } local\fR.
+.SH EXAMPLES
+Print the titles of a document:
+.PP
+.RS
+.EX
+xpath3 \(aq//title\(aq books.xml
+.EE
+.RE
+.PP
+Join the titles in upper case, which XPath 1.0 cannot do:
+.PP
+.RS
+.EX
+xpath3 \(aqstring\-join(//title ! upper\-case(.), \(dq, \(dq)\(aq books.xml
+.EE
+.RE
+.PP
+Use a namespace prefix and a variable:
+.PP
+.RS
+.EX
+xpath3 \-n a=http://www.w3.org/2005/Atom \-\-var min=2 \e
+    \(aqcount(//a:entry) >= $min\(aq feed.xml
+.EE
+.RE
+.PP
+Show the type of each item:
+.PP
+.RS
+.EX
+xpath3 \-\-types \(aq1 div 3, 1e0 div 3, current\-date()\(aq
+.EE
+.RE
+.SH "SEE ALSO"
+.BR xmllint (1)
+.PP
+XML Path Language (XPath) 3.1,
+https://www.w3.org/TR/2017/REC\-xpath\-31\-20170321/

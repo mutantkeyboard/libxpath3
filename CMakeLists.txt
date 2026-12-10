@@ -16,6 +16,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 option(XP3_BUILD_DOCS "Build API documentation with Doxygen" OFF)
 option(XP3_BUILD_EXAMPLES "Build the tutorial programs and test them" ON)
+option(XP3_BUILD_TOOLS "Build and install the xpath3 command-line tool" ON)
 
 include(GNUInstallDirs)
 
@@ -253,6 +254,86 @@ if(XP3_BUILD_EXAMPLES)
                 ${CMAKE_CURRENT_SOURCE_DIR}/doc/tutorial/${name}.md
                 ${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/examples/common.c)
+        endforeach()
+    endif()
+endif()
+
+# The xpath3 command-line tool, built against the library as an
+# application would build it. Target names are global and xpath3 is the
+# library, so the target is xpath3-tool; a directory of its own keeps
+# MSVC's xpath3.pdb of the program apart from the library's. Each case
+# of tools/test/ runs as a test labelled tools (tools/test/runtool.c).
+if(XP3_BUILD_TOOLS)
+    add_executable(xpath3-tool tools/xp3cli.c)
+    set_target_properties(xpath3-tool PROPERTIES
+        OUTPUT_NAME xpath3
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tools
+    )
+    target_link_libraries(xpath3-tool PRIVATE xpath3)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(xpath3-tool PRIVATE
+            -Wall -Wextra -Wpedantic -Werror=vla)
+    endif()
+    # Windows looks for a DLL next to the program, not in the directory
+    # of the library's DLL
+    if(WIN32 AND BUILD_SHARED_LIBS)
+        add_custom_command(TARGET xpath3-tool POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:xpath3> $<TARGET_FILE_DIR:xpath3-tool>
+        )
+    endif()
+    install(TARGETS xpath3-tool RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES doc/xpath3.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+
+    if(BUILD_TESTING)
+        add_executable(runtool tools/test/runtool.c)
+        set(XP3_TOOL_CASES
+            allow-doc
+            atomic
+            atomic-types
+            default-namespace
+            doc-refused
+            document
+            document-text
+            document-types
+            empty-result
+            error-malformed-file
+            error-max-steps
+            error-missing-file
+            error-missing-value
+            error-namespace-syntax
+            error-no-context
+            error-syntax
+            error-text-types
+            error-type
+            error-undeclared-prefix
+            error-unknown-option
+            false-result
+            help
+            level-20
+            mixed-sequence
+            namespace
+            node-kinds
+            node-kinds-text
+            node-kinds-types
+            no-file
+            one-file
+            positional
+            positional-dash
+            positional-file
+            stdin
+            trace
+            two-files
+            var
+            version
+        )
+        foreach(name ${XP3_TOOL_CASES})
+            add_test(NAME tool-${name} COMMAND runtool
+                $<TARGET_FILE:xpath3-tool>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tools/test/${name}.case
+                ${CMAKE_CURRENT_SOURCE_DIR}/tools/test/data
+                ${CMAKE_CURRENT_BINARY_DIR})
+            set_tests_properties(tool-${name} PROPERTIES LABELS tools)
         endforeach()
     endif()
 endif()

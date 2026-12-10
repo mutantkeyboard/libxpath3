@@ -118,6 +118,27 @@ xp3DeclareDecimalFormat(sctx, NULL, BAD_CAST "european", european, 2);
 
 [`doc/tutorial/`](doc/tutorial/README.md) has seven tutorials, from a first query to accepting expressions from users. Each walks through a complete program in `examples/`, run as a test on a document full of the input that real data contains: mixed content, namespaces bound twice, numbers in five notations, dates in every timezone.
 
+## Command line
+
+The `xpath3` tool, installed with the library, evaluates one expression against XML files in the style of `xmllint --xpath`, and prints each item of the result on a line of its own: nodes as XML, atomic values as strings.
+
+```sh
+xpath3 '//title' books.xml
+xpath3 'string-join(//title ! upper-case(.), ", ")' books.xml   # DUNE, EMMA
+xpath3 -n a=http://www.w3.org/2005/Atom --var min=2 'count(//a:entry) >= $min' feed.xml
+xpath3 --types '1 div 3, 1e0 div 3, xs:date("2026-12-10") + xs:dayTimeDuration("P30D")'
+```
+
+The last one needs no file, and prints each value with its type:
+
+```
+xs:decimal 0.333333333333333333
+xs:double 0.3333333333333333
+xs:date 2027-01-09
+```
+
+The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`. `-f FILE` reads the expression from a file, `--text` prints string values only, and `--allow-doc` lets `doc()` read local files. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out.
+
 ## Conformance
 
 Conformance is measured against the W3C [QT3 test suite](https://github.com/w3c/qt3tests), and the pass rate is published here with each release. Fuzzers with allocation-failure injection run in the same style as libxml2's.

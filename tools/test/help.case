@@ -1,0 +1,2 @@
+args: --help
+stdout-contains: Usage: xpath3 [OPTION...] EXPRESSION [FILE...]

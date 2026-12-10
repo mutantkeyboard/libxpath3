@@ -1,0 +1,6 @@
+# A document node has its kind only
+args: --types
+expr: /
+files: notes.xml
+stdout:
+document-node()

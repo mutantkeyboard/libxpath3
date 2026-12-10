@@ -1,0 +1,3 @@
+args: --level
+status: 2
+stderr: missing value for '--level'

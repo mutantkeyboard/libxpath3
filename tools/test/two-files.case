@@ -1,0 +1,6 @@
+# One evaluation per file, in the order given
+expr: count(//*)
+files: notes.xml catalog.xml
+stdout:
+3
+4

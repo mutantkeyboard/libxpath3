@@ -1,0 +1,4 @@
+# A path needs the context item, which is absent without a file
+expr: count(//note)
+status: 2
+stderr: xpath3: XPDY0002

@@ -1,0 +1,5 @@
+# A type error while evaluating, reported with the file
+expr: string-length(//note)
+files: notes.xml
+status: 2
+stderr: xpath3: notes.xml: XPTY0004

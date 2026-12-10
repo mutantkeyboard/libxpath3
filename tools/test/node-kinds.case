@@ -1,0 +1,12 @@
+# Each node kind in the default mode: an element with CDATA kept,
+# a prefixed attribute that needs escaping, a text node made of text,
+# an entity and CDATA, a comment and a processing instruction
+args: -n x=http://example.com/x
+expr: //title, //title/@x:note, //title/text(), //comment(), //processing-instruction()
+files: mixed.xml
+stdout:
+<title x:note="a &lt; b &amp; &quot;c&quot; &gt; d&#10;e">Tools from Acme &amp; Sons: <![CDATA[<fast> & cheap]]> since 1900</title>
+x:note="a &lt; b &amp; &quot;c&quot; &gt; d&#10;e"
+Tools from Acme &amp; Sons: &lt;fast&gt; &amp; cheap since 1900
+<!--made by hand-->
+<?render mode="plain"?>

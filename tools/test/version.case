@@ -1,0 +1,3 @@
+# The version changes with each release, so only the start is fixed
+args: --version
+stdout-contains: xpath3 (libxpath3)

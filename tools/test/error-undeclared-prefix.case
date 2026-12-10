@@ -1,0 +1,3 @@
+expr: //u:x
+status: 2
+stderr: xpath3: XPST0081 at line 1, column 3:

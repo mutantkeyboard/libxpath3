@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<catalog xmlns="http://example.com/catalog">
+  <item id="i1" price="2.50">Pen</item>
+  <item id="i2" price="10">Notebook</item>
+  <item id="i3" price="0.99">Eraser</item>
+</catalog>

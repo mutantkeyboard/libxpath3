@@ -1,0 +1,4 @@
+# Only empty results: status 1, as grep has for no match
+expr: //missing
+files: notes.xml
+status: 1

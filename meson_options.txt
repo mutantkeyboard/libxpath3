@@ -10,6 +10,12 @@ option('examples',
   description: 'Build the tutorial programs and test them against their expected output'
 )
 
+option('tools',
+  type: 'feature',
+  value: 'auto',
+  description: 'Build and install the xpath3 command-line tool, and test it'
+)
+
 option('fuzzer',
   type: 'boolean',
   value: false,

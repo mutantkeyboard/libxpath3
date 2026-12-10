@@ -1,0 +1,7 @@
+# The output for the first file stays; libxml2 reports the error
+expr: count(//note)
+files: notes.xml malformed.xml catalog.xml
+status: 2
+stderr: malformed.xml:4:
+stdout:
+2

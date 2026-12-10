@@ -1,0 +1,9 @@
+# A document node: its children, each on a line, no XML declaration
+expr: /
+files: notes.xml
+stdout:
+<!-- two notes -->
+<notes>
+  <note>one</note>
+  <note>two</note>
+</notes>

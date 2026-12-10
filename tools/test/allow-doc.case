@@ -1,0 +1,6 @@
+# doc() reads local files, relative to the current directory
+args: --allow-doc
+expr: count(doc("catalog.xml")//*:item), doc-available("nothing.xml")
+stdout:
+3
+false

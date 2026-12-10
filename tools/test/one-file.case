@@ -1,0 +1,4 @@
+expr: count(//note)
+files: notes.xml
+stdout:
+2
