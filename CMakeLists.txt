@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.18)
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" XP3_VERSION)
 string(STRIP "${XP3_VERSION}" XP3_VERSION)
+# Configure again when VERSION changes, as Meson does.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
 
 project(libxpath3 VERSION ${XP3_VERSION} LANGUAGES C)
 
