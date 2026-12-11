@@ -1,0 +1,7 @@
+# An error while evaluating on a file has the pointer too
+expr: for $n in //note return $n + 1
+files: notes.xml
+status: 2
+stderr: xpath3: notes.xml: FORG0001 at line 1, column 25:
+stderr-line:   for $n in //note return $n + 1
+stderr-line:                           ^

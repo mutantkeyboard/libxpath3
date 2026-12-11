@@ -20,8 +20,12 @@
  *     files: FILE...         the documents, after the expression
  *     stdin: FILE            a document to give on standard input
  *     status: N              the expected exit status, 0 by default
- *     stderr: TEXT           standard error must contain TEXT; up to
- *                            MAX_STDERR such lines
+ *     stderr: TEXT           standard error must contain TEXT
+ *     stderr-line: TEXT      standard error must have a line that is
+ *                            exactly TEXT, leading spaces included
+ *                            (only the one space after the colon is
+ *                            dropped); up to MAX_STDERR stderr and
+ *                            stderr-line settings in all
  *     stdout-contains: TEXT  standard output must contain TEXT
  *     stdout:                the rest of the file is the exact output;
  *                            without it and stdout-contains, there must
@@ -76,6 +80,7 @@ typedef struct {
     char *files;
     const char *input;
     const char *stderrTexts[MAX_STDERR];
+    int stderrWholeLine[MAX_STDERR];
     int stderrCount;
     const char *stdoutContains;
     int status;
@@ -253,13 +258,16 @@ parseCase(const char *path, Text *text, Case *test) {
             test->input = value;
         } else if ((value = valueOf(line, "status")) != NULL) {
             test->status = atoi(value);
-        } else if ((value = valueOf(line, "stderr")) != NULL) {
+        } else if (((value = valueOf(line, "stderr")) != NULL) ||
+                   ((value = valueOf(line, "stderr-line")) != NULL)) {
             if (test->stderrCount == MAX_STDERR) {
                 fprintf(stderr, "%s:%lu: too many stderr lines\n", path,
                         (unsigned long) i + 1);
                 freeText(text);
                 return(-1);
             }
+            test->stderrWholeLine[test->stderrCount] =
+                (valueOf(line, "stderr-line") != NULL);
             test->stderrTexts[test->stderrCount++] = value;
         } else if ((value = valueOf(line, "stdout-contains")) != NULL) {
             test->stdoutContains = value;
@@ -469,6 +477,25 @@ writeFile(const char *path, const char *content) {
 }
 
 /*
+ * Whether text has a line, ended by LF or by the end of the text, that
+ * is exactly line.
+ */
+static int
+hasLine(const char *text, const char *line) {
+    size_t length = strlen(line);
+
+    while (text != NULL) {
+        if ((strncmp(text, line, length) == 0) &&
+            ((text[length] == '\n') || (text[length] == 0)))
+            return(1);
+        text = strchr(text, '\n');
+        if (text != NULL)
+            text++;
+    }
+    return(0);
+}
+
+/*
  * Compare what the program did with what the case expects, and explain
  * each difference on stderr. Returns 0 if they agree, 1 if not.
  */
@@ -484,7 +511,13 @@ compare(const Case *test, int status, const Text *output,
         ret = 1;
     }
     for (i = 0; i < test->stderrCount; i++) {
-        if (strstr(errors->data, test->stderrTexts[i]) == NULL) {
+        if (test->stderrWholeLine[i]) {
+            if (!hasLine(errors->data, test->stderrTexts[i])) {
+                fprintf(stderr, "standard error lacks the line \"%s\"\n",
+                        test->stderrTexts[i]);
+                ret = 1;
+            }
+        } else if (strstr(errors->data, test->stderrTexts[i]) == NULL) {
             fprintf(stderr, "standard error lacks \"%s\"\n",
                     test->stderrTexts[i]);
             ret = 1;

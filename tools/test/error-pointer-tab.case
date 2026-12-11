@@ -1,0 +1,7 @@
+# A tab before the column is copied to the caret line, so the caret
+# lines up whatever the tab width; the expression contains a tab
+expr: (1,	2) + ]
+status: 2
+stderr: xpath3: XPST0003 at line 1, column 10:
+stderr-line:   (1,	2) + ]
+stderr-line:      	     ^

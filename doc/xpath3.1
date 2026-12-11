@@ -204,6 +204,22 @@ error has a position, and with the file in front of the code for an
 error during the evaluation on a file. Codes outside the standard
 namespace are written
 .BI Q{ uri } local\fR.
+.PP
+An XPath error with a position is followed by two lines, each indented
+by two spaces: the line of the expression the error is on, and a caret
+under its column:
+.PP
+.RS
+.EX
+xpath3: XPST0003 at line 1, column 16: expected an expression, found \(aq]\(aq
+  //book[price > ]
+                 ^
+.EE
+.RE
+.PP
+Columns count characters, not bytes, and a tab before the column is
+copied to the caret line. A wide or combining character before the
+column can misplace the caret, and a long line is printed whole.
 .SH EXAMPLES
 Print the titles of a document:
 .PP

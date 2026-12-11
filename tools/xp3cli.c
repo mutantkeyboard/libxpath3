@@ -79,7 +79,7 @@ typedef struct {
 typedef struct {
     xp3StaticContext *sctx;
     xp3DynamicContext *dctx;
-    const char *expression;
+    const char *expression;     /* the text, after -f from the file */
     const char *expressionFile;
     char **files;
     int fileCount;
@@ -162,6 +162,51 @@ reportError(const char *fileName, const xp3Error *error) {
     if (xp3ErrorMessage(error) != NULL)
         fprintf(stderr, ": %s", (const char *) xp3ErrorMessage(error));
     fprintf(stderr, "\n");
+}
+
+/*
+ * After an error with a position, print the line of the expression it
+ * is on and a caret under its column, both indented by two spaces.
+ * Lines and columns are counted as the lexer counts them: a line ends
+ * at LF, CR LF or CR, and a column is a character, not a byte. A tab
+ * before the column is copied, so that the caret lines up whatever the
+ * tab width.
+ */
+static void
+reportPosition(const char *expression, const xp3Error *error) {
+    const char *line = expression;
+    size_t length;
+    size_t i;
+    int number;
+    int column = 1;
+
+    if ((expression == NULL) || (error == NULL) || (xp3ErrorLine(error) <= 0))
+        return;
+    for (number = 1; number < xp3ErrorLine(error); number++) {
+        line += strcspn(line, "\r\n");
+        if (*line == 0)
+            return;
+        if ((line[0] == '\r') && (line[1] == '\n'))
+            line++;
+        line++;
+    }
+    length = strcspn(line, "\r\n");
+
+    fputs("  ", stderr);
+    fwrite(line, 1, length, stderr);
+    fputs("\n  ", stderr);
+    for (i = 0; i < length; i++) {
+        unsigned char c = (unsigned char) line[i];
+
+        /* UTF-8 continuation bytes */
+        if ((c & 0xC0) == 0x80)
+            continue;
+        if (column >= xp3ErrorColumn(error))
+            break;
+        putc((c == '\t') ? '\t' : ' ', stderr);
+        column++;
+    }
+    fputs("^\n", stderr);
 }
 
 /*
@@ -861,6 +906,7 @@ evaluate(const Options *opt, const xp3Expr *expr, const char *fileName) {
     result = xp3Evaluate(expr, opt->dctx, &error);
     if (result == NULL) {
         reportError(fileName, error);
+        reportPosition(opt->expression, error);
         xp3ErrorFree(error);
         return(-1);
     }
@@ -938,7 +984,6 @@ main(int argc, char **argv) {
     xp3Error *error = NULL;
     xp3Expr *expr = NULL;
     char *fileText = NULL;
-    const char *text;
     int status = STATUS_ERROR;
     int ret;
 
@@ -977,16 +1022,16 @@ main(int argc, char **argv) {
     }
     xp3SetTraceFunc(opt.dctx, traceValue, NULL);
 
-    text = opt.expression;
     if (opt.expressionFile != NULL) {
         fileText = readExpressionFile(opt.expressionFile);
         if (fileText == NULL)
             goto done;
-        text = fileText;
+        opt.expression = fileText;
     }
-    expr = xp3Compile(opt.sctx, BAD_CAST text, &error);
+    expr = xp3Compile(opt.sctx, BAD_CAST opt.expression, &error);
     if (expr == NULL) {
         reportError(NULL, error);
+        reportPosition(opt.expression, error);
         xp3ErrorFree(error);
         goto done;
     }

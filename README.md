@@ -137,7 +137,7 @@ xs:double 0.3333333333333333
 xs:date 2027-01-09
 ```
 
-The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`. `-f FILE` reads the expression from a file, `--text` prints string values only, and `--allow-doc` lets `doc()` read local files. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out.
+The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`, and with a caret under its place in the expression. `-f FILE` reads the expression from a file, `--text` prints string values only, and `--allow-doc` lets `doc()` read local files. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out.
 
 ## Conformance
 

@@ -305,6 +305,12 @@ if(XP3_BUILD_TOOLS)
             error-missing-value
             error-namespace-syntax
             error-no-context
+            error-pointer
+            error-pointer-end
+            error-pointer-eval
+            error-pointer-lines
+            error-pointer-tab
+            error-pointer-utf8
             error-syntax
             error-text-types
             error-type

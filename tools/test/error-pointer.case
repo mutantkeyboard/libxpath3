@@ -1,0 +1,7 @@
+# An error with a position is followed by the line of the expression
+# and a caret under its column
+expr: //book[price > ]
+status: 2
+stderr: xpath3: XPST0003 at line 1, column 16:
+stderr-line:   //book[price > ]
+stderr-line:                  ^
