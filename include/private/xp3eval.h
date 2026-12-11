@@ -27,13 +27,13 @@
 
 /*
  * Default limit on the nesting of evaluation: how many calls of
- * evalNode() may be active at once (xp3SetMaxDepth()). The deepest
- * evaluation it allows fits in the stack that the parser's limit is
- * measured against, with a margin, and the deepest expressions the
- * parser accepts stay well below it (doc/DESIGN.md 7.3,
+ * evalNode() may be active at once (xp3SetMaxDepth()). It is the bound
+ * on the depth of the tree: evaluation recurses only into the nodes
+ * below the one it evaluates, so nothing that compiles reaches it
+ * unless it recurses through function items (doc/DESIGN.md 7.3,
  * test/teststack.c).
  */
-#define XP3_DEFAULT_MAX_DEPTH 1000
+#define XP3_DEFAULT_MAX_DEPTH XP3_MAX_TREE_DEPTH
 
 /* A variable bound in a dynamic context */
 typedef struct {

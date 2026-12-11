@@ -54,6 +54,16 @@ untrusted(const xp3StaticContext *sctx, xp3DynamicContext *dctx,
                           "LIMIT");
     free(text);
 
+    /* Chains in parentheses: the tree has a bound of its own */
+    chain = repeatAround("+1", ")", "", 300);
+    text = NULL;
+    if (chain != NULL)
+        text = repeatAround("(", "1", chain, 100);
+    failures += untrusted(sctx, dctx, "100 parentheses with 300 terms each",
+                          text, "LIMIT");
+    free(text);
+    free(chain);
+
     text = longLiteral(2 * 1024 * 1024);
     failures += untrusted(sctx, dctx, "string-length() of a 2 MB literal",
                           text, "LIMIT");
@@ -66,11 +76,15 @@ Size and depth:
   afterwards count(//book) -> xs:integer 6
 1+1+...+1 with 100,000 terms -> ERROR LIMIT when compiling
   afterwards count(//book) -> xs:integer 6
+100 parentheses with 300 terms each -> ERROR LIMIT when compiling
+  afterwards count(//book) -> xs:integer 6
 string-length() of a 2 MB literal -> ERROR LIMIT when compiling
   afterwards count(//book) -> xs:integer 6
 ```
 
-**Why:** a recursive-descent parser recurses once per level of nesting, and so do the analysis and the evaluation that follow, so deep nesting is a stack overflow waiting to happen. libxpath3's parser counts the depth and stops with `LIMIT` long before that: about 200 levels of parentheses, or a chain of a few hundred binary operators, which builds a tree as deep as nesting does (`doc/DESIGN.md` 7.3). An expression longer than 1 MB is refused before it is parsed. Both limits are fixed, so they apply whether or not you set any; no realistic expression comes near them. `LIMIT` is not a W3C code: the specifications allow implementations to have limits without naming an error for them.
+**Why:** a recursive-descent parser recurses once per level of nesting, and so do the analysis and the evaluation that follow, so deep nesting is a stack overflow waiting to happen. libxpath3's parser counts the depth and stops with `LIMIT` long before that: about 200 levels of parentheses, or a chain of a few hundred binary operators, which builds a tree as deep as nesting does (`doc/DESIGN.md` 7.3). A chain gives its share of the limit back when it ends, so chains in parentheses, each starting inside the one before, would still build a tree tens of thousands of levels deep; the depth of the tree therefore has a bound of its own, 1,450 levels, checked once the expression is parsed and before anything else walks it. Past either bound, `xp3Compile()` fails with `LIMIT`. The bounds are sized for a stack of 1 MB: the deepest expressions that compile take up to about 560 KB to compile and evaluate in an optimized build, measured with clang, so compile and evaluate untrusted expressions on a thread with at least 1 MB of stack. The main thread usually has that (8 MB on Linux and macOS, 1 MB with MSVC), but other threads may not: on macOS a new thread gets 512 KB, and with musl 128 KB, unless you ask for more when you create it. An expression longer than 1 MB is refused before it is parsed. These limits are fixed, so they apply whether or not you set any; no realistic expression comes near them. `LIMIT` is not a W3C code: the specifications allow implementations to have limits without naming an error for them.
+
+Evaluation has a depth limit too, `xp3SetMaxDepth()` on the dynamic context: how many expressions may be evaluated one inside another. It is always on, and 0 is refused. Its default is the bound of the tree, so an expression that compiles never reaches it by nesting alone; it matters once expressions can call function items, which let an evaluation recurse without nesting in the tree, and then the evaluation fails with `LIMIT` instead of overflowing the stack.
 
 ## Work and memory
 

@@ -3,6 +3,8 @@ Size and depth:
   afterwards count(//book) -> xs:integer 6
 1+1+...+1 with 100,000 terms -> ERROR LIMIT when compiling
   afterwards count(//book) -> xs:integer 6
+100 parentheses with 300 terms each -> ERROR LIMIT when compiling
+  afterwards count(//book) -> xs:integer 6
 string-length() of a 2 MB literal -> ERROR LIMIT when compiling
   afterwards count(//book) -> xs:integer 6
 Work and memory:

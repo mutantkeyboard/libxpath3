@@ -140,6 +140,7 @@ acceptExpression(const char *bytes, size_t length) {
 
 static int
 sizeAndDepth(const xp3StaticContext *sctx, xp3DynamicContext *dctx) {
+    char *chain;
     char *text;
     int failures = 0;
 
@@ -153,6 +154,16 @@ sizeAndDepth(const xp3StaticContext *sctx, xp3DynamicContext *dctx) {
     failures += untrusted(sctx, dctx, "1+1+...+1 with 100,000 terms", text,
                           "LIMIT");
     free(text);
+
+    /* Chains in parentheses: the tree has a bound of its own */
+    chain = repeatAround("+1", ")", "", 300);
+    text = NULL;
+    if (chain != NULL)
+        text = repeatAround("(", "1", chain, 100);
+    failures += untrusted(sctx, dctx, "100 parentheses with 300 terms each",
+                          text, "LIMIT");
+    free(text);
+    free(chain);
 
     text = longLiteral(2 * 1024 * 1024);
     failures += untrusted(sctx, dctx, "string-length() of a 2 MB literal",

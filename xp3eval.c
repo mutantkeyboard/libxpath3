@@ -242,12 +242,13 @@ xp3SetMaxSteps(xp3DynamicContext *ctx, uint64_t max) {
  * expression being evaluated, inside the expressions it is part of:
  * $a * ($b + 1) takes three levels, for the multiplication, the
  * addition and $b, and a part of an expression that compiling
- * evaluated already takes one. The default is 1000. The deepest
- * expressions that compile need at most 665 levels, and 1000 levels
- * fit in 768 KB of stack with room for frames 1.78 times as large as
- * measured, the same budget as for the nesting that compiling accepts
- * (doc/DESIGN.md 7.3). A higher limit needs a larger stack.
- * The limit can't be switched off.
+ * evaluated already takes one. The default is 1450, the most levels
+ * that compiling accepts in the tree of an expression: evaluation
+ * only recurses into the parts of the expression it evaluates, so no
+ * expression that compiles reaches it unless it recurses through
+ * function items. The deepest tree fits in 768 KB of stack, the
+ * budget of the nesting that compiling accepts (doc/DESIGN.md 7.3). A
+ * higher limit needs a larger stack. The limit can't be switched off.
  *
  * @param ctx  the context
  * @param max  the most levels, at least 1

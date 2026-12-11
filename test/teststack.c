@@ -1,13 +1,14 @@
 /*
  * teststack.c: the deepest expressions fit in a small stack
  *
- * The parser's nesting limit exists so that deep nesting fails with
- * LIMIT instead of overflowing the stack. For each shape of nesting,
- * this test finds the deepest expression that the default limit
- * accepts, then parses, compiles (with folding) and evaluates it in a
- * thread whose stack is 1 MB less a margin (doc/DESIGN.md 7.3). 1 MB
- * is the stack of an MSVC program's main thread and a common size for
- * threads elsewhere. A limit that is too high for some compiler's
+ * The parser's nesting limit and the bound on the depth of the tree
+ * exist so that deep nesting fails with LIMIT instead of overflowing
+ * the stack. For each shape of nesting, and for mixes of shapes in one
+ * expression, this test finds the deepest expression that the default
+ * limits accept, then parses, compiles (with folding) and evaluates it
+ * in a thread whose stack is 1 MB less a margin (doc/DESIGN.md 7.3).
+ * 1 MB is the stack of an MSVC program's main thread and a common size
+ * for threads elsewhere. A limit that is too high for some compiler's
  * frames makes this test crash there. The evaluation has the default
  * limit on its own nesting, which these expressions must stay below.
  *
@@ -52,6 +53,15 @@
   #endif
 #endif
 #ifdef XP3_COVERAGE
+  #define XP3_STACK_INSTRUMENTED
+#endif
+/*
+ * The limits are measured for optimized builds. Without optimization
+ * the mixes take about 720 KB of the 768 with clang on arm64, and
+ * other compilers' frames may be larger, so unoptimized builds, such
+ * as CMake's default, get 8 MB too. MSVC's CI build is Release.
+ */
+#if defined(__GNUC__) && !defined(__OPTIMIZE__)
   #define XP3_STACK_INSTRUMENTED
 #endif
 
@@ -115,15 +125,56 @@ static const xp3StackShape xp3StackShapes[] = {
 #define XP3_SHAPE_COUNT \
     (sizeof(xp3StackShapes) / sizeof(xp3StackShapes[0]))
 
+/*
+ * A mix of shapes: units nested in each other, each made of open, the
+ * next unit (the leaf in the innermost one), its share of the links,
+ * and close. The levels are the links, spread evenly over the units.
+ * The parser gives back the cost of a chain when it ends, so chains in
+ * parentheses nest deeper than any shape alone, up to the bound on the
+ * depth of the tree. Each link is a level of the tree on the deepest
+ * path, so one level more is one link more.
+ */
+typedef struct {
+    const char *name;
+    int units;
+    const char *open;
+    const char *leaf;
+    const char *link;
+    const char *close;
+    int bound;          /* stopped by the bound on the tree, or else
+                         * by the parse limit */
+} xp3StackMix;
+
+static const xp3StackMix xp3StackMixes[] = {
+    /* 600 unary signs before a chain of additions: the parse limit
+     * stops the chain before the tree is as deep as the bound */
+    { "signs and additions",        600, "-",  "$x", " + 1",     "", 0 },
+    { "additions in parentheses",    20, "(",  "$x", " + 1",     ")", 1 },
+    { "arrows in parentheses",       20, "(",  "$x", " => abs()", ")", 1 },
+    { "simple maps in parentheses",  20, "(",  "$x", " ! .",     ")", 1 },
+    /* the path through the predicates is the deepest one */
+    { "simple maps in predicates",  100, "a[", "1",  " ! .",     "]", 1 },
+    /* the most stack per level of the tree: unions, with a range in
+     * each of 190 parentheses, close to the most the parse limit
+     * allows. It is folded while compiling. */
+    { "unions and ranges",          190, "(",  "()", " | ()",    " to 1)", 1 }
+};
+
+#define XP3_MIX_COUNT \
+    (sizeof(xp3StackMixes) / sizeof(xp3StackMixes[0]))
+
 static xp3StaticContext *staticCtx;
 static xp3DynamicContext *dynamicCtx;
 static xmlDocPtr stackDoc;
 
-/* What the thread found for one shape. Checked in the main thread. */
+/* What the thread found for one shape or mix. Checked in the main
+ * thread. */
 typedef struct {
-    const xp3StackShape *shape;
+    const xp3StackShape *shape; /* the shape, or NULL */
+    const xp3StackMix *mix;     /* or the mix, or NULL */
     int levels;                 /* the deepest accepted, or -1 */
     char deeper[32];            /* the error one level deeper */
+    int byBound;                /* that error is from the tree bound */
     int compiled;
     char evaluated[32];         /* "" or the error code */
 } xp3StackResult;
@@ -167,40 +218,87 @@ buildExpression(const xp3StackShape *shape, int levels) {
     return(ret);
 }
 
+/* The expression of a mix with levels links. Returns a malloc'ed
+ * string, or NULL. */
+static char *
+buildMix(const xp3StackMix *mix, int levels) {
+    size_t openLen = strlen(mix->open);
+    size_t leafLen = strlen(mix->leaf);
+    size_t linkLen = strlen(mix->link);
+    size_t closeLen = strlen(mix->close);
+    size_t size = leafLen + 1 + (openLen + closeLen) * (size_t) mix->units +
+                  linkLen * (size_t) levels;
+    char *ret = malloc(size);
+    char *cur = ret;
+    int i;
+    int j;
+
+    if (ret == NULL)
+        return(NULL);
+    for (i = 0; i < mix->units; i++) {
+        memcpy(cur, mix->open, openLen);
+        cur += openLen;
+    }
+    memcpy(cur, mix->leaf, leafLen);
+    cur += leafLen;
+    for (i = 0; i < mix->units; i++) {
+        int links = levels / mix->units;
+
+        if (i < levels % mix->units)
+            links++;
+        for (j = 0; j < links; j++) {
+            memcpy(cur, mix->link, linkLen);
+            cur += linkLen;
+        }
+        memcpy(cur, mix->close, closeLen);
+        cur += closeLen;
+    }
+    *cur = 0;
+    return(ret);
+}
+
 /*
- * Compile a shape with levels levels. Returns the compiled expression,
- * or NULL with the error code in code ("NO_MEMORY" if the string
- * couldn't be built).
+ * Compile the shape or mix of a result with levels levels. Returns the
+ * compiled expression, or NULL with the error code in code
+ * ("NO_MEMORY" if the string couldn't be built).
  */
 static xp3Expr *
-compileShape(const xp3StackShape *shape, int levels, char *code,
+compileShape(xp3StackResult *result, int levels, char *code,
              size_t size) {
-    char *str = buildExpression(shape, levels);
+    char *str;
     xp3Error *err = NULL;
     xp3Expr *expr;
 
+    if (result->shape != NULL)
+        str = buildExpression(result->shape, levels);
+    else
+        str = buildMix(result->mix, levels);
     code[0] = 0;
     if (str == NULL) {
         snprintf(code, size, "NO_MEMORY");
         return(NULL);
     }
     expr = xp3Compile(staticCtx, BAD_CAST str, &err);
-    if (err != NULL)
+    if (err != NULL) {
+        const char *msg = (const char *) xp3ErrorMessage(err);
+
         snprintf(code, size, "%s", (const char *) xp3ErrorCode(err));
+        result->byBound = (msg != NULL) &&
+                          (strstr(msg, "levels deep") != NULL);
+    }
     xp3ErrorFree(err);
     free(str);
     return(expr);
 }
 
 /*
- * In the thread: find the deepest expression of the shape that the
- * limit accepts, by doubling and then halving the number of levels,
- * then evaluate it. An expression beyond the limit fails while
- * parsing, at the limit, so the search never goes deeper.
+ * In the thread: find the deepest expression of the shape or mix that
+ * the limits accept, by doubling and then halving the number of
+ * levels, then evaluate it. An expression beyond the limits fails
+ * while parsing, at the limit, so the search never goes deeper.
  */
 static void
 runShape(xp3StackResult *result) {
-    const xp3StackShape *shape = result->shape;
     char code[32];
     xp3Expr *expr;
     xp3Error *err = NULL;
@@ -210,7 +308,7 @@ runShape(xp3StackResult *result) {
 
     result->levels = -1;
     for (;;) {
-        expr = compileShape(shape, bad, code, sizeof(code));
+        expr = compileShape(result, bad, code, sizeof(code));
         xp3FreeExpr(expr);
         if (expr == NULL)
             break;
@@ -226,7 +324,7 @@ runShape(xp3StackResult *result) {
     while (bad - good > 1) {
         int middle = good + (bad - good) / 2;
 
-        expr = compileShape(shape, middle, code, sizeof(code));
+        expr = compileShape(result, middle, code, sizeof(code));
         xp3FreeExpr(expr);
         if (expr != NULL) {
             good = middle;
@@ -240,7 +338,7 @@ runShape(xp3StackResult *result) {
     result->levels = good;
     snprintf(result->deeper, sizeof(result->deeper), "LIMIT");
 
-    expr = compileShape(shape, good, code, sizeof(code));
+    expr = compileShape(result, good, code, sizeof(code));
     if (expr == NULL)
         return;
     result->compiled = 1;
@@ -362,6 +460,36 @@ testSetUp(void) {
     xp3FreeSequence(value);
 }
 
+#ifdef XP3_STACK_THREADS
+
+/* Run a shape or mix in a thread, and check what it found */
+static void
+checkDeepest(xp3StackResult *result, const char *name, int unsupported) {
+    int evaluated;
+
+    if (runInThread(result) < 0) {
+        xp3TestFail("%s: no thread", name);
+        return;
+    }
+    if (result->levels < 1) {
+        xp3TestFail("%s: no depth found below the limit, then %s", name,
+                    result->deeper);
+        return;
+    }
+    if (!result->compiled) {
+        xp3TestFail("%s: %d levels don't compile", name, result->levels);
+        return;
+    }
+    evaluated = (result->evaluated[0] == 0) ||
+                (unsupported &&
+                 (strcmp(result->evaluated, "UNSUPPORTED") == 0));
+    if (!evaluated)
+        xp3TestFail("%s: %d levels raise %s", name, result->levels,
+                    result->evaluated);
+}
+
+#endif /* XP3_STACK_THREADS */
+
 static void
 testDeepest(void) {
 #ifdef XP3_STACK_THREADS
@@ -370,30 +498,35 @@ testDeepest(void) {
     for (i = 0; i < XP3_SHAPE_COUNT; i++) {
         const xp3StackShape *shape = &xp3StackShapes[i];
         xp3StackResult result;
-        int evaluated;
 
         memset(&result, 0, sizeof(result));
         result.shape = shape;
-        if (runInThread(&result) < 0) {
-            xp3TestFail("%s: no thread", shape->name);
-            continue;
-        }
-        if (result.levels < 1) {
-            xp3TestFail("%s: no depth found below the limit, then %s",
-                        shape->name, result.deeper);
-            continue;
-        }
-        if (!result.compiled) {
-            xp3TestFail("%s: %d levels don't compile", shape->name,
-                        result.levels);
-            continue;
-        }
-        evaluated = (result.evaluated[0] == 0) ||
-                    (shape->unsupported &&
-                     (strcmp(result.evaluated, "UNSUPPORTED") == 0));
-        if (!evaluated)
-            xp3TestFail("%s: %d levels raise %s", shape->name,
-                        result.levels, result.evaluated);
+        checkDeepest(&result, shape->name, shape->unsupported);
+    }
+#else
+    xp3TestSkip("threads are not available");
+#endif
+}
+
+/* The deepest mixes compile and evaluate, and one level more raises
+ * LIMIT while compiling */
+static void
+testMixes(void) {
+#ifdef XP3_STACK_THREADS
+    size_t i;
+
+    for (i = 0; i < XP3_MIX_COUNT; i++) {
+        const xp3StackMix *mix = &xp3StackMixes[i];
+        xp3StackResult result;
+
+        memset(&result, 0, sizeof(result));
+        result.mix = mix;
+        checkDeepest(&result, mix->name, 0);
+        if ((result.levels >= 1) && (result.byBound != mix->bound))
+            xp3TestFail("%s: %d levels, then stopped by the %s", mix->name,
+                        result.levels,
+                        result.byBound ? "bound on the tree" :
+                                         "parse limit");
     }
 #else
     xp3TestSkip("threads are not available");
@@ -405,8 +538,10 @@ main(void) {
     xmlInitParser();
 
     XP3_TEST_RUN(testSetUp);
-    if (xp3TestFailures() == 0)
+    if (xp3TestFailures() == 0) {
         XP3_TEST_RUN(testDeepest);
+        XP3_TEST_RUN(testMixes);
+    }
 
     xp3FreeDynamicContext(dynamicCtx);
     xp3FreeStaticContext(staticCtx);

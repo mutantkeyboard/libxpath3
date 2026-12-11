@@ -52,6 +52,18 @@
   #define XP3_DEFAULT_MAX_PARSE_DEPTH 2000
 #endif
 
+/* The most nodes on a path from the root of a tree to a leaf. The
+ * parse limit bounds the parser's recursion, not the depth of the tree
+ * it builds; analysis, folding and evaluation recurse once per level
+ * of the tree, and the deepest tree must fit in the same stack as the
+ * parser (doc/DESIGN.md 7.3, test/teststack.c). Fuzzing scales it
+ * down as the parse limit. */
+#ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
+  #define XP3_MAX_TREE_DEPTH 362
+#else
+  #define XP3_MAX_TREE_DEPTH 1450
+#endif
+
 /* The most decimal formats one static context declares, the unnamed
  * one included (xp3DeclareDecimalFormat()) */
 #define XP3_MAX_DECIMAL_FORMATS 256

@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
 #include "private/xp3ast.h"
@@ -291,6 +292,56 @@ parserEnter(xp3Parser *p, int cost) {
         return(-1);
     }
     p->depth += cost;
+    return(0);
+}
+
+/*
+ * Check that no path from the root of the tree has more than
+ * XP3_MAX_TREE_DEPTH nodes. parserEnter() bounds the parser's own
+ * recursion, not the tree: a chain of operators gives its cost back
+ * when it ends, and its left operand was parsed before it was charged,
+ * so "(($x + 1 + 1) + 1 + 1)" nests chains in parentheses without
+ * limit. Analysis, folding and evaluation recurse once per level of
+ * the tree and rely on this bound, so this walk doesn't recurse: it
+ * keeps the nodes above the current one in an array.
+ *
+ * Returns 0, or -1 with a LIMIT error at the first node found below
+ * the bound.
+ */
+static int
+parserCheckTreeDepth(xp3Parser *p, const xp3AstNode *root) {
+    const xp3AstNode **path;
+    const xp3AstNode *node = root;
+    int depth = 0;              /* nodes on the path above node */
+
+    path = xmlMalloc(XP3_MAX_TREE_DEPTH * sizeof(path[0]));
+    if (path == NULL) {
+        parserNoMemory(p);
+        return(-1);
+    }
+    for (;;) {
+        if (depth >= XP3_MAX_TREE_DEPTH) {
+            if (p->err == NULL)
+                p->err = xp3ErrorNew(XP3_ERR_LIMIT, node->line,
+                                     node->column,
+                                     "expression nested more than %d "
+                                     "levels deep", XP3_MAX_TREE_DEPTH);
+            xmlFree(path);
+            return(-1);
+        }
+        if (node->first != NULL) {
+            path[depth++] = node;
+            node = node->first;
+            continue;
+        }
+        /* Up to the nearest node with a next sibling */
+        while ((depth > 0) && (node->next == NULL))
+            node = path[--depth];
+        if (depth == 0)
+            break;
+        node = node->next;
+    }
+    xmlFree(path);
     return(0);
 }
 
@@ -2260,6 +2311,8 @@ parseInput(const xp3StaticContext *ctx, xp3LanguageLevel level,
         parserError(&p, XP3_ERR_XPST0003, &p.tok, "unexpected %s", found);
         goto error;
     }
+    if (parserCheckTreeDepth(&p, root) < 0)
+        goto error;
 
     p.ast->root = root;
     return(p.ast);
