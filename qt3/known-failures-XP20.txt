@@ -1,1 +1,16 @@
-# Known compile-only failures for XP20, one test-set/test-case per line.
+# Known failures for XP20, one test-set/test-case per line. Lines that
+# start with eval: fail in evaluation mode (-e) only, and compile-only
+# mode leaves them out.
+
+# The F&O 3.1 signatures apply at every level, where a type changed
+# between the versions: fn:string-join takes xs:anyAtomicType* and
+# fn:error#1 takes xs:QName?, so these run instead of raising XPTY0004
+# (doc/DESIGN.md 6.3, D8).
+eval:fn-error/K-ErrorFunc-4
+eval:fn-string-join/fn-string-join-27
+
+# A range with a bound outside 64 bits is built item by item, and one
+# longer than the maximum sequence length raises LIMIT, an implementation
+# limit (doc/DESIGN.md 4.1).
+eval:op-to/RangeExpr-409c
+eval:op-to/RangeExpr-409d

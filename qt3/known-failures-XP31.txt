@@ -12,3 +12,95 @@ fn-serialize/serialize-xml-012
 # each week in the month of its Thursday, here 2 February, so the date is
 # in week 1 of February (doc/DESIGN.md 4.2, D57).
 eval:fn-format-date/format-date-011
+
+# libxml2 parses URIs, not IRIs, so fn:resolve-uri raises FORG0002 for a
+# reference with characters outside ASCII, although F&O 3.1, 6.1 accepts
+# every IRI (doc/DESIGN.md 6.3).
+eval:fn-resolve-uri/fn-resolve-uri-30
+
+# A range with a bound outside 64 bits is built item by item, and one
+# longer than the maximum sequence length raises LIMIT, an implementation
+# limit (doc/DESIGN.md 4.1).
+eval:op-to/RangeExpr-409c
+eval:op-to/RangeExpr-409d
+
+# UCA collation URIs (F&O 3.1, 5.3.3) fall back to the codepoint
+# collation, as the spec allows without fallback=no; there is no UCA
+# without ICU (doc/DESIGN.md 5, D6). These tests check UCA tailorings.
+eval:app-spec-examples/fo-test-fn-compare-003
+eval:app-spec-examples/fo-test-fn-contains-004
+eval:app-spec-examples/fo-test-fn-contains-005
+eval:app-spec-examples/fo-test-fn-contains-006
+eval:app-spec-examples/fo-test-fn-contains-007
+eval:app-spec-examples/fo-test-fn-ends-with-004
+eval:app-spec-examples/fo-test-fn-ends-with-005
+eval:app-spec-examples/fo-test-fn-ends-with-006
+eval:app-spec-examples/fo-test-fn-ends-with-007
+eval:app-spec-examples/fo-test-fn-ends-with-008
+eval:app-spec-examples/fo-test-fn-starts-with-004
+eval:app-spec-examples/fo-test-fn-starts-with-005
+eval:app-spec-examples/fo-test-fn-starts-with-006
+eval:app-spec-examples/fo-test-fn-starts-with-007
+eval:app-spec-examples/fo-test-fn-substring-after-004
+eval:app-spec-examples/fo-test-fn-substring-after-005
+eval:app-spec-examples/fo-test-fn-substring-after-006
+eval:app-spec-examples/fo-test-fn-substring-after-007
+eval:app-spec-examples/fo-test-fn-substring-before-004
+eval:app-spec-examples/fo-test-fn-substring-before-005
+eval:app-spec-examples/fo-test-fn-substring-before-006
+eval:fn-compare/compare-017
+eval:fn-compare/compare-018
+eval:fn-compare/compare-020
+eval:fn-compare/compare-022
+eval:fn-compare/compare-025
+eval:fn-compare/compare-030
+eval:fn-compare/compare-034
+eval:fn-compare/compare-035
+eval:fn-compare/compare-036
+eval:fn-compare/compare-037
+eval:fn-compare/compare-039
+eval:fn-compare/compare-040
+eval:fn-compare/compare-041
+eval:fn-compare/compare-043
+eval:fn-contains/fn-contains-19
+eval:fn-contains/fn-contains-20
+eval:fn-contains/fn-contains-21
+eval:fn-contains/fn-contains-23
+eval:fn-contains/fn-contains-24
+eval:fn-contains/fn-contains-25
+eval:fn-contains/fn-contains-32
+eval:fn-contains/fn-contains-33
+eval:fn-contains/fn-contains-34
+eval:fn-contains/fn-contains-36
+eval:fn-contains/fn-contains-38
+eval:fn-ends-with/fn-ends-with-19
+eval:fn-ends-with/fn-ends-with-20
+eval:fn-ends-with/fn-ends-with-21
+eval:fn-ends-with/fn-ends-with-23
+eval:fn-ends-with/fn-ends-with-24
+eval:fn-ends-with/fn-ends-with-25
+eval:fn-ends-with/fn-ends-with-32
+eval:fn-starts-with/fn-starts-with-19
+eval:fn-starts-with/fn-starts-with-20
+eval:fn-starts-with/fn-starts-with-21
+eval:fn-starts-with/fn-starts-with-23
+eval:fn-starts-with/fn-starts-with-24
+eval:fn-starts-with/fn-starts-with-25
+eval:fn-starts-with/fn-starts-with-32
+eval:fn-starts-with/fn-starts-with-33
+eval:fn-substring-after/fn-substring-after-29
+eval:fn-substring-after/fn-substring-after-30
+eval:fn-substring-after/fn-substring-after-31
+eval:fn-substring-after/fn-substring-after-33
+eval:fn-substring-after/fn-substring-after-34
+eval:fn-substring-after/fn-substring-after-35
+eval:fn-substring-after/fn-substring-after-42
+eval:fn-substring-after/fn-substring-after-43
+eval:fn-substring-before/fn-substring-before-29
+eval:fn-substring-before/fn-substring-before-30
+eval:fn-substring-before/fn-substring-before-31
+eval:fn-substring-before/fn-substring-before-33
+eval:fn-substring-before/fn-substring-before-34
+eval:fn-substring-before/fn-substring-before-35
+eval:fn-substring-before/fn-substring-before-37
+eval:fn-substring-before/fn-substring-before-42
