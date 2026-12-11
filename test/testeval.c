@@ -1628,6 +1628,8 @@ static const xp3EvalCase xp3Cases[] = {
     { "'a' => analyze-string('b')", "error:UNSUPPORTED" },
     { "subsequence(?, 1)", "error:UNSUPPORTED" },
     { "count#1", "error:UNSUPPORTED" },
+    { "xs:date#1", "error:UNSUPPORTED" },
+    { "xs:integer(?)", "error:UNSUPPORTED" },
     { "map { 1: 2 }", "error:UNSUPPORTED" },
     { "(1)?*", "error:UNSUPPORTED" },
     { "(1)(2)", "error:UNSUPPORTED" },
@@ -3886,6 +3888,70 @@ done:
 }
 
 /*
+ * The limit on nesting. -(-(-(-$n))) takes five levels: the four signs
+ * and $n, which is at column 8.
+ */
+static void
+testDepthLimit(void) {
+    static const char nested[] = "-(-(-(-$n)))";
+    static const int64_t one = 1;
+    xp3StaticContext *sctx = xp3NewStaticContext();
+    xp3DynamicContext *ctx = xp3NewDynamicContext();
+    xp3Sequence *value = xp3NewIntegerSequence(&one, 1);
+    xp3Expr *expr = NULL;
+    xp3Error *err = NULL;
+    xp3Sequence *result;
+
+    if ((sctx == NULL) || (ctx == NULL) || (value == NULL) ||
+        (xp3DeclareVariable(sctx, NULL, BAD_CAST "n") < 0) ||
+        (xp3BindVariable(ctx, NULL, BAD_CAST "n", value) < 0)) {
+        check(0, "depth limit test set up");
+        goto done;
+    }
+    check(xp3SetMaxDepth(NULL, 5) == -1, "no context");
+    check(xp3SetMaxDepth(ctx, 0) == -1, "a limit of 0");
+
+    /* The default is far above, and 0 left it unchanged */
+    checkEval(sctx, ctx, nested, "integer:1");
+    check(xp3SetMaxDepth(ctx, 4) == 0, "limit set");
+    checkEval(sctx, ctx, nested, "error:LIMIT");
+    check(xp3SetMaxDepth(ctx, 5) == 0, "limit raised");
+    checkEval(sctx, ctx, nested, "integer:1");
+
+    /* A level ends with its expression, so siblings don't add up */
+    xp3SetMaxDepth(ctx, 2);
+    checkEval(sctx, ctx, "($n, $n, $n, $n)",
+              "integer:1 integer:1 integer:1 integer:1");
+
+    /* A part folded while compiling takes one level */
+    xp3SetMaxDepth(ctx, 1);
+    checkEval(sctx, ctx, "-(-(-(-1)))", "integer:1");
+
+    /* The error is at the node one level too deep, and names the
+     * limit */
+    xp3SetMaxDepth(ctx, 4);
+    expr = xp3Compile(sctx, BAD_CAST nested, NULL);
+    result = NULL;
+    if (expr != NULL)
+        result = xp3Evaluate(expr, ctx, &err);
+    check((expr != NULL) && (result == NULL) && (err != NULL) &&
+          xmlStrEqual(xp3ErrorCode(err), BAD_CAST "LIMIT") &&
+          (xp3ErrorLine(err) == 1) && (xp3ErrorColumn(err) == 8) &&
+          xmlStrEqual(xp3ErrorMessage(err), BAD_CAST
+                      "the evaluation needs more than 4 levels of "
+                      "nesting"),
+          "the position and message of the depth limit");
+    xp3FreeSequence(result);
+    xp3ErrorFree(err);
+
+done:
+    xp3FreeExpr(expr);
+    xp3FreeSequence(value);
+    xp3FreeDynamicContext(ctx);
+    xp3FreeStaticContext(sctx);
+}
+
+/*
  * The string functions and comparisons count a step per 256 bytes
  * they read or make, so a limit on operations bounds them: a string of
  * 4 MB takes 16,384 steps to read.
@@ -5935,6 +6001,10 @@ testAllocationFailures(void) {
      * evaluation fails with NO_MEMORY instead */
     checkAllocationFailures("error()", "error:FOER0000");
     checkAllocationFailures("error((), 'boom')", "error:FOER0000");
+    /* Failing deep in the nesting is NO_MEMORY too, never LIMIT */
+    checkAllocationFailures("upper-case(concat('a', lower-case(concat("
+                            "string(-(-(-count($v)))), 'B'))))",
+                            "string:A-2B");
     checkAllocationFailuresIn(xp3DeepDoc, xp3AllocCompare,
                               xp3AllocCompareExpected);
     checkAllocationFailuresIn(xp3NameDoc, xp3AllocNames,
@@ -6872,6 +6942,7 @@ main(void) {
     XP3_TEST_RUN(testVariables);
     XP3_TEST_RUN(testLimits);
     XP3_TEST_RUN(testStepLimit);
+    XP3_TEST_RUN(testDepthLimit);
     XP3_TEST_RUN(testStringSteps);
     XP3_TEST_RUN(testRegexSteps);
     XP3_TEST_RUN(testRegexCache);

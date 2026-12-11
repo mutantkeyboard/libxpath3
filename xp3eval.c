@@ -68,6 +68,7 @@ xp3NewDynamicContext(void) {
         return(NULL);
     memset(ctx, 0, sizeof(*ctx));
     ctx->maxSequenceLength = XP3_MAX_SEQUENCE_ITEMS;
+    ctx->maxDepth = XP3_DEFAULT_MAX_DEPTH;
     return(ctx);
 }
 
@@ -236,6 +237,31 @@ xp3SetMaxSteps(xp3DynamicContext *ctx, uint64_t max) {
 }
 
 /**
+ * Limit the nesting of an evaluation, so that deep recursion fails
+ * with the error LIMIT instead of overflowing the stack. A level is an
+ * expression being evaluated, inside the expressions it is part of:
+ * $a * ($b + 1) takes three levels, for the multiplication, the
+ * addition and $b, and a part of an expression that compiling
+ * evaluated already takes one. The default is 1000. The deepest
+ * expressions that compile need at most 665 levels, and 1000 levels
+ * fit in 768 KB of stack with room for frames 1.78 times as large as
+ * measured, the same budget as for the nesting that compiling accepts
+ * (doc/DESIGN.md 7.3). A higher limit needs a larger stack.
+ * The limit can't be switched off.
+ *
+ * @param ctx  the context
+ * @param max  the most levels, at least 1
+ * @returns 0, or -1 if an argument is invalid
+ */
+int
+xp3SetMaxDepth(xp3DynamicContext *ctx, unsigned int max) {
+    if ((ctx == NULL) || (max == 0))
+        return(-1);
+    ctx->maxDepth = max;
+    return(0);
+}
+
+/**
  * Set per-evaluation data for extension functions, which they read
  * with xp3FunctionUserData(): for example the handler object of a
  * binding, when an expression compiled once is evaluated with
@@ -396,6 +422,8 @@ typedef struct {
     void *docResolverData;
     uint64_t operations;        /* steps taken so far */
     uint64_t maxOperations;     /* 0 for no limit */
+    unsigned int depth;         /* calls of evalNode() active */
+    unsigned int maxDepth;      /* the most at once, never 0 */
     size_t maxBytes;            /* folding only: most bytes of a value,
                                  * see evalCheckSize(); 0 for no limit */
     void *userData;             /* of the dynamic context */
@@ -3866,9 +3894,7 @@ evalExpr(xp3Eval *ev, const xp3AstNode *node) {
 /* The handlers are XP3_NOINLINE, so that each level of the recursion
  * takes the frame of its own handler, not of all of them. */
 static xp3Value *
-evalNode(xp3Eval *ev, const xp3AstNode *node) {
-    if (evalCount(ev, node) < 0)
-        return(NULL);
+evalKind(xp3Eval *ev, const xp3AstNode *node) {
     switch (node->kind) {
         case XP3_AST_CONSTANT:
             /* A constant's count never changes, so this writes nothing.
@@ -3927,6 +3953,28 @@ evalNode(xp3Eval *ev, const xp3AstNode *node) {
 }
 
 /*
+ * Evaluate a node. Every recursion of the evaluator goes through here,
+ * so this is where its nesting is counted, against the limit of
+ * xp3SetMaxDepth(), which keeps it within the stack.
+ */
+static xp3Value *
+evalNode(xp3Eval *ev, const xp3AstNode *node) {
+    xp3Value *value;
+
+    if (ev->depth >= ev->maxDepth) {
+        evalError(ev, XP3_ERR_LIMIT, node, "the evaluation needs more "
+                  "than %u levels of nesting", ev->maxDepth);
+        return(NULL);
+    }
+    if (evalCount(ev, node) < 0)
+        return(NULL);
+    ev->depth++;
+    value = evalKind(ev, node);
+    ev->depth--;
+    return(value);
+}
+
+/*
  * Evaluating
  */
 
@@ -3939,6 +3987,7 @@ evalSetup(xp3Eval *ev, const xp3Expr *expr, const xp3DynamicContext *ctx) {
     ev->maxItems = (ctx != NULL) ? ctx->maxSequenceLength :
                                    XP3_MAX_SEQUENCE_ITEMS;
     ev->maxOperations = (ctx != NULL) ? ctx->maxOperations : 0;
+    ev->maxDepth = (ctx != NULL) ? ctx->maxDepth : XP3_DEFAULT_MAX_DEPTH;
     ev->userData = (ctx != NULL) ? ctx->userData : NULL;
     ev->level = expr->level;
     ev->namespaces = expr->namespaces;
@@ -4119,11 +4168,13 @@ xp3EvaluateBoolean(const xp3Expr *expr, xp3DynamicContext *ctx,
 
 /**
  * Evaluate a subexpression on its own, as constant folding does: no
- * focus, no dynamic context, and a budget of steps and items. Without
- * a dynamic context there is no implicit timezone and no clock, so
- * whatever needs them fails with NEEDS_CONTEXT and isn't folded. The
- * subexpression may bind variables of its own, which need slots: the
- * caller lends an array of them, all NULL, and gets it back so.
+ * focus, no dynamic context, and a budget of steps and items. The
+ * nesting has the default limit, which no expression that compiles
+ * reaches (XP3_DEFAULT_MAX_DEPTH). Without a dynamic context there is
+ * no implicit timezone and no clock, so whatever needs them fails with
+ * NEEDS_CONTEXT and isn't folded. The subexpression may bind
+ * variables of its own, which need slots: the caller lends an array of
+ * them, all NULL, and gets it back so.
  *
  * @param node           the subexpression
  * @param slots          the slots of the whole expression, all NULL
@@ -4157,6 +4208,7 @@ xp3EvalConstant(const xp3AstNode *node, xp3Value **slots, int slotCount,
     ev.maxItems = maxItems;
     ev.maxBytes = maxBytes;
     ev.maxOperations = maxOperations;
+    ev.maxDepth = XP3_DEFAULT_MAX_DEPTH;
     ev.slots = slots;
     ev.slotCount = slotCount;
     *value = evalExpr(&ev, node);

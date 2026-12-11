@@ -8,7 +8,8 @@
  * thread whose stack is 1 MB less a margin (doc/DESIGN.md 7.3). 1 MB
  * is the stack of an MSVC program's main thread and a common size for
  * threads elsewhere. A limit that is too high for some compiler's
- * frames makes this test crash there.
+ * frames makes this test crash there. The evaluation has the default
+ * limit on its own nesting, which these expressions must stay below.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -68,6 +69,10 @@
 
 /* No shape is accepted this deep, whatever the limit's cost per level */
 #define XP3_MAX_LEVELS 100000
+
+/* Elements nested in the document, more than the levels of predicates
+ * the limit accepts, so that each predicate is evaluated */
+#define XP3_DOC_LEVELS 1000
 
 /*
  * A shape of nesting: head, then pre repeated, leaf, and post
@@ -306,13 +311,38 @@ runInThread(xp3StackResult *result) {
 
 #endif /* XP3_STACK_THREADS */
 
+/* A document of XP3_DOC_LEVELS elements a, each inside the one before.
+ * Returns NULL if memory allocation failed. */
+static xmlDocPtr
+buildDocument(void) {
+    xmlDocPtr doc = xmlNewDoc(BAD_CAST "1.0");
+    xmlNodePtr node;
+    int i;
+
+    if (doc == NULL)
+        return(NULL);
+    node = xmlNewDocNode(doc, NULL, BAD_CAST "a", NULL);
+    if (node == NULL) {
+        xmlFreeDoc(doc);
+        return(NULL);
+    }
+    xmlDocSetRootElement(doc, node);
+    for (i = 1; i < XP3_DOC_LEVELS; i++) {
+        node = xmlNewChild(node, NULL, BAD_CAST "a", NULL);
+        if (node == NULL) {
+            xmlFreeDoc(doc);
+            return(NULL);
+        }
+    }
+    return(doc);
+}
+
 static void
 testSetUp(void) {
-    static const char doc[] = "<a><a/></a>";
     const int64_t one = 1;
     xp3Sequence *value;
 
-    stackDoc = xmlReadMemory(doc, (int) strlen(doc), "stack.xml", NULL, 0);
+    stackDoc = buildDocument();
     staticCtx = xp3NewStaticContext();
     dynamicCtx = xp3NewDynamicContext();
     value = xp3NewIntegerSequence(&one, 1);

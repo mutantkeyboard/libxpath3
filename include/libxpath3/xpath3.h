@@ -428,6 +428,9 @@ XP3PUBFUN int
 		    xp3SetMaxSteps		(xp3DynamicContext *ctx,
 						 uint64_t max);
 XP3PUBFUN int
+		    xp3SetMaxDepth		(xp3DynamicContext *ctx,
+						 unsigned int max);
+XP3PUBFUN int
 		    xp3SetDynamicContextUserData(xp3DynamicContext *ctx,
 						 void *userData);
 XP3PUBFUN int

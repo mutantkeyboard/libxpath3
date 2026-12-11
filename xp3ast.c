@@ -471,6 +471,22 @@ bufValue(xp3AstBuf *buf, const xp3Value *value) {
     }
 }
 
+/* The target type of a constructor function: its local name if it is
+ * atomic, else the number of its xp3SchemaType */
+static void
+bufConstructor(xp3AstBuf *buf, int type) {
+    const xmlChar *name = xp3TypeLocalName((xp3TypeId) type);
+    char num[32];
+
+    bufStr(buf, " constructor ");
+    if (name != NULL) {
+        bufXmlStr(buf, name);
+    } else {
+        snprintf(num, sizeof(num), "%d", type);
+        bufStr(buf, num);
+    }
+}
+
 static void
 bufNode(xp3AstBuf *buf, const xp3AstNode *node) {
     const xp3AstNode *child;
@@ -494,15 +510,23 @@ bufNode(xp3AstBuf *buf, const xp3AstNode *node) {
         case XP3_AST_VARREF:
         case XP3_AST_BINDING:
         case XP3_AST_PARAM:
-        case XP3_AST_FUNCTION_CALL:
         case XP3_AST_ATOMIC_TYPE:
             bufStr(buf, " ");
             bufName(buf, node, NULL);
             break;
+        case XP3_AST_FUNCTION_CALL:
+            bufStr(buf, " ");
+            bufName(buf, node, NULL);
+            if (node->flags & XP3_AST_CONSTRUCTOR)
+                bufConstructor(buf, node->op);
+            break;
         case XP3_AST_NAMED_FUNCTION_REF:
             bufStr(buf, " ");
             bufName(buf, node, NULL);
-            if (node->op == XP3_ARITY_OVERFLOW) {
+            if (node->flags & XP3_AST_CONSTRUCTOR) {
+                bufStr(buf, "#1");
+                bufConstructor(buf, node->op);
+            } else if (node->op == XP3_ARITY_OVERFLOW) {
                 bufStr(buf, "#overflow");
             } else {
                 snprintf(num, sizeof(num), "#%d", node->op);
