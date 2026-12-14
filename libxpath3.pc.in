@@ -7,4 +7,4 @@ Description: XPath 3.1 for libxml2 documents
 Version: @PROJECT_VERSION@
 Requires: libxml-2.0
 Libs: -L${libdir} -lxpath3
-Cflags: -I${includedir}
+Cflags: -I${includedir}@XP3_PC_CFLAGS@
