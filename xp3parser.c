@@ -2338,7 +2338,7 @@ error:
  * @param length  length of the expression in bytes
  * @param err     where to store an error, or NULL
  * @returns the tree, to be freed with xp3AstFree(), or NULL on a
- *          syntax error (XPST0003), when a limit is exceeded (LIMIT)
+ *          syntax error (XPST0003), when a limit is exceeded (XPDY0130)
  *          or when memory allocation failed (NO_MEMORY)
  */
 xp3Ast *
@@ -2365,7 +2365,7 @@ xp3Parse(const xp3StaticContext *ctx, const xmlChar *expr, size_t length,
  * @param length     length of the signature in bytes
  * @param err        where to store an error, or NULL
  * @returns the tree, to be freed with xp3AstFree(), or NULL on a
- *          syntax error (XPST0003), when a limit is exceeded (LIMIT)
+ *          syntax error (XPST0003), when a limit is exceeded (XPDY0130)
  *          or when memory allocation failed (NO_MEMORY)
  */
 xp3Ast *

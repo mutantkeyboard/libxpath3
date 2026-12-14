@@ -334,7 +334,7 @@ tokenize(//contact[@id = 'c4']/email, ',') -> ()
                       "'(a+)+$')", NULL);
     failures += exRun(sctx, dctx, NULL,
                       "matches(string-join((1 to 30) ! 'a') || 'b', "
-                      "'^(a+)+\\1$')", "LIMIT");
+                      "'^(a+)+\\1$')", "XPDY0130");
 
     /* The contexts work as before; 0 removes the limit again */
     xp3SetMaxSteps(dctx, 0);
@@ -344,12 +344,12 @@ tokenize(//contact[@id = 'c4']/email, ',') -> ()
 ```text
 With at most 1,000,000 steps:
 matches(string-join((1 to 100000) ! 'a') || 'b', '(a+)+$') -> xs:boolean false
-matches(string-join((1 to 30) ! 'a') || 'b', '^(a+)+\1$') -> ERROR LIMIT
+matches(string-join((1 to 30) ! 'a') || 'b', '^(a+)+\1$') -> ERROR XPDY0130
 count(//contact) -> xs:integer 7
 ```
 
 `(a+)+$` on a long run of `a` followed by `b` is the classic pattern that takes exponential time in a backtracking matcher. libxpath3 runs patterns without back-references on an automaton whose time is linear in the length of the subject (`doc/DESIGN.md` 6.4), so it answers at once, and well within the limit. (Saxon-HE 12.5 stops this query at its own backtracking limit and raises an error.)
 
-A back-reference can't be matched by an automaton, so `^(a+)+\1$` runs on a backtracking matcher and does take exponential time: without a limit, 30 `a` take tens of seconds, and each further `a` doubles that. Matching counts towards the step limit of the evaluation like any other work, so with `xp3SetMaxSteps()` set it stops with `LIMIT` after a million steps, a fraction of a second. The default is no limit at all; an application that evaluates patterns from users sets one, see [tutorial 7](07-untrusted-expressions.md). Setting 0 removes it again.
+A back-reference can't be matched by an automaton, so `^(a+)+\1$` runs on a backtracking matcher and does take exponential time: without a limit, 30 `a` take tens of seconds, and each further `a` doubles that. Matching counts towards the step limit of the evaluation like any other work, so with `xp3SetMaxSteps()` set it stops with `XPDY0130` after a million steps, a fraction of a second. The default is no limit at all; an application that evaluates patterns from users sets one, see [tutorial 7](07-untrusted-expressions.md). Setting 0 removes it again.
 
 Next: [5. Dates, times and durations](05-dates-times.md).

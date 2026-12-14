@@ -831,7 +831,7 @@ testArguments(void) {
             small->maxExprLength = 4;
             ast = xp3Parse(small, BAD_CAST "1 + 2", 5, &err);
             check(ast == NULL && err != NULL &&
-                  strcmp((const char *) xp3ErrorCode(err), "LIMIT") == 0,
+                  strcmp((const char *) xp3ErrorCode(err), "XPDY0130") == 0,
                   "expression longer than the limit");
             xp3ErrorFree(err);
             ast = xp3Parse(small, BAD_CAST "1 + 2", 4, &err);
@@ -877,7 +877,7 @@ wrap(const char *pre, char *str, const char *post) {
     return(ret);
 }
 
-/* Parse expr and check for success, or for a LIMIT error at column. */
+/* Parse expr and check for success, or for an XPDY0130 error at column. */
 static void
 expectLimit(const xp3StaticContext *ctx, char *expr, int column,
             const char *what) {
@@ -896,7 +896,7 @@ expectLimit(const xp3StaticContext *ctx, char *expr, int column,
         check(ast != NULL, msg);
     else
         check(ast == NULL && err != NULL &&
-              strcmp((const char *) xp3ErrorCode(err), "LIMIT") == 0 &&
+              strcmp((const char *) xp3ErrorCode(err), "XPDY0130") == 0 &&
               xp3ErrorColumn(err) == column, msg);
     xp3AstFree(ast);
     xp3ErrorFree(err);

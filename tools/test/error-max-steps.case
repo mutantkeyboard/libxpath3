@@ -4,4 +4,4 @@ args: --max-steps 100
 expr: sum(for $i in 1 to 100000 return $i * count(//note))
 files: notes.xml
 status: 2
-stderr: xpath3: notes.xml: LIMIT
+stderr: xpath3: notes.xml: XPDY0130

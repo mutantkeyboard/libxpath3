@@ -193,7 +193,7 @@ xp3BindVariable(xp3DynamicContext *ctx, const xmlChar *uri,
 
 /**
  * Limit the number of items in the sequences an evaluation builds. A
- * longer sequence raises the error LIMIT. The default is 10 million,
+ * longer sequence raises the error XPDY0130. The default is 10 million,
  * the same as libxml2's limit on node-sets. Integer ranges such as
  * (1 to 100000000) are not stored item by item and don't count, and
  * parts of an expression that compiling evaluated already, such as the
@@ -216,7 +216,7 @@ xp3SetMaxSequenceLength(xp3DynamicContext *ctx, size_t max) {
  * evaluated, each node an axis visits, each pair of values a general
  * comparison tries, each item of an expanded range, and each 256 bytes
  * of strings that comparisons and functions read or make. Past the
- * limit, the evaluation fails with the error LIMIT. The count starts
+ * limit, the evaluation fails with the error XPDY0130. The count starts
  * again with each evaluation. The default is 0, no limit, as for
  * libxml2's XPath operation limit, so an expression takes as long as
  * its input makes it; expressions from untrusted sources need a limit.
@@ -238,9 +238,9 @@ xp3SetMaxSteps(xp3DynamicContext *ctx, uint64_t max) {
 
 /**
  * Limit the nesting of an evaluation, so that deep recursion fails
- * with the error LIMIT instead of overflowing the stack. A level is an
- * expression being evaluated, inside the expressions it is part of:
- * $a * ($b + 1) takes three levels, for the multiplication, the
+ * with the error XPDY0130 instead of overflowing the stack. A level
+ * is an expression being evaluated, inside the expressions it is part
+ * of: $a * ($b + 1) takes three levels, for the multiplication, the
  * addition and $b, and a part of an expression that compiling
  * evaluated already takes one. The default is 1450, the most levels
  * that compiling accepts in the tree of an expression: evaluation

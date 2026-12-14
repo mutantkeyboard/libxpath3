@@ -484,7 +484,7 @@ static const xp3EvalCase xp3Cases[] = {
     { "9223372036854775806 to 9223372036854775808",
       "integer:9223372036854775806 integer:9223372036854775807 "
       "integer:9223372036854775808" },
-    { "18446744073709551616 to 18446744073709551616000", "error:LIMIT" },
+    { "18446744073709551616 to 18446744073709551616000", "error:XPDY0130" },
     { "18446744073709551617 to 18446744073709551616", "" },
 
     /* union, intersect, except */
@@ -1365,7 +1365,7 @@ static const xp3EvalCase xp3Cases[] = {
     { "reverse((1, 'a', x[1])), reverse(()), reverse(1 to 3), reverse(7)",
       "e:x#x1 string:a integer:1 integer:3 integer:2 integer:1 integer:7" },
     { "reverse(x)", "e:x#x2 e:x#x1" },
-    { "reverse(1 to 100000000000)", "error:LIMIT" },
+    { "reverse(1 to 100000000000)", "error:XPDY0130" },
     { "subsequence((1, 2, 3, 4, 5), 2), subsequence((1, 2, 3, 4, 5), 2, 2)",
       "integer:2 integer:3 integer:4 integer:5 integer:2 integer:3" },
     { "subsequence(1 to 5, 1.5, 2), subsequence(1 to 5, 2.5, 1.5)",
@@ -2123,7 +2123,7 @@ testHugeLiteral(void) {
     memset(expr, '7', digits);
     expr[digits] = 0;
     run(NULL, NULL, expr, actual, sizeof(actual));
-    check(strcmp(actual, "error:LIMIT") == 0, "an integer too long");
+    check(strcmp(actual, "error:XPDY0130") == 0, "an integer too long");
     xmlFree(expr);
 }
 
@@ -3370,7 +3370,7 @@ testTreeShapeSteps(void) {
         xp3SetMaxSteps(ctx, 100000);
         checkEval(NULL, ctx, "count(//*)", "integer:1001");
         checkEval(NULL, ctx, "innermost(//*)", "e:b");
-        checkEval(NULL, ctx, "count(outermost(//*))", "error:LIMIT");
+        checkEval(NULL, ctx, "count(outermost(//*))", "error:XPDY0130");
     }
     xp3FreeDynamicContext(ctx);
     xmlFreeDoc(doc);
@@ -3407,7 +3407,7 @@ testPathSteps(void) {
     checkEval(NULL, ctx, "count(//*)", "integer:1001");
     /* 1,000 steps of "/Q{}a[1]" and one of "/Q{}b[1]" */
     checkEval(NULL, ctx, "string-length(path(//b))", "integer:8008");
-    checkEval(NULL, ctx, "count(//* ! path())", "error:LIMIT");
+    checkEval(NULL, ctx, "count(//* ! path())", "error:XPDY0130");
 
     xp3SetMaxSteps(ctx, 0);
     check(xp3SetContextNode(ctx, (xmlNodePtr) wide) == 0,
@@ -3416,7 +3416,7 @@ testPathSteps(void) {
     xp3SetMaxSteps(ctx, 100000);
     checkEval(NULL, ctx, "count(r/a)", "integer:1000");
     checkEval(NULL, ctx, "path(r/a[last()])", "string:/Q{}r[1]/Q{}a[1000]");
-    checkEval(NULL, ctx, "count(r/a ! path())", "error:LIMIT");
+    checkEval(NULL, ctx, "count(r/a ! path())", "error:XPDY0130");
 
 done:
     xp3FreeDynamicContext(ctx);
@@ -3468,9 +3468,10 @@ testNamespaceSteps(void) {
               "in-scope-prefixes(//b), lang('en', //b)",
               "anyURI:urn:p string:p string:xml boolean:true");
     checkEval(NULL, ctx, "count(//* ! namespace-uri-for-prefix('p', .))",
-              "error:LIMIT");
-    checkEval(NULL, ctx, "count(//* ! in-scope-prefixes(.))", "error:LIMIT");
-    checkEval(NULL, ctx, "count(//*[lang('en')])", "error:LIMIT");
+              "error:XPDY0130");
+    checkEval(NULL, ctx, "count(//* ! in-scope-prefixes(.))",
+              "error:XPDY0130");
+    checkEval(NULL, ctx, "count(//*[lang('en')])", "error:XPDY0130");
 
     xp3SetMaxSteps(ctx, 0);
     check(xp3SetContextNode(ctx, (xmlNodePtr) wide) == 0,
@@ -3479,7 +3480,7 @@ testNamespaceSteps(void) {
     xp3SetMaxSteps(ctx, 100000);
     checkEval(NULL, ctx, "namespace-uri-for-prefix('p999', r)",
               "anyURI:urn:p");
-    checkEval(NULL, ctx, "count(in-scope-prefixes(r))", "error:LIMIT");
+    checkEval(NULL, ctx, "count(in-scope-prefixes(r))", "error:XPDY0130");
 
 done:
     xp3FreeDynamicContext(ctx);
@@ -3507,7 +3508,7 @@ testBaseUriSteps(void) {
         xp3SetMaxSteps(ctx, 100000);
         checkEval(NULL, ctx, "count(//*), base-uri(//b)",
                   "integer:1001 anyURI:" URI_DOC);
-        checkEval(NULL, ctx, "count(//* ! base-uri())", "error:LIMIT");
+        checkEval(NULL, ctx, "count(//* ! base-uri())", "error:XPDY0130");
     }
     xp3FreeDynamicContext(ctx);
     xmlFreeDoc(chain);
@@ -3806,14 +3807,14 @@ testLimits(void) {
     check(xp3SetMaxSequenceLength(ctx, 2) == 0, "limit set");
     checkEval(NULL, ctx, "x", "e:x#x1 e:x#x2");
     checkEval(NULL, ctx, "(1, 2)", "integer:1 integer:2");
-    checkEval(NULL, ctx, "(1, 2, 3)", "error:LIMIT");
-    checkEval(NULL, ctx, "*", "error:LIMIT");
-    checkEval(NULL, ctx, "//x", "error:LIMIT");
-    checkEval(NULL, ctx, "(1, 2, 3)", "error:LIMIT");
+    checkEval(NULL, ctx, "(1, 2, 3)", "error:XPDY0130");
+    checkEval(NULL, ctx, "*", "error:XPDY0130");
+    checkEval(NULL, ctx, "//x", "error:XPDY0130");
+    checkEval(NULL, ctx, "(1, 2, 3)", "error:XPDY0130");
     /* Folded to one item, so no sequence of three is built */
     checkEval(NULL, ctx, "(1, 2, 3)[2]", "integer:2");
-    checkEval(NULL, ctx, "(x, x)[1]", "error:LIMIT");
-    checkEval(NULL, ctx, "for $i in (1, 2) return ($i, $i)", "error:LIMIT");
+    checkEval(NULL, ctx, "(x, x)[1]", "error:XPDY0130");
+    checkEval(NULL, ctx, "for $i in (1, 2) return ($i, $i)", "error:XPDY0130");
 
 done:
     xp3FreeDynamicContext(ctx);
@@ -3856,8 +3857,8 @@ testStepLimit(void) {
     /* No limit by default, and with 0 */
     checkLoop(sctx, ctx, 200, "integer:40000");
     check(xp3SetMaxSteps(ctx, 15000) == 0, "limit set");
-    checkLoop(sctx, ctx, 200, "error:LIMIT");
-    checkLoop(sctx, ctx, 1000000, "error:LIMIT");
+    checkLoop(sctx, ctx, 200, "error:XPDY0130");
+    checkLoop(sctx, ctx, 1000000, "error:XPDY0130");
     check(xp3SetMaxSteps(ctx, 0) == 0, "limit removed");
     checkLoop(sctx, ctx, 200, "integer:40000");
 
@@ -3871,7 +3872,7 @@ testStepLimit(void) {
               "each evaluation has the whole limit");
 
     /* The message names the limit */
-    checkLoop(sctx, ctx, 200, "error:LIMIT");
+    checkLoop(sctx, ctx, 200, "error:XPDY0130");
     xp3FreeExpr(expr);
     expr = xp3Compile(sctx, BAD_CAST "count(for $i in 1 to $n, $j in 1 to "
                       "$n return $i)", NULL);
@@ -3914,7 +3915,7 @@ testDepthLimit(void) {
     /* The default is far above, and 0 left it unchanged */
     checkEval(sctx, ctx, nested, "integer:1");
     check(xp3SetMaxDepth(ctx, 4) == 0, "limit set");
-    checkEval(sctx, ctx, nested, "error:LIMIT");
+    checkEval(sctx, ctx, nested, "error:XPDY0130");
     check(xp3SetMaxDepth(ctx, 5) == 0, "limit raised");
     checkEval(sctx, ctx, nested, "integer:1");
 
@@ -3935,7 +3936,7 @@ testDepthLimit(void) {
     if (expr != NULL)
         result = xp3Evaluate(expr, ctx, &err);
     check((expr != NULL) && (result == NULL) && (err != NULL) &&
-          xmlStrEqual(xp3ErrorCode(err), BAD_CAST "LIMIT") &&
+          xmlStrEqual(xp3ErrorCode(err), BAD_CAST "XPDY0130") &&
           (xp3ErrorLine(err) == 1) && (xp3ErrorColumn(err) == 8) &&
           xmlStrEqual(xp3ErrorMessage(err), BAD_CAST
                       "the evaluation needs more than 4 levels of "
@@ -3947,6 +3948,53 @@ testDepthLimit(void) {
 done:
     xp3FreeExpr(expr);
     xp3FreeSequence(value);
+    xp3FreeDynamicContext(ctx);
+    xp3FreeStaticContext(sctx);
+}
+
+/*
+ * A limit raises err:XPDY0130, in the W3C namespace, whether compiling
+ * or evaluating finds it
+ */
+static void
+testLimitErrorCode(void) {
+    xp3StaticContext *sctx = xp3NewStaticContext();
+    xp3DynamicContext *ctx = xp3NewDynamicContext();
+    xp3Expr *expr = NULL;
+    xp3Error *err = NULL;
+    xp3Sequence *result = NULL;
+
+    if ((sctx == NULL) || (ctx == NULL)) {
+        check(0, "limit error test set up");
+        goto done;
+    }
+
+    /* Compiling: parentheses nested deeper than the parse depth */
+    sctx->maxParseDepth = 3;
+    expr = xp3Compile(sctx, BAD_CAST "((((1))))", &err);
+    check((expr == NULL) && (err != NULL) &&
+          xmlStrEqual(xp3ErrorCode(err), BAD_CAST "XPDY0130") &&
+          xmlStrEqual(xp3ErrorNamespace(err), BAD_CAST XP3_ERR_NS),
+          "a limit found while compiling is err:XPDY0130");
+    xp3FreeExpr(expr);
+    xp3ErrorFree(err);
+    err = NULL;
+    sctx->maxParseDepth = XP3_DEFAULT_MAX_PARSE_DEPTH;
+
+    /* Evaluating: a sequence longer than the limit */
+    xp3SetMaxSequenceLength(ctx, 2);
+    expr = xp3Compile(sctx, BAD_CAST "(1, 2, 3)", NULL);
+    if (expr != NULL)
+        result = xp3Evaluate(expr, ctx, &err);
+    check((expr != NULL) && (result == NULL) && (err != NULL) &&
+          xmlStrEqual(xp3ErrorCode(err), BAD_CAST "XPDY0130") &&
+          xmlStrEqual(xp3ErrorNamespace(err), BAD_CAST XP3_ERR_NS),
+          "a limit found while evaluating is err:XPDY0130");
+    xp3FreeSequence(result);
+    xp3ErrorFree(err);
+    xp3FreeExpr(expr);
+
+done:
     xp3FreeDynamicContext(ctx);
     xp3FreeStaticContext(sctx);
 }
@@ -3984,22 +4032,23 @@ testStringSteps(void) {
     checkEval(sctx, ctx, "string-length($s)", "integer:4194304");
     xp3SetMaxSteps(ctx, 10000);
     checkEval(sctx, ctx, "string-length('abc')", "integer:3");
-    checkEval(sctx, ctx, "string-length($s)", "error:LIMIT");
-    checkEval(sctx, ctx, "normalize-space($s)", "error:LIMIT");
-    checkEval(sctx, ctx, "contains($s, 'b')", "error:LIMIT");
-    checkEval(sctx, ctx, "translate($s, 'a', 'b')", "error:LIMIT");
-    checkEval(sctx, ctx, "upper-case($s)", "error:LIMIT");
-    checkEval(sctx, ctx, "lower-case($s)", "error:LIMIT");
-    checkEval(sctx, ctx, "normalize-unicode($s)", "error:LIMIT");
-    checkEval(sctx, ctx, "normalize-unicode($s, '')", "error:LIMIT");
-    checkEval(sctx, ctx, "normalize-unicode('a', $s)", "error:LIMIT");
-    checkEval(sctx, ctx, "compare($s, $s)", "error:LIMIT");
-    checkEval(sctx, ctx, "$s eq $s", "error:LIMIT");
-    checkEval(sctx, ctx, "$s = $s", "error:LIMIT");
-    checkEval(sctx, ctx, "count(distinct-values(($s, $s)))", "error:LIMIT");
+    checkEval(sctx, ctx, "string-length($s)", "error:XPDY0130");
+    checkEval(sctx, ctx, "normalize-space($s)", "error:XPDY0130");
+    checkEval(sctx, ctx, "contains($s, 'b')", "error:XPDY0130");
+    checkEval(sctx, ctx, "translate($s, 'a', 'b')", "error:XPDY0130");
+    checkEval(sctx, ctx, "upper-case($s)", "error:XPDY0130");
+    checkEval(sctx, ctx, "lower-case($s)", "error:XPDY0130");
+    checkEval(sctx, ctx, "normalize-unicode($s)", "error:XPDY0130");
+    checkEval(sctx, ctx, "normalize-unicode($s, '')", "error:XPDY0130");
+    checkEval(sctx, ctx, "normalize-unicode('a', $s)", "error:XPDY0130");
+    checkEval(sctx, ctx, "compare($s, $s)", "error:XPDY0130");
+    checkEval(sctx, ctx, "$s eq $s", "error:XPDY0130");
+    checkEval(sctx, ctx, "$s = $s", "error:XPDY0130");
+    checkEval(sctx, ctx, "count(distinct-values(($s, $s)))", "error:XPDY0130");
     checkEval(sctx, ctx, "concat($s, 'a') instance of xs:string",
-              "error:LIMIT");
-    checkEval(sctx, ctx, "($s || 'a') instance of xs:string", "error:LIMIT");
+              "error:XPDY0130");
+    checkEval(sctx, ctx, "($s || 'a') instance of xs:string",
+              "error:XPDY0130");
 
 done:
     xp3FreeSequence(seq);
@@ -4086,7 +4135,7 @@ failsWith(const xp3StaticContext *sctx, xp3DynamicContext *ctx,
 
 /*
  * Matching counts against the steps of the evaluation, and a program
- * too large to build raises LIMIT only where it could match. $s holds
+ * too large to build raises XPDY0130 only where it could match. $s holds
  * 200,000 bytes, which take 781 steps to read; $t is set per check.
  */
 static void
@@ -4109,23 +4158,23 @@ testRegexSteps(void) {
      * subject of fewer bytes can't match */
     checkEval(sctx, ctx, "matches(substring($s, 1, 100000), 'a{100001}')",
               "boolean:false");
-    check(failsWith(sctx, ctx, "matches($s, 'a{100001}')", "LIMIT",
+    check(failsWith(sctx, ctx, "matches($s, 'a{100001}')", "XPDY0130",
                     "regular expression too large"),
-          "a program too large to build raises LIMIT");
-    checkEval(sctx, ctx, "tokenize($s, 'b{100001}')", "error:LIMIT");
+          "a program too large to build raises XPDY0130");
+    checkEval(sctx, ctx, "tokenize($s, 'b{100001}')", "error:XPDY0130");
 
     /* Reading $s fits the limit, matching it doesn't */
     xp3SetMaxSteps(ctx, 900);
     checkEval(sctx, ctx, "string-length($s)", "integer:200000");
-    check(failsWith(sctx, ctx, "matches($s, 'b')", "LIMIT",
+    check(failsWith(sctx, ctx, "matches($s, 'b')", "XPDY0130",
                     "the evaluation needs more than 900 steps"),
           "matching raises the step limit of the evaluation");
-    checkEval(sctx, ctx, "matches($s, '(a)b\\1')", "error:LIMIT");
+    checkEval(sctx, ctx, "matches($s, '(a)b\\1')", "error:XPDY0130");
     /* Exponential on the backtracking matcher, which only the steps
      * stop */
     xp3SetMaxSteps(ctx, 100000);
     checkEval(sctx, ctx, "matches(substring($s, 1, 40), '^(a|a)*\\1b')",
-              "error:LIMIT");
+              "error:XPDY0130");
     xp3SetMaxSteps(ctx, 0);
 
     /* A search of 50 bytes takes less than a step, but the operations
@@ -4294,7 +4343,7 @@ testRegexCompileSteps(void) {
     checkEval(sctx, ctx, "count(for $i in 1 to 100 return "
               "matches('x', ('a{60000}', 'b{60000}', 'c{60000}', 'd{60000}', "
               "'e{60000}', 'f{60000}', 'g{60000}', 'h{60000}', "
-              "'i{60000}')[$i mod $k + 1]))", "error:LIMIT");
+              "'i{60000}')[$i mod $k + 1]))", "error:XPDY0130");
 
 done:
     xp3FreeDynamicContext(ctx);
@@ -6001,7 +6050,7 @@ testAllocationFailures(void) {
      * evaluation fails with NO_MEMORY instead */
     checkAllocationFailures("error()", "error:FOER0000");
     checkAllocationFailures("error((), 'boom')", "error:FOER0000");
-    /* Failing deep in the nesting is NO_MEMORY too, never LIMIT */
+    /* Failing deep in the nesting is NO_MEMORY too, never XPDY0130 */
     checkAllocationFailures("upper-case(concat('a', lower-case(concat("
                             "string(-(-(-count($v)))), 'B'))))",
                             "string:A-2B");
@@ -6621,11 +6670,11 @@ testExtensionLimits(void) {
     xp3SetMaxSteps(ctx, 1000);
     checkEval(sctx, ctx, "count(ex:range(5000))", "integer:5000");
     checkEval(sctx, ctx, "count(ex:range-integers(500))", "integer:500");
-    checkEval(sctx, ctx, "count(ex:range-integers(5000))", "error:LIMIT");
+    checkEval(sctx, ctx, "count(ex:range-integers(5000))", "error:XPDY0130");
     xp3SetMaxSteps(ctx, 0);
 
     xp3SetMaxSequenceLength(ctx, 4);
-    checkEval(sctx, ctx, "count(ex:five())", "error:LIMIT");
+    checkEval(sctx, ctx, "count(ex:five())", "error:XPDY0130");
 
 done:
     xp3FreeDynamicContext(ctx);
@@ -6943,6 +6992,7 @@ main(void) {
     XP3_TEST_RUN(testLimits);
     XP3_TEST_RUN(testStepLimit);
     XP3_TEST_RUN(testDepthLimit);
+    XP3_TEST_RUN(testLimitErrorCode);
     XP3_TEST_RUN(testStringSteps);
     XP3_TEST_RUN(testRegexSteps);
     XP3_TEST_RUN(testRegexCache);

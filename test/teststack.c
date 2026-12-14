@@ -2,7 +2,7 @@
  * teststack.c: the deepest expressions fit in a small stack
  *
  * The parser's nesting limit and the bound on the depth of the tree
- * exist so that deep nesting fails with LIMIT instead of overflowing
+ * exist so that deep nesting fails with XPDY0130 instead of overflowing
  * the stack. For each shape of nesting, and for mixes of shapes in one
  * expression, this test finds the deepest expression that the default
  * limits accept, then parses, compiles (with folding) and evaluates it
@@ -317,7 +317,7 @@ runShape(xp3StackResult *result) {
             return;
         bad *= 2;
     }
-    if (strcmp(code, "LIMIT") != 0) {
+    if (strcmp(code, "XPDY0130") != 0) {
         snprintf(result->deeper, sizeof(result->deeper), "%s", code);
         return;
     }
@@ -328,7 +328,7 @@ runShape(xp3StackResult *result) {
         xp3FreeExpr(expr);
         if (expr != NULL) {
             good = middle;
-        } else if (strcmp(code, "LIMIT") == 0) {
+        } else if (strcmp(code, "XPDY0130") == 0) {
             bad = middle;
         } else {
             snprintf(result->deeper, sizeof(result->deeper), "%s", code);
@@ -336,7 +336,7 @@ runShape(xp3StackResult *result) {
         }
     }
     result->levels = good;
-    snprintf(result->deeper, sizeof(result->deeper), "LIMIT");
+    snprintf(result->deeper, sizeof(result->deeper), "XPDY0130");
 
     expr = compileShape(result, good, code, sizeof(code));
     if (expr == NULL)
@@ -509,7 +509,7 @@ testDeepest(void) {
 }
 
 /* The deepest mixes compile and evaluate, and one level more raises
- * LIMIT while compiling */
+ * XPDY0130 while compiling */
 static void
 testMixes(void) {
 #ifdef XP3_STACK_THREADS
