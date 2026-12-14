@@ -1,0 +1,7 @@
+# Only the line of the error is printed, here the second line of an
+# expression file
+args: -f two-lines.xpath
+status: 2
+stderr: xpath3: XPST0003 at line 2, column 13:
+stderr-line:   return $n + ]
+stderr-line:               ^

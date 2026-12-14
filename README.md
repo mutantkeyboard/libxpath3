@@ -7,6 +7,25 @@ libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https:
 
 > **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, and functions the application registers. Still to come, from XPath 3.0 and 3.1, are maps, arrays, higher-order functions and JSON. [Conformance](#conformance) has the details and the test results.
 
+## Quick start
+
+The library builds with Meson or with CMake. Both build the `xpath3` command-line tool and the tests with it. You need a C99 compiler and libxml2 2.9 or later; on macOS, use Homebrew's libxml2 as [macOS](#macos) shows.
+
+```sh
+meson setup build && meson compile -C build && meson test -C build
+# or
+cmake -S . -B build-cmake && cmake --build build-cmake && ctest --test-dir build-cmake
+```
+
+To get a feel for XPath 3.1 before writing any C, try expressions with the tool (after CMake it is `build-cmake/tools/xpath3`):
+
+```sh
+build/tools/xpath3 --types '1 div 3, xs:date("2026-12-10") + xs:dayTimeDuration("P30D")'   # xs:decimal 0.333333333333333333, xs:date 2027-01-09
+build/tools/xpath3 --text '//book[count(author) > 1]/title' examples/data/library.xml   # Three Hands
+```
+
+[Command line](#command-line) has more on the tool, [Usage](#usage) shows the C API, and [Building the project](#building-the-project) has the details for each platform.
+
 ## Features and scope
 
 - **XPath 3.1 on libxml2's tree**, using only libxml2's public API.
@@ -15,15 +34,35 @@ libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https:
 - **Dates, times and durations** as XML Schema 1.1 defines them: all nine date and time types and the three duration types, years from -2,147,483,647 to 2,147,483,647 with a year 0, and seconds to the nanosecond.
 - **Extension functions in C**, registered with a signature as the specification writes them, such as `u:f($a as xs:string?) as xs:decimal`. Arguments and results are converted and checked like those of the built-in functions.
 - **Safe for untrusted input.** Limits on recursion, operation count and sizes, and no file or network access: `doc()` reads only the documents that a resolver the application installs gives it.
-- **A foundation for XSLT 2.0 and 3.0** in libxslt, in coordination with the libxslt maintainer.
 - **Close to libxml2.** MIT licensed and following libxml2's conventions: its memory functions, error reporting, and Meson and CMake builds.
 
 Not in scope:
 
 - **libxml2's XPath 1.0 engine.** It stays as it is, and its behaviour does not change.
-- **XSLT.** XSLT 2.0 and 3.0 belong in libxslt.
+- **XSLT.** XSLT 2.0 and 3.0 are not planned. A processor could be built on this library later.
 - **Schema-aware processing.** Only the built-in XML Schema types are supported.
 - **XQuery and streaming.**
+
+## Command line
+
+The `xpath3` tool, installed with the library, evaluates one expression against XML files in the style of `xmllint --xpath`, and prints each item of the result on a line of its own: nodes as XML, atomic values as strings.
+
+```sh
+xpath3 '//title' books.xml
+xpath3 'string-join(//title ! upper-case(.), ", ")' books.xml   # DUNE, EMMA
+xpath3 -n a=http://www.w3.org/2005/Atom --var min=2 'count(//a:entry) >= $min' feed.xml
+xpath3 --types '1 div 3, 1e0 div 3, xs:date("2026-12-10") + xs:dayTimeDuration("P30D")'
+```
+
+The last one needs no file, and prints each value with its type:
+
+```
+xs:decimal 0.333333333333333333
+xs:double 0.3333333333333333
+xs:date 2027-01-09
+```
+
+The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`, and with a caret under its place in the expression. `-f FILE` reads the expression from a file, `--text` prints string values only, and `--allow-doc` lets `doc()` read local files. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out.
 
 ## Usage
 

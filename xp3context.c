@@ -691,7 +691,7 @@ xp3DeclareVariable(xp3StaticContext *ctx, const xmlChar *uri,
  * can't check yet (element and attribute tests with a name or type,
  * schema-element(), schema-attribute(), document-node() with an
  * element test, processing-instruction() with a name, typed function,
- * map and array tests, and xs:error), LIMIT for a signature beyond
+ * map and array tests, and xs:error), XPDY0130 for a signature beyond
  * the limits of expressions, and NO_MEMORY. On error nothing is
  * registered.
  *

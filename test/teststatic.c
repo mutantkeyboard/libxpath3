@@ -104,8 +104,10 @@ static const struct {
       "(cast-as (string \"1\") (type ? (atomic " XS "integer)))" },
     { "'1' => xs:double()",
       "(cast-as (string \"1\") (type ? (atomic " XS "double)))" },
-    { "xs:integer(?)", "(call " XS "integer (placeholder))" },
-    { "xs:date#1", "(function-ref " XS "date#1)" },
+    /* ... except as function items, which keep their target type */
+    { "xs:integer(?)",
+      "(call " XS "integer constructor integer (placeholder))" },
+    { "xs:date#1", "(function-ref " XS "date#1 constructor date)" },
 
     /* Types */
     { "1 instance of xs:integer*",
@@ -138,6 +140,45 @@ testTrees(void) {
               (strcmp((const char *) actual, treeCases[i].tree) == 0), what);
         xmlFree(actual);
         xp3ErrorFree(err);
+    }
+    xp3FreeStaticContext(ctx);
+}
+
+/*
+ * The target type of a constructor function as a function item, read
+ * from the node: the tree names only atomic types
+ */
+static const struct {
+    const char *expr;
+    int type;
+} constructorCases[] = {
+    { "xs:date#1",      XP3_TYPE_DATE },
+    { "xs:integer(?)",  XP3_TYPE_INTEGER },
+    { "xs:NMTOKENS#1",  XP3_SCHEMA_NMTOKENS },
+    { "xs:numeric(?)",  XP3_SCHEMA_NUMERIC },
+    { "xs:error#1",     XP3_SCHEMA_ERROR }
+};
+
+static void
+testConstructorTypes(void) {
+    xp3StaticContext *ctx = testContext(XP3_XPATH_31);
+    size_t i;
+
+    for (i = 0; i < sizeof(constructorCases) / sizeof(constructorCases[0]);
+         i++) {
+        xp3Expr *compiled = xp3Compile(ctx, BAD_CAST constructorCases[i].expr,
+                                       NULL);
+        const xp3AstNode *root = NULL;
+        char what[256];
+
+        if (compiled != NULL)
+            root = compiled->ast->root;
+        snprintf(what, sizeof(what), "'%s' keeps its target type %d",
+                 constructorCases[i].expr, constructorCases[i].type);
+        check((root != NULL) && (root->func == NULL) &&
+              (root->flags & XP3_AST_CONSTRUCTOR) &&
+              (root->op == constructorCases[i].type), what);
+        xp3FreeExpr(compiled);
     }
     xp3FreeStaticContext(ctx);
 }
@@ -178,6 +219,21 @@ static const struct {
     { XP3_XPATH_31, "xs:NOTATION('a')",           "XPST0017", 1 },
     { XP3_XPATH_31, "xs:untyped('a')",            "XPST0017", 1 },
     { XP3_XPATH_20, "xs:NMTOKENS('a')",           "XPST0017", 1 },
+    /* No signature of that name and arity (XPath 3.1, 3.1.6): types
+     * that aren't instantiable have no constructor function (3.14.4),
+     * and one takes one argument */
+    { XP3_XPATH_31, "xs:NOTATION#1",              "XPST0017", 1 },
+    { XP3_XPATH_31, "xs:anyAtomicType#1",         "XPST0017", 1 },
+    { XP3_XPATH_31, "xs:anySimpleType#1",         "XPST0017", 1 },
+    { XP3_XPATH_31, "xs:untyped#1",               "XPST0017", 1 },
+    { XP3_XPATH_31, "xs:anyType#1",               "XPST0017", 1 },
+    { XP3_XPATH_31, "xs:date#0",                  "XPST0017", 1 },
+    { XP3_XPATH_31, "xs:date#2",                  "XPST0017", 1 },
+    { XP3_XPATH_31, "xs:NOTATION(?)",             "XPST0017", 1 },
+    { XP3_XPATH_31, "xs:date(?, ?)",              "XPST0017", 1 },
+    { XP3_XPATH_31, "ex:date#1",                  "XPST0017", 1 },
+    { XP3_XPATH_31, "ex:integer(?)",              "XPST0017", 1 },
+    { XP3_XPATH_30, "xs:numeric#1",               "XPST0017", 1 },
 
     /* Types */
     { XP3_XPATH_31, "1 instance of xs:NMTOKENS",  "XPST0051", 15 },
@@ -277,6 +333,12 @@ testMessages(void) {
                   "argument, not 0");
     expectMessage(XP3_XPATH_31, "xs:untyped('a')",
                   "xs:untyped has no constructor function");
+    expectMessage(XP3_XPATH_31, "xs:NOTATION#1",
+                  "xs:NOTATION has no constructor function");
+    expectMessage(XP3_XPATH_31, "xs:date#2",
+                  "the constructor function xs:date takes one "
+                  "argument, not 2");
+    expectMessage(XP3_XPATH_31, "ex:date#1", "unknown function ex:date#1");
     expectMessage(XP3_XPATH_31, "concat#99999999999999999999",
                   "the arity of concat is too large");
     expectMessage(XP3_XPATH_31, "1 instance of foo",
@@ -1276,6 +1338,7 @@ main(void) {
     xmlInitParser();
 
     XP3_TEST_RUN(testTrees);
+    XP3_TEST_RUN(testConstructorTypes);
     XP3_TEST_RUN(testErrors);
     XP3_TEST_RUN(testMessages);
     XP3_TEST_RUN(testSlots);

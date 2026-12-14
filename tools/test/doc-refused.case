@@ -1,0 +1,4 @@
+# Without --allow-doc, doc() reads nothing
+expr: doc("catalog.xml")
+status: 2
+stderr: FODC0002

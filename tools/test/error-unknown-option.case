@@ -1,0 +1,4 @@
+args: --frobnicate 1
+status: 2
+stderr: xpath3: unknown option '--frobnicate'
+stderr: Try 'xpath3 --help'.

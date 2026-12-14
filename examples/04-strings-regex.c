@@ -121,7 +121,7 @@ patternsAndSteps(const xp3StaticContext *sctx, xp3DynamicContext *dctx) {
                       "'(a+)+$')", NULL);
     failures += exRun(sctx, dctx, NULL,
                       "matches(string-join((1 to 30) ! 'a') || 'b', "
-                      "'^(a+)+\\1$')", "LIMIT");
+                      "'^(a+)+\\1$')", "XPDY0130");
 
     /* The contexts work as before; 0 removes the limit again */
     xp3SetMaxSteps(dctx, 0);

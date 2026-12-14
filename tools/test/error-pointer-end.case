@@ -1,0 +1,6 @@
+# A column after the last character puts the caret after it
+expr: 1 +
+status: 2
+stderr: xpath3: XPST0003 at line 1, column 4:
+stderr-line:   1 +
+stderr-line:      ^

@@ -140,23 +140,34 @@ acceptExpression(const char *bytes, size_t length) {
 
 static int
 sizeAndDepth(const xp3StaticContext *sctx, xp3DynamicContext *dctx) {
+    char *chain;
     char *text;
     int failures = 0;
 
     /* Nesting is limited when parsing, before any stack is at risk */
     text = repeatAround("(", "1", ")", 100000);
     failures += untrusted(sctx, dctx, "100,000 nested parentheses", text,
-                          "LIMIT");
+                          "XPDY0130");
     free(text);
 
     text = repeatAround("1+", "1", "", 99999);
     failures += untrusted(sctx, dctx, "1+1+...+1 with 100,000 terms", text,
-                          "LIMIT");
+                          "XPDY0130");
     free(text);
+
+    /* Chains in parentheses: the tree has a bound of its own */
+    chain = repeatAround("+1", ")", "", 300);
+    text = NULL;
+    if (chain != NULL)
+        text = repeatAround("(", "1", chain, 100);
+    failures += untrusted(sctx, dctx, "100 parentheses with 300 terms each",
+                          text, "XPDY0130");
+    free(text);
+    free(chain);
 
     text = longLiteral(2 * 1024 * 1024);
     failures += untrusted(sctx, dctx, "string-length() of a 2 MB literal",
-                          text, "LIMIT");
+                          text, "XPDY0130");
     free(text);
     return(failures);
 }
@@ -172,19 +183,19 @@ workAndMemory(const xp3StaticContext *sctx, xp3DynamicContext *dctx) {
     /* ... but filtering it builds a sequence */
     failures += untrusted(sctx, dctx, NULL,
                           "(1 to 1000000000000)[. mod 7 = 0][last()]",
-                          "LIMIT");
+                          "XPDY0130");
     failures += untrusted(sctx, dctx, NULL,
                           "count(for $a in 1 to 100000, $b in 1 to 100000 "
-                          "return 1)", "LIMIT");
+                          "return 1)", "XPDY0130");
 
     text = doubling(60);
     failures += untrusted(sctx, dctx, "a string doubled 60 times", text,
-                          "LIMIT");
+                          "XPDY0130");
     free(text);
 
     failures += untrusted(sctx, dctx, NULL,
                           "matches(string-join((1 to 30) ! 'a') || 'b', "
-                          "'^(a+)+\\1$')", "LIMIT");
+                          "'^(a+)+\\1$')", "XPDY0130");
     return(failures);
 }
 
