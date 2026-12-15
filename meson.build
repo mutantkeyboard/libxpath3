@@ -83,13 +83,21 @@ xpath3_src = files(
 # xp3double.c needs the math library on some systems.
 m_dep = cc.find_library('m', required: false)
 
+# Functions linked from a static library don't come from a DLL, so on
+# Windows xpath3.h must not mark them dllimport; XP3_STATIC tells it so,
+# as in the CMake build
+xp3_static_args = []
+if get_option('default_library') == 'static'
+    xp3_static_args = ['-DXP3_STATIC']
+endif
+
 xpath3_lib = library(
     'xpath3',
     xpath3_src,
     xp3version_h,
     include_directories: inc,
     dependencies: [libxml2_dep, m_dep],
-    c_args: ['-DIN_LIBXPATH3'],
+    c_args: ['-DIN_LIBXPATH3'] + xp3_static_args,
     gnu_symbol_visibility: 'hidden',
     version: version,
     install: true,
@@ -99,6 +107,7 @@ xpath3_dep = declare_dependency(
     link_with: xpath3_lib,
     include_directories: inc,
     sources: xp3version_h,
+    compile_args: xp3_static_args,
     dependencies: [libxml2_dep, m_dep],
 )
 meson.override_dependency('libxpath3', xpath3_dep)
@@ -109,6 +118,7 @@ pkg.generate(
     name: 'libxpath3',
     description: 'XPath 3.1 for libxml2 documents',
     requires: 'libxml-2.0',
+    extra_cflags: xp3_static_args,
 )
 
 subdir('test')

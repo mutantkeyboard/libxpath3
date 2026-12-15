@@ -326,7 +326,7 @@ parserCheckTreeDepth(xp3Parser *p, const xp3AstNode *root) {
                                      node->column,
                                      "expression nested more than %d "
                                      "levels deep", XP3_MAX_TREE_DEPTH);
-            xmlFree(path);
+            xmlFree((void *) path);
             return(-1);
         }
         if (node->first != NULL) {
@@ -341,7 +341,7 @@ parserCheckTreeDepth(xp3Parser *p, const xp3AstNode *root) {
             break;
         node = node->next;
     }
-    xmlFree(path);
+    xmlFree((void *) path);
     return(0);
 }
 

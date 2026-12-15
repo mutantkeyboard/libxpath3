@@ -374,6 +374,10 @@ install(FILES
 set(prefix ${CMAKE_INSTALL_PREFIX})
 set(libdir "\${prefix}/${CMAKE_INSTALL_LIBDIR}")
 set(includedir "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+set(XP3_PC_CFLAGS "")
+if(NOT BUILD_SHARED_LIBS)
+    set(XP3_PC_CFLAGS " -DXP3_STATIC")
+endif()
 configure_file(libxpath3.pc.in ${CMAKE_CURRENT_BINARY_DIR}/libxpath3.pc @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/libxpath3.pc
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig

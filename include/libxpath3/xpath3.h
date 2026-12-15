@@ -30,7 +30,9 @@ extern "C" {
  * Marks a function as part of the public API.
  *
  * The library is built with hidden symbol visibility, so only functions
- * marked with this macro are exported.
+ * marked with this macro are exported. On Windows, code that links the
+ * static library must define XP3_STATIC; the Cflags of libxpath3.pc and
+ * CMake's xpath3 target define it for a static build.
  */
 #if defined(_WIN32) && !defined(XP3_STATIC)
   #ifdef IN_LIBXPATH3

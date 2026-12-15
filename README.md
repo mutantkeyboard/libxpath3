@@ -62,7 +62,7 @@ xs:double 0.3333333333333333
 xs:date 2027-01-09
 ```
 
-The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`, and with a caret under its place in the expression. `-f FILE` reads the expression from a file, `--text` prints string values only, and `--allow-doc` lets `doc()` read local files. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out.
+The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`, and with a caret under its place in the expression. `-f FILE` reads the expression from a file, `--text` prints string values only, and `--allow-doc` lets `doc()` read local files. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out. [Installing](#installing) shows how to make `xpath3` available from any shell on Linux, macOS and Windows.
 
 ## Usage
 
@@ -373,6 +373,52 @@ cmake -S . -B build-cmake            # on macOS add -DCMAKE_PREFIX_PATH="$(brew 
 cmake --build build-cmake
 ctest --test-dir build-cmake
 ```
+
+### Installing
+
+`meson install` installs the library, its headers, `libxpath3.pc`, the `xpath3` tool and its manual page under the prefix, `/usr/local` unless `meson setup` is given `--prefix`. Use a release build for an installed copy.
+
+**Linux and macOS, library and tool:**
+
+```sh
+meson setup build-release --buildtype=release        # macOS: with PKG_CONFIG_PATH as above
+meson compile -C build-release
+sudo meson install -C build-release
+sudo ldconfig                                        # Linux only
+```
+
+`/usr/local/bin` is on the `PATH` of most systems, so `xpath3` and `man xpath3` then work from any shell. On Linux the program finds `libxpath3.so` through the dynamic linker, which is why `ldconfig` runs after installing. Some distributions, Fedora among them, don't search `/usr/local/lib64`. There, either add it with `echo /usr/local/lib64 | sudo tee /etc/ld.so.conf.d/local.conf && sudo ldconfig`, or install with `--prefix=/usr`, where packages put their files. On macOS the program records where the library was installed, so nothing more is needed.
+
+**Linux and macOS, only the tool:** link the library into the program. `xpath3` then needs only libxml2 at run time, and it can live anywhere, even without root:
+
+```sh
+meson setup build-tool --buildtype=release -Ddefault_library=static
+meson compile -C build-tool
+meson install -C build-tool --tags runtime,man                 # into /usr/local, with sudo
+# or into your home directory, if ~/.local/bin is on your PATH:
+meson setup build-tool --reconfigure --prefix="$HOME/.local"
+meson install -C build-tool --tags runtime,man
+```
+
+**Windows, MSYS2:** in the UCRT64 shell, install into the environment's own prefix. `xpath3.exe` and `libxpath3-0.dll` go to `/ucrt64/bin`, next to libxml2's DLL and already on the shell's `PATH`:
+
+```sh
+meson setup build-release --buildtype=release --prefix=/ucrt64
+meson compile -C build-release
+meson install -C build-release
+```
+
+To run `xpath3` from PowerShell or the Command Prompt as well, add `C:\msys64\ucrt64\bin` to your user `Path`, in Settings under "Edit environment variables for your account".
+
+**Windows, Visual Studio:** install into a directory of your choice, then make libxml2's DLLs from vcpkg available to it:
+
+```powershell
+cmake --install build --config Release --prefix C:\Tools\libxpath3
+Copy-Item "$env:VCPKG_ROOT\installed\x64-windows\bin\*.dll" C:\Tools\libxpath3\bin
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";C:\Tools\libxpath3\bin", "User")
+```
+
+`bin` then holds `xpath3.exe` and `xpath3.dll`, and copying libxml2's DLLs next to them means the tool runs from any new shell without vcpkg on the `PATH`. A new terminal picks up the changed `Path`.
 
 ## Specifications
 
