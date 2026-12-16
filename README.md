@@ -210,9 +210,9 @@ Where the specifications leave room, or where the behaviour is worth knowing bef
 
 | Spec | Passed | Failed | Not judged |
 |---|---|---|---|
-| XPath 2.0 | 15,174 | 4 | 114 |
-| XPath 3.0 | 17,651 | 7 (2 known) | 1,715 |
-| XPath 3.1 | 18,623 | 82 (2 known) | 3,326 |
+| XPath 2.0 | 15,174 | 4 (all known) | 114 |
+| XPath 3.0 | 17,651 | 7 (all known) | 1,715 |
+| XPath 3.1 | 18,623 | 82 (all known) | 3,326 |
 
 The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.0 and 3.1, `fn-resolve-uri/fn-resolve-uri-30` resolves an IRI with characters outside ASCII, which libxml2 doesn't parse (`doc/DESIGN.md` 6.3), and `fn-format-date/format-date-011` expects 30 January 2006 in the fifth week of January, where F&O 3.1, 9.8.4.8 puts each week in the month of its Thursday, which is 2 February, so in the first week of February (`doc/DESIGN.md` 4.2); `qt3/known-failures-*.txt` lists it as a failure of evaluation only (`eval:`), which compile-only mode leaves out. The other 77 failures at 3.1 use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
 
@@ -419,6 +419,12 @@ Copy-Item "$env:VCPKG_ROOT\installed\x64-windows\bin\*.dll" C:\Tools\libxpath3\b
 ```
 
 `bin` then holds `xpath3.exe` and `xpath3.dll`, and copying libxml2's DLLs next to them means the tool runs from any new shell without vcpkg on the `PATH`. A new terminal picks up the changed `Path`.
+
+## Versions
+
+libxpath3 follows [semantic versioning](https://semver.org/). Until 1.0.0, each release adds a part of the language as a new minor version, 0.6, 0.7 and so on, and may change the API and the ABI. A program built against one 0.x release must be rebuilt for the next, and [NEWS](NEWS) lists what is incompatible. There are no patch releases before 1.0.0: a fix comes with the next release.
+
+From 1.0.0 the usual rules apply: a patch release only fixes bugs, a minor release adds to the API without breaking it, and only a major release breaks it.
 
 ## Specifications
 
