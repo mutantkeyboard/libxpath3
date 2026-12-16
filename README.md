@@ -7,6 +7,25 @@ libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https:
 
 > **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, and functions the application registers. Still to come, from XPath 3.0 and 3.1, are maps, arrays, higher-order functions and JSON. [Conformance](#conformance) has the details and the test results.
 
+## Quick start
+
+The library builds with Meson or with CMake. Both build the `xpath3` command-line tool and the tests with it. You need a C99 compiler and libxml2 2.9 or later; on macOS, use Homebrew's libxml2 as [macOS](#macos) shows.
+
+```sh
+meson setup build && meson compile -C build && meson test -C build
+# or
+cmake -S . -B build-cmake && cmake --build build-cmake && ctest --test-dir build-cmake
+```
+
+To get a feel for XPath 3.1 before writing any C, try expressions with the tool (after CMake it is `build-cmake/tools/xpath3`):
+
+```sh
+build/tools/xpath3 --types '1 div 3, xs:date("2026-12-10") + xs:dayTimeDuration("P30D")'   # xs:decimal 0.333333333333333333, xs:date 2027-01-09
+build/tools/xpath3 --text '//book[count(author) > 1]/title' examples/data/library.xml   # Three Hands
+```
+
+[Command line](#command-line) has more on the tool, [Usage](#usage) shows the C API, and [Building the project](#building-the-project) has the details for each platform.
+
 ## Features and scope
 
 - **XPath 3.1 on libxml2's tree**, using only libxml2's public API.
@@ -15,15 +34,35 @@ libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https:
 - **Dates, times and durations** as XML Schema 1.1 defines them: all nine date and time types and the three duration types, years from -2,147,483,647 to 2,147,483,647 with a year 0, and seconds to the nanosecond.
 - **Extension functions in C**, registered with a signature as the specification writes them, such as `u:f($a as xs:string?) as xs:decimal`. Arguments and results are converted and checked like those of the built-in functions.
 - **Safe for untrusted input.** Limits on recursion, operation count and sizes, and no file or network access: `doc()` reads only the documents that a resolver the application installs gives it.
-- **A foundation for XSLT 2.0 and 3.0** in libxslt, in coordination with the libxslt maintainer.
 - **Close to libxml2.** MIT licensed and following libxml2's conventions: its memory functions, error reporting, and Meson and CMake builds.
 
 Not in scope:
 
 - **libxml2's XPath 1.0 engine.** It stays as it is, and its behaviour does not change.
-- **XSLT.** XSLT 2.0 and 3.0 belong in libxslt.
+- **XSLT.** XSLT 2.0 and 3.0 are not planned. A processor could be built on this library later.
 - **Schema-aware processing.** Only the built-in XML Schema types are supported.
 - **XQuery and streaming.**
+
+## Command line
+
+The `xpath3` tool, installed with the library, evaluates one expression against XML files in the style of `xmllint --xpath`, and prints each item of the result on a line of its own: nodes as XML, atomic values as strings.
+
+```sh
+xpath3 '//title' books.xml
+xpath3 'string-join(//title ! upper-case(.), ", ")' books.xml   # DUNE, EMMA
+xpath3 -n a=http://www.w3.org/2005/Atom --var min=2 'count(//a:entry) >= $min' feed.xml
+xpath3 --types '1 div 3, 1e0 div 3, xs:date("2026-12-10") + xs:dayTimeDuration("P30D")'
+```
+
+The last one needs no file, and prints each value with its type:
+
+```
+xs:decimal 0.333333333333333333
+xs:double 0.3333333333333333
+xs:date 2027-01-09
+```
+
+The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`, and with a caret under its place in the expression. `-f FILE` reads the expression from a file, `--text` prints string values only, and `--allow-doc` lets `doc()` read local files. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out. [Installing](#installing) shows how to make `xpath3` available from any shell on Linux, macOS and Windows.
 
 ## Usage
 
@@ -171,9 +210,9 @@ Where the specifications leave room, or where the behaviour is worth knowing bef
 
 | Spec | Passed | Failed | Not judged |
 |---|---|---|---|
-| XPath 2.0 | 15,174 | 4 | 114 |
-| XPath 3.0 | 17,651 | 7 (2 known) | 1,715 |
-| XPath 3.1 | 18,623 | 82 (2 known) | 3,326 |
+| XPath 2.0 | 15,174 | 4 (all known) | 114 |
+| XPath 3.0 | 17,651 | 7 (all known) | 1,715 |
+| XPath 3.1 | 18,623 | 82 (all known) | 3,326 |
 
 The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.0 and 3.1, `fn-resolve-uri/fn-resolve-uri-30` resolves an IRI with characters outside ASCII, which libxml2 doesn't parse (`doc/DESIGN.md` 6.3), and `fn-format-date/format-date-011` expects 30 January 2006 in the fifth week of January, where F&O 3.1, 9.8.4.8 puts each week in the month of its Thursday, which is 2 February, so in the first week of February (`doc/DESIGN.md` 4.2); `qt3/known-failures-*.txt` lists it as a failure of evaluation only (`eval:`), which compile-only mode leaves out. The other 77 failures at 3.1 use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
 
@@ -334,6 +373,58 @@ cmake -S . -B build-cmake            # on macOS add -DCMAKE_PREFIX_PATH="$(brew 
 cmake --build build-cmake
 ctest --test-dir build-cmake
 ```
+
+### Installing
+
+`meson install` installs the library, its headers, `libxpath3.pc`, the `xpath3` tool and its manual page under the prefix, `/usr/local` unless `meson setup` is given `--prefix`. Use a release build for an installed copy.
+
+**Linux and macOS, library and tool:**
+
+```sh
+meson setup build-release --buildtype=release        # macOS: with PKG_CONFIG_PATH as above
+meson compile -C build-release
+sudo meson install -C build-release
+sudo ldconfig                                        # Linux only
+```
+
+`/usr/local/bin` is on the `PATH` of most systems, so `xpath3` and `man xpath3` then work from any shell. On Linux the program finds `libxpath3.so` through the dynamic linker, which is why `ldconfig` runs after installing. Some distributions, Fedora among them, don't search `/usr/local/lib64`. There, either add it with `echo /usr/local/lib64 | sudo tee /etc/ld.so.conf.d/local.conf && sudo ldconfig`, or install with `--prefix=/usr`, where packages put their files. On macOS the program records where the library was installed, so nothing more is needed.
+
+**Linux and macOS, only the tool:** link the library into the program. `xpath3` then needs only libxml2 at run time, and it can live anywhere, even without root:
+
+```sh
+meson setup build-tool --buildtype=release -Ddefault_library=static
+meson compile -C build-tool
+meson install -C build-tool --tags runtime,man                 # into /usr/local, with sudo
+# or into your home directory, if ~/.local/bin is on your PATH:
+meson setup build-tool --reconfigure --prefix="$HOME/.local"
+meson install -C build-tool --tags runtime,man
+```
+
+**Windows, MSYS2:** in the UCRT64 shell, install into the environment's own prefix. `xpath3.exe` and `libxpath3-0.dll` go to `/ucrt64/bin`, next to libxml2's DLL and already on the shell's `PATH`:
+
+```sh
+meson setup build-release --buildtype=release --prefix=/ucrt64
+meson compile -C build-release
+meson install -C build-release
+```
+
+To run `xpath3` from PowerShell or the Command Prompt as well, add `C:\msys64\ucrt64\bin` to your user `Path`, in Settings under "Edit environment variables for your account".
+
+**Windows, Visual Studio:** install into a directory of your choice, then make libxml2's DLLs from vcpkg available to it:
+
+```powershell
+cmake --install build --config Release --prefix C:\Tools\libxpath3
+Copy-Item "$env:VCPKG_ROOT\installed\x64-windows\bin\*.dll" C:\Tools\libxpath3\bin
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";C:\Tools\libxpath3\bin", "User")
+```
+
+`bin` then holds `xpath3.exe` and `xpath3.dll`, and copying libxml2's DLLs next to them means the tool runs from any new shell without vcpkg on the `PATH`. A new terminal picks up the changed `Path`.
+
+## Versions
+
+libxpath3 follows [semantic versioning](https://semver.org/). Until 1.0.0, each release adds a part of the language as a new minor version, 0.6, 0.7 and so on, and may change the API and the ABI. A program built against one 0.x release must be rebuilt for the next, and [NEWS](NEWS) lists what is incompatible. There are no patch releases before 1.0.0: a fix comes with the next release.
+
+From 1.0.0 the usual rules apply: a patch release only fixes bugs, a minor release adds to the API without breaking it, and only a major release breaks it.
 
 ## Specifications
 

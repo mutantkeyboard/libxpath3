@@ -1,0 +1,4 @@
+args: --text --types
+expr: 1
+status: 2
+stderr: --text and --types

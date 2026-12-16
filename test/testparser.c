@@ -831,7 +831,7 @@ testArguments(void) {
             small->maxExprLength = 4;
             ast = xp3Parse(small, BAD_CAST "1 + 2", 5, &err);
             check(ast == NULL && err != NULL &&
-                  strcmp((const char *) xp3ErrorCode(err), "LIMIT") == 0,
+                  strcmp((const char *) xp3ErrorCode(err), "XPDY0130") == 0,
                   "expression longer than the limit");
             xp3ErrorFree(err);
             ast = xp3Parse(small, BAD_CAST "1 + 2", 4, &err);
@@ -877,7 +877,7 @@ wrap(const char *pre, char *str, const char *post) {
     return(ret);
 }
 
-/* Parse expr and check for success, or for a LIMIT error at column. */
+/* Parse expr and check for success, or for an XPDY0130 error at column. */
 static void
 expectLimit(const xp3StaticContext *ctx, char *expr, int column,
             const char *what) {
@@ -896,11 +896,46 @@ expectLimit(const xp3StaticContext *ctx, char *expr, int column,
         check(ast != NULL, msg);
     else
         check(ast == NULL && err != NULL &&
-              strcmp((const char *) xp3ErrorCode(err), "LIMIT") == 0 &&
+              strcmp((const char *) xp3ErrorCode(err), "XPDY0130") == 0 &&
               xp3ErrorColumn(err) == column, msg);
     xp3AstFree(ast);
     xp3ErrorFree(err);
     free(expr);
+}
+
+/*
+ * "((-...-$x + 1 ... + 1) + 1 ... + 1)" with that many unary signs and
+ * two chains of 500 additions, a tree of signs + 1001 levels. Each chain
+ * gives its cost back when it ends, so the parse limit lets them nest
+ * deeper than one chain could. Returns a malloc'ed string, or NULL.
+ */
+static char *
+signsInChains(int signs) {
+    char *chain = repeat(" + 1", 500, ")");
+    char *ret;
+
+    if (chain == NULL)
+        return(NULL);
+    ret = wrap("", wrap("((", repeat("-", signs, "$x"), chain), chain);
+    free(chain);
+    return(ret);
+}
+
+/* n parentheses, each with a chain of 330 additions after the one
+ * inside it. Returns a malloc'ed string, or NULL. */
+static char *
+chainsInParentheses(int n) {
+    char *chain = repeat(" + 1", 330, ")");
+    char *chains = NULL;
+    char *ret = NULL;
+
+    if (chain != NULL)
+        chains = repeat(chain, n, "");
+    if (chains != NULL)
+        ret = wrap("", repeat("(", n, "$x"), chains);
+    free(chains);
+    free(chain);
+    return(ret);
 }
 
 static void
@@ -956,6 +991,23 @@ testLimits(void) {
                 "many unary signs");
     expectLimit(defaultCtx, repeat("1+", 100000, "1"), 1330,
                 "many additions");
+    /* Function types make the deepest tree that the parse limit
+     * accepts, two levels each, and it stays below the bound */
+    expectLimit(defaultCtx, wrap("$x instance of ",
+                                 repeat("function() as ", 10000, "item()"),
+                                 ""),
+                9312, "deeply nested function types");
+
+    /* The tree has a bound of its own. The error is at the first node
+     * below it, the variable or a sign. */
+    expectLimit(defaultCtx, signsInChains(XP3_MAX_TREE_DEPTH - 1001), 0,
+                "a tree as deep as the bound");
+    expectLimit(defaultCtx, signsInChains(XP3_MAX_TREE_DEPTH - 1000),
+                XP3_MAX_TREE_DEPTH - 997, "a level deeper than the bound");
+    expectLimit(defaultCtx, signsInChains(XP3_MAX_TREE_DEPTH - 990),
+                XP3_MAX_TREE_DEPTH - 997, "ten levels deeper");
+    expectLimit(defaultCtx, chainsInParentheses(100), 101,
+                "chains in 100 parentheses");
 }
 
 /* An expression with most kinds of nodes, for the allocation tests */

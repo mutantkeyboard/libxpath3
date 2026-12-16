@@ -1,0 +1,5 @@
+# libxml2 reports the file it could not read
+expr: count(//note)
+files: missing.xml
+status: 2
+stderr: missing.xml

@@ -508,7 +508,7 @@ lexPunct(xp3Lexer *lex, xp3Token *tok, xp3Error **err) {
  * @param length  length of the expression in bytes
  * @param err     where to store an error, or NULL
  * @returns 0 on success, -1 if the expression is longer than the
- *          limit (error code LIMIT)
+ *          limit (error code XPDY0130)
  */
 int
 xp3LexerInit(xp3Lexer *lex, const xp3StaticContext *ctx,
@@ -550,7 +550,7 @@ xp3LexerInit(xp3Lexer *lex, const xp3StaticContext *ctx,
  * @param tok  where to store the token
  * @param err  where to store an error, or NULL
  * @returns 0 on success, -1 on a syntax error (XPST0003) or when
- *          comments are nested deeper than the limit (LIMIT)
+ *          comments are nested deeper than the limit (XPDY0130)
  */
 int
 xp3LexerNext(xp3Lexer *lex, xp3Token *tok, xp3Error **err) {

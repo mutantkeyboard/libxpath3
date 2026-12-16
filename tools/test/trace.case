@@ -1,0 +1,6 @@
+# fn:trace writes to standard error, and its value goes on
+expr: trace(count(//note), "notes") + 1
+files: notes.xml
+stderr: trace: notes: xs:integer 2
+stdout:
+3

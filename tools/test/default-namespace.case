@@ -1,0 +1,7 @@
+# Unprefixed names are in the default namespace; the element is
+# printed without the declaration it inherits, as xmllint --xpath does
+args: --default-namespace http://example.com/catalog
+expr: //item[3]
+files: catalog.xml
+stdout:
+<item id="i3" price="0.99">Eraser</item>

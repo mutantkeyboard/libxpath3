@@ -280,12 +280,14 @@ describe(const xp3Sequence *seq, char *out, size_t size) {
     }
 }
 
-/* Whether an error code may come from one evaluation and not the other:
- * a limit, or something not implemented that pruning skipped */
+/* Whether an error may come from one evaluation and not the other: a
+ * limit, or something not implemented that pruning skipped */
 static int
-isSoftCode(const xmlChar *code) {
-    return(xmlStrEqual(code, BAD_CAST "LIMIT") ||
-           xmlStrEqual(code, BAD_CAST "UNSUPPORTED"));
+isSoftError(const xp3Error *err) {
+    if (err == NULL)
+        return(0);
+    return((err->code == XP3_ERR_LIMIT) ||
+           (err->code == XP3_ERR_UNSUPPORTED));
 }
 
 /* Compile and evaluate both ways, and compare */
@@ -348,7 +350,7 @@ compareBothWays(int level, xmlNodePtr contextNode, const char *data,
     } else if ((optimizedResult == NULL) && (plainResult == NULL)) {
         /* Both fail, maybe with different codes: see the top */
     } else if ((optimizedResult == NULL) &&
-               !isSoftCode(xp3ErrorCode(optimizedErr))) {
+               !isSoftError(optimizedErr)) {
         /* Optimizing may skip an error, never add one */
         fprintf(stderr, "xp3eval: only the optimized expression fails, "
                 "with %s\n", (const char *) xp3ErrorCode(optimizedErr));

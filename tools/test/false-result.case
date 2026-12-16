@@ -1,0 +1,4 @@
+# false() is a sequence of one item, not an empty one
+expr: false()
+stdout:
+false

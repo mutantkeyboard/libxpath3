@@ -1,0 +1,11 @@
+# Atomic values: integer, decimal, double, boolean, a string with a
+# newline, a date
+expr: 1 + 1, 0.1 + 0.2, 1.0e0 div 4, true(), concat("a", codepoints-to-string(10), "b"), xs:date("2026-12-10")
+stdout:
+2
+0.3
+0.25
+true
+a
+b
+2026-12-10

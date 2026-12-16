@@ -626,7 +626,7 @@ testDocumentCap(void) {
              "string(.)))", XP3_MAX_DOC_URIS);
     memset(&served, 0, sizeof(served));
     run(sctx, &served, expr, actual, sizeof(actual));
-    check(strcmp(actual, "error:LIMIT") == 0, "one more is LIMIT");
+    check(strcmp(actual, "error:XPDY0130") == 0, "one more is XPDY0130");
     check(served.calls == XP3_MAX_DOC_URIS, "and isn't asked for");
 
     memset(&served, 0, sizeof(served));
@@ -661,7 +661,7 @@ testSteps(void) {
     }
     xp3SetMaxSteps(ctx, XP3_DOC_RESOLVER_STEPS / 2);
     evaluate(compiled, ctx, actual, sizeof(actual));
-    check(strcmp(actual, "error:LIMIT") == 0, "a call takes steps");
+    check(strcmp(actual, "error:XPDY0130") == 0, "a call takes steps");
     check(served.calls == 0, "the resolver isn't called past the limit");
     xp3SetMaxSteps(ctx, XP3_DOC_RESOLVER_STEPS * 2);
     evaluate(compiled, ctx, actual, sizeof(actual));

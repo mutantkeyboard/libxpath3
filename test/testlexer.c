@@ -306,7 +306,7 @@ testLimits(void) {
     ctx->maxExprLength = 5;
     check(xp3LexerInit(&lex, ctx, BAD_CAST "123456", 6, &err) < 0 &&
           err != NULL &&
-          strcmp((const char *) xp3ErrorCode(err), "LIMIT") == 0,
+          strcmp((const char *) xp3ErrorCode(err), "XPDY0130") == 0,
           "expression length limit");
     xp3ErrorFree(err);
     err = NULL;
@@ -320,7 +320,7 @@ testLimits(void) {
           "comments at the nesting limit");
     check(describe(ctx, "(:(:(:(: x :):):):)", 19, out, sizeof(out), &err)
               < 0 && err != NULL &&
-          strcmp((const char *) xp3ErrorCode(err), "LIMIT") == 0,
+          strcmp((const char *) xp3ErrorCode(err), "XPDY0130") == 0,
           "comments nested too deeply");
     xp3ErrorFree(err);
 

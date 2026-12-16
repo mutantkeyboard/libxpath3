@@ -1,0 +1,7 @@
+# Columns count characters, not bytes: é is two bytes in UTF-8 and
+# € three, but each moves the caret by one
+expr: "é€" || ]
+status: 2
+stderr: xpath3: XPST0003 at line 1, column 9:
+stderr-line:   "é€" || ]
+stderr-line:           ^

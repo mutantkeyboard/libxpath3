@@ -46,31 +46,45 @@ untrusted(const xp3StaticContext *sctx, xp3DynamicContext *dctx,
     /* Nesting is limited when parsing, before any stack is at risk */
     text = repeatAround("(", "1", ")", 100000);
     failures += untrusted(sctx, dctx, "100,000 nested parentheses", text,
-                          "LIMIT");
+                          "XPDY0130");
     free(text);
 
     text = repeatAround("1+", "1", "", 99999);
     failures += untrusted(sctx, dctx, "1+1+...+1 with 100,000 terms", text,
-                          "LIMIT");
+                          "XPDY0130");
     free(text);
+
+    /* Chains in parentheses: the tree has a bound of its own */
+    chain = repeatAround("+1", ")", "", 300);
+    text = NULL;
+    if (chain != NULL)
+        text = repeatAround("(", "1", chain, 100);
+    failures += untrusted(sctx, dctx, "100 parentheses with 300 terms each",
+                          text, "XPDY0130");
+    free(text);
+    free(chain);
 
     text = longLiteral(2 * 1024 * 1024);
     failures += untrusted(sctx, dctx, "string-length() of a 2 MB literal",
-                          text, "LIMIT");
+                          text, "XPDY0130");
     free(text);
 ```
 
 ```text
 Size and depth:
-100,000 nested parentheses -> ERROR LIMIT when compiling
+100,000 nested parentheses -> ERROR XPDY0130 when compiling
   afterwards count(//book) -> xs:integer 6
-1+1+...+1 with 100,000 terms -> ERROR LIMIT when compiling
+1+1+...+1 with 100,000 terms -> ERROR XPDY0130 when compiling
   afterwards count(//book) -> xs:integer 6
-string-length() of a 2 MB literal -> ERROR LIMIT when compiling
+100 parentheses with 300 terms each -> ERROR XPDY0130 when compiling
+  afterwards count(//book) -> xs:integer 6
+string-length() of a 2 MB literal -> ERROR XPDY0130 when compiling
   afterwards count(//book) -> xs:integer 6
 ```
 
-**Why:** a recursive-descent parser recurses once per level of nesting, and so do the analysis and the evaluation that follow, so deep nesting is a stack overflow waiting to happen. libxpath3's parser counts the depth and stops with `LIMIT` long before that: about 200 levels of parentheses, or a chain of a few hundred binary operators, which builds a tree as deep as nesting does (`doc/DESIGN.md` 7.3). An expression longer than 1 MB is refused before it is parsed. Both limits are fixed, so they apply whether or not you set any; no realistic expression comes near them. `LIMIT` is not a W3C code: the specifications allow implementations to have limits without naming an error for them.
+**Why:** a recursive-descent parser recurses once per level of nesting, and so do the analysis and the evaluation that follow, so deep nesting is a stack overflow waiting to happen. libxpath3's parser counts the depth and stops with `XPDY0130` long before that: about 200 levels of parentheses, or a chain of a few hundred binary operators, which builds a tree as deep as nesting does (`doc/DESIGN.md` 7.3). A chain gives its share of the limit back when it ends, so chains in parentheses, each starting inside the one before, would still build a tree tens of thousands of levels deep; the depth of the tree therefore has a bound of its own, 1,450 levels, checked once the expression is parsed and before anything else walks it. Past either bound, `xp3Compile()` fails with `XPDY0130`. The bounds are sized for a stack of 1 MB: the deepest expressions that compile take up to about 560 KB to compile and evaluate in an optimized build, measured with clang, so compile and evaluate untrusted expressions on a thread with at least 1 MB of stack. The main thread usually has that (8 MB on Linux and macOS, 1 MB with MSVC), but other threads may not: on macOS a new thread gets 512 KB, and with musl 128 KB, unless you ask for more when you create it. An expression longer than 1 MB is refused before it is parsed. These limits are fixed, so they apply whether or not you set any; no realistic expression comes near them. `XPDY0130` is the W3C code for this: XPath 3.1 lets an implementation limit "the maximum numbers or sizes of various objects", and says "An error must be raised if such a limitation is exceeded [err:XPDY0130]" ([XPath 3.1, 2.3.1](https://www.w3.org/TR/2017/REC-xpath-31-20170321/#id-kinds-of-errors)). It is a dynamic error, and compiling may raise it because an expression past these limits could never run without it. libxpath3 raises it at every language level; XPath 2.0 names no code for limits.
+
+Evaluation has a depth limit too, `xp3SetMaxDepth()` on the dynamic context: how many expressions may be evaluated one inside another. It is always on, and 0 is refused. Its default is the bound of the tree, so an expression that compiles never reaches it by nesting alone; it matters once expressions can call function items, which let an evaluation recurse without nesting in the tree, and then the evaluation fails with `XPDY0130` instead of overflowing the stack.
 
 ## Work and memory
 
@@ -81,32 +95,32 @@ string-length() of a 2 MB literal -> ERROR LIMIT when compiling
     /* ... but filtering it builds a sequence */
     failures += untrusted(sctx, dctx, NULL,
                           "(1 to 1000000000000)[. mod 7 = 0][last()]",
-                          "LIMIT");
+                          "XPDY0130");
     failures += untrusted(sctx, dctx, NULL,
                           "count(for $a in 1 to 100000, $b in 1 to 100000 "
-                          "return 1)", "LIMIT");
+                          "return 1)", "XPDY0130");
 
     text = doubling(60);
     failures += untrusted(sctx, dctx, "a string doubled 60 times", text,
-                          "LIMIT");
+                          "XPDY0130");
     free(text);
 
     failures += untrusted(sctx, dctx, NULL,
                           "matches(string-join((1 to 30) ! 'a') || 'b', "
-                          "'^(a+)+\\1$')", "LIMIT");
+                          "'^(a+)+\\1$')", "XPDY0130");
 ```
 
 ```text
 Work and memory:
 count(1 to 1000000000000) -> xs:integer 1000000000000
   afterwards count(//book) -> xs:integer 6
-(1 to 1000000000000)[. mod 7 = 0][last()] -> ERROR LIMIT
+(1 to 1000000000000)[. mod 7 = 0][last()] -> ERROR XPDY0130
   afterwards count(//book) -> xs:integer 6
-count(for $a in 1 to 100000, $b in 1 to 100000 return 1) -> ERROR LIMIT
+count(for $a in 1 to 100000, $b in 1 to 100000 return 1) -> ERROR XPDY0130
   afterwards count(//book) -> xs:integer 6
-a string doubled 60 times -> ERROR LIMIT
+a string doubled 60 times -> ERROR XPDY0130
   afterwards count(//book) -> xs:integer 6
-matches(string-join((1 to 30) ! 'a') || 'b', '^(a+)+\1$') -> ERROR LIMIT
+matches(string-join((1 to 30) ! 'a') || 'b', '^(a+)+\1$') -> ERROR XPDY0130
   afterwards count(//book) -> xs:integer 6
 ```
 
@@ -117,7 +131,7 @@ matches(string-join((1 to 30) ! 'a') || 'b', '^(a+)+\1$') -> ERROR LIMIT
 - The doubled string is `let $s0 := 'ab', $s1 := concat($s0, $s0), …` sixty times, which would be 2⁶¹ bytes. String functions count a step per 256 bytes they make, so the step limit stops it after about 256 MB of string work in all. Without a step limit, it stops at libxpath3's maximum string length of 2 GB, after allocating more than a gigabyte.
 - The back-reference pattern from [tutorial 4](04-strings-regex.md) backtracks exponentially, and matching counts steps.
 
-Each of these is a single evaluation failing with `LIMIT`; the contexts are unaffected, and the next evaluation starts counting from zero.
+Each of these is a single evaluation failing with `XPDY0130`; the contexts are unaffected, and the next evaluation starts counting from zero.
 
 ## Bytes that are not text
 
@@ -278,7 +292,7 @@ The application owns every document the resolver returns and must keep it alive,
         xmlFreeDoc(dir.read[i]);
 ```
 
-Every call of the resolver counts against `xp3SetMaxSteps()` like other work, and one evaluation may ask for at most 1,000 different URIs, with or without a document, before it fails with `LIMIT` (`doc/DESIGN.md` 7.3). The resolver may run in several threads at once when they evaluate with dynamic contexts of their own, and it must not evaluate expressions with the dynamic context that called it.
+Every call of the resolver counts against `xp3SetMaxSteps()` like other work, and one evaluation may ask for at most 1,000 different URIs, with or without a document, before it fails with `XPDY0130` (`doc/DESIGN.md` 7.3). The resolver may run in several threads at once when they evaluate with dynamic contexts of their own, and it must not evaluate expressions with the dynamic context that called it.
 
 ## XPath 2.0 only
 
@@ -320,7 +334,7 @@ environment-variable('HOME') -> ERROR XPST0017 when compiling
 1. **Set a step limit** with `xp3SetMaxSteps()` on every dynamic context that evaluates user input. There is none by default. Pick it by measuring your largest legitimate expression on your largest document, and leave a margin.
 2. **Set a sequence limit** with `xp3SetMaxSequenceLength()` lower than the default of 10 million items if your memory budget requires it.
 3. **Check the bytes** before compiling: no NUL, and a length cap of your own if 1 MB is too much for you. libxpath3 rejects invalid UTF-8 itself.
-4. **Compile and evaluate separately**, and report both kinds of error. A static error (`XPST…`) is the user's mistake; `LIMIT` means the expression asked too much; `NO_MEMORY` means the process ran out.
+4. **Compile and evaluate separately**, and report both kinds of error. A static error (`XPST…`) is the user's mistake; `XPDY0130` means the expression asked too much; `NO_MEMORY` means the process ran out.
 5. **Show the code, not only the message.** Codes are stable; messages may change between versions.
 6. **Declare only what users may see**: the prefixes, the variables and the extension functions in the static context are the whole vocabulary an expression has. Don't register extension functions with side effects in a context that compiles user input.
 7. **Serve documents by name**: install a document resolver only if expressions need documents, and let it map names you choose to files you choose, refusing everything else.

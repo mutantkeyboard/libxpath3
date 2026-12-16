@@ -472,7 +472,8 @@ testRegisterErrors(void) {
     ctx->maxExprLength = 4;
     err = NULL;
     check((xp3RegisterFunction(ctx, BAD_CAST "ex:f()", 0, neverCalled, NULL,
-                               &err) < 0) && strEq(xp3ErrorCode(err), "LIMIT"),
+                               &err) < 0) &&
+          strEq(xp3ErrorCode(err), "XPDY0130"),
           "a signature longer than the expression limit");
     xp3ErrorFree(err);
     ctx->maxExprLength = XP3_DEFAULT_MAX_EXPR_LENGTH;
@@ -483,7 +484,7 @@ testRegisterErrors(void) {
     err = NULL;
     check((xp3RegisterFunction(ctx, BAD_CAST "ex:g($a as (((xs:string))))",
                                0, neverCalled, NULL, &err) < 0) &&
-          strEq(xp3ErrorCode(err), "LIMIT"),
+          strEq(xp3ErrorCode(err), "XPDY0130"),
           "an item type nested beyond the parse depth");
     xp3ErrorFree(err);
 

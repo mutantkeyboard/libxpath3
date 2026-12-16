@@ -78,13 +78,18 @@ typedef enum {
                                  * analysis, func: the built-in function,
                                  * the expression's copy of an extension
                                  * function, or NULL for a constructor
-                                 * function, whose target type is then
-                                 * in op */
+                                 * function with a placeholder,
+                                 * xs:integer(?), which then has the
+                                 * flag XP3_AST_CONSTRUCTOR. Other
+                                 * constructor calls become CAST_AS */
     XP3_AST_ARG_PLACEHOLDER,    /* ? as an argument */
     XP3_AST_DYNAMIC_CALL,       /* postfix (args): children: arguments */
     XP3_AST_NAMED_FUNCTION_REF, /* name#arity: name, op: arity or
                                  * XP3_ARITY_OVERFLOW. After analysis,
-                                 * func as for FUNCTION_CALL */
+                                 * func as for FUNCTION_CALL, or NULL
+                                 * for a constructor function,
+                                 * xs:date#1, which then has the flag
+                                 * XP3_AST_CONSTRUCTOR */
     XP3_AST_INLINE_FUNCTION,    /* children: PARAM..., optional
                                  * SEQUENCE_TYPE (return type), body.
                                  * As the root of a function signature
@@ -254,6 +259,12 @@ struct _xp3Value;
  * string to xs:QName (XPath 2.0, 3.10.2) */
 #define XP3_AST_LITERAL_OPERAND (1 << 1)
 
+/* A constructor function as a function item: a FUNCTION_CALL with a
+ * placeholder or a NAMED_FUNCTION_REF, whose func is NULL. Its op is
+ * then the target type, an xp3TypeId or xp3SchemaType (xp3static.h),
+ * in place of the arity of a reference, which is always 1 */
+#define XP3_AST_CONSTRUCTOR (1 << 2)
+
 typedef struct _xp3AstNode xp3AstNode;
 typedef struct _xp3AstBlock xp3AstBlock;
 typedef struct _xp3Ast xp3Ast;
@@ -277,7 +288,8 @@ struct _xp3AstNode {
     struct _xp3Value *value;    /* CONSTANT: owned by the compiled
                                  * expression, see xp3static.h */
     int flags;                  /* XP3_AST_SORTED,
-                                 * XP3_AST_LITERAL_OPERAND */
+                                 * XP3_AST_LITERAL_OPERAND,
+                                 * XP3_AST_CONSTRUCTOR */
 };
 
 /*

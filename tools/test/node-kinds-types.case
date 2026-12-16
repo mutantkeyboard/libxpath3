@@ -1,0 +1,10 @@
+# The same nodes with their kinds, one line each
+args: --types -n x=http://example.com/x
+expr: //title, //title/@x:note, //title/text(), //comment(), //processing-instruction()
+files: mixed.xml
+stdout:
+element(title) "Tools from Acme & Sons: <fast> & cheap since 1900"
+attribute(x:note) "a < b & "c" > d\ne"
+text() "Tools from Acme & Sons: <fast> & cheap since 1900"
+comment() "made by hand"
+processing-instruction(render) "mode="plain""
