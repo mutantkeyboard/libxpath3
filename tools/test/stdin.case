@@ -1,0 +1,6 @@
+# - reads the document from standard input
+expr: count(//note)
+files: -
+stdin: notes.xml
+stdout:
+2

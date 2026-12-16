@@ -946,8 +946,8 @@ static const xp3EvalCase dateErrorCases[] = {
     /* Saxon writes Gregorian */
     { FT("09:05:03", "[C]"), "error:FOFD1350" },
     /* A minimum width past the string limit, before allocating */
-    { FD("[Y,3000000000]"), "error:LIMIT" },
-    { FD("[MNn,99999999999999999999]"), "error:LIMIT" },
+    { FD("[Y,3000000000]"), "error:XPDY0130" },
+    { FD("[MNn,99999999999999999999]"), "error:XPDY0130" },
     /* The types of the arguments */
     { "format-date('2026-03-05', '[Y]')", "error:XPTY0004" },
     { "format-date(xs:date('2026-03-05'), '[Y]', 'en', (), 5)",

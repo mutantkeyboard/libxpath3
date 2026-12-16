@@ -1,0 +1,4 @@
+# The expression as an argument instead of with -f
+args: 1+1
+stdout:
+2

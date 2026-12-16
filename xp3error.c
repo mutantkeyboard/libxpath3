@@ -35,7 +35,7 @@ static xp3Error xp3NoMemoryError = {
 static const char *const xp3ErrCodeNames[] = {
     [XP3_ERR_OK]        = "OK",
     [XP3_ERR_NO_MEMORY] = "NO_MEMORY",
-    [XP3_ERR_LIMIT]     = "LIMIT",
+    [XP3_ERR_LIMIT]     = "XPDY0130",
     [XP3_ERR_UNSUPPORTED] = "UNSUPPORTED",
     [XP3_ERR_NEEDS_CONTEXT] = "NEEDS_CONTEXT",
     [XP3_ERR_XPST0003]  = "XPST0003",
@@ -260,8 +260,11 @@ xp3ErrorFree(xp3Error *error) {
  * Get the error code, for example "XPST0003".
  *
  * Errors raised by fn:error return the local name of their code.
- * Out-of-memory and resource-limit errors return "NO_MEMORY" and
- * "LIMIT", which are not W3C codes.
+ * An exceeded limit returns the W3C code "XPDY0130", which XPath 3.1
+ * section 2.3.1 defines for an implementation-dependent limit, at
+ * every language level. Out-of-memory, not-implemented and
+ * missing-context errors return "NO_MEMORY", "UNSUPPORTED" and
+ * "NEEDS_CONTEXT", which are not W3C codes.
  *
  * @param error  the error
  * @returns the code, or NULL if error is NULL
@@ -278,9 +281,9 @@ xp3ErrorCode(const xp3Error *error) {
 /**
  * Get the namespace URI of the error code.
  *
- * W3C codes are in "http://www.w3.org/2005/xqt-errors". Out-of-memory,
- * resource-limit and not-implemented errors are not W3C codes and have
- * no namespace.
+ * W3C codes are in "http://www.w3.org/2005/xqt-errors", XPDY0130 for
+ * an exceeded limit too. Out-of-memory, not-implemented and
+ * missing-context errors are not W3C codes and have no namespace.
  *
  * @param error  the error
  * @returns the namespace URI, or NULL
@@ -294,7 +297,6 @@ xp3ErrorNamespace(const xp3Error *error) {
             return(error->codeNs);
         case XP3_ERR_OK:
         case XP3_ERR_NO_MEMORY:
-        case XP3_ERR_LIMIT:
         case XP3_ERR_UNSUPPORTED:
         case XP3_ERR_NEEDS_CONTEXT:
             return(NULL);

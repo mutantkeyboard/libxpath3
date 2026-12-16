@@ -646,10 +646,10 @@ testLimits(void) {
     free(pattern);
 
     pattern = nested("(?:", "a", ")", 1000);
-    expectError(pattern, "LIMIT", "1000 nested groups are too deep");
+    expectError(pattern, "XPDY0130", "1000 nested groups are too deep");
     free(pattern);
     pattern = nested("[a-", "[b]", "]", 1000);
-    expectError(pattern, "LIMIT", "1000 nested subtractions are too deep");
+    expectError(pattern, "XPDY0130", "1000 nested subtractions are too deep");
     free(pattern);
 
     regex = compile("a{50000}", "", XP3_XPATH_31);

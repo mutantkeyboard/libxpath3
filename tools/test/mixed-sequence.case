@@ -1,0 +1,8 @@
+# Nodes and atomic values in one result, in sequence order
+expr: (//note[1], 42, "x", //note[2]/text())
+files: notes.xml
+stdout:
+<note>one</note>
+42
+x
+two

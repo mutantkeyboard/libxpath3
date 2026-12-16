@@ -1,0 +1,11 @@
+# The string values of the same nodes, raw; the attribute has a newline
+args: --text -n x=http://example.com/x
+expr: //title, //title/@x:note, //title/text(), //comment(), //processing-instruction()
+files: mixed.xml
+stdout:
+Tools from Acme & Sons: <fast> & cheap since 1900
+a < b & "c" > d
+e
+Tools from Acme & Sons: <fast> & cheap since 1900
+made by hand
+mode="plain"

@@ -221,7 +221,7 @@ printError(const xp3Error *error, int compiling) {
 }
 ```
 
-The codes are the W3C codes, such as `XPTY0004`, plus `NO_MEMORY`, `LIMIT` and `UNSUPPORTED` for libxpath3's own conditions. The codes are stable; the messages may be reworded between versions, so don't match on them.
+The codes are the W3C codes, such as `XPTY0004` or `XPDY0130` for a limit that was exceeded, plus `NO_MEMORY` and `UNSUPPORTED` for libxpath3's own conditions. The codes are stable; the messages may be reworded between versions, so don't match on them.
 
 ## The queries
 

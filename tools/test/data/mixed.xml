@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE doc [
+  <!ENTITY maker "Acme &#38;#38; Sons">
+]>
+<doc xmlns:x="http://example.com/x">
+  <!--made by hand-->
+  <?render mode="plain"?>
+  <title x:note="a &lt; b &amp; &quot;c&quot; &gt; d&#10;e">Tools from &maker;: <![CDATA[<fast> & cheap]]> since 1900</title>
+  <price currency="EUR">café 3.50</price>
+</doc>

@@ -1,0 +1,8 @@
+# The value is xs:untypedAtomic: compared with a number it is the
+# number 5, compared with a string it is the string "5"
+args: --var n=5
+expr: $n > 10, $n > "10", $n = 5.0
+stdout:
+false
+true
+true

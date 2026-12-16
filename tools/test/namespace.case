@@ -1,0 +1,6 @@
+args: -n c=http://example.com/catalog
+expr: //c:item[@price > 1]/string(@id)
+files: catalog.xml
+stdout:
+i1
+i2

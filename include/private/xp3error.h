@@ -32,7 +32,7 @@ typedef enum
 {
     XP3_ERR_OK = 0,
     XP3_ERR_NO_MEMORY, /* not a W3C code: allocation failed */
-    XP3_ERR_LIMIT,     /* not a W3C code: resource limit hit */
+    XP3_ERR_LIMIT,     /* XPDY0130: an implementation limit hit */
     XP3_ERR_UNSUPPORTED, /* not a W3C code: not implemented yet */
     XP3_ERR_NEEDS_CONTEXT, /* not a W3C code: constant folding needs
                             * the implicit timezone or the clock, which

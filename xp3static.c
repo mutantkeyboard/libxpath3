@@ -838,9 +838,14 @@ resolveFunction(xp3Analysis *st, xp3AstNode *node, int arity) {
 
     type = schemaType(st, node);
     if ((type >= 0) && isCastTarget(st, type) && (arity == 1)) {
+        /* A function item: the target type takes the place of the
+         * arity, which is 1 */
         if ((node->kind == XP3_AST_NAMED_FUNCTION_REF) ||
-            hasPlaceholder(node))
+            hasPlaceholder(node)) {
+            node->op = type;
+            node->flags |= XP3_AST_CONSTRUCTOR;
             return(0);
+        }
         return(rewriteConstructor(st, node, type));
     }
 

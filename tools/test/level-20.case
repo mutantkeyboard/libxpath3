@@ -1,0 +1,5 @@
+# || is XPath 3.0 syntax
+args: --level 2.0
+expr: "a" || "b"
+status: 2
+stderr: XPST0003
