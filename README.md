@@ -50,7 +50,7 @@ The `xpath3` tool, installed with the library, evaluates one expression against 
 ```sh
 xpath3 '//title' books.xml
 xpath3 'string-join(//title ! upper-case(.), ", ")' books.xml   # DUNE, EMMA
-xpath3 -n a=http://www.w3.org/2005/Atom --var min=2 'count(//a:entry) >= $min' feed.xml
+xpath3 -n a=http://www.w3.org/2005/Atom --var min=2 'count(//a:entry) >= $min' feed.xml   # true or false
 xpath3 --types '1 div 3, 1e0 div 3, xs:date("2026-12-10") + xs:dayTimeDuration("P30D")'
 ```
 
@@ -63,6 +63,35 @@ xs:date 2027-01-09
 ```
 
 The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`, and with a caret under its place in the expression. `-f FILE` reads the expression from a file, `--text` prints string values only, and `--allow-doc` lets `doc()` read local files. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out. [Installing](#installing) shows how to make `xpath3` available from any shell on Linux, macOS and Windows.
+
+### In scripts
+
+Unprefixed names in an expression are in no namespace, so in a document with a default namespace, such as an Atom feed, `//title` matches nothing and the tool exits 1 without a message. Declare a prefix with `-n`, or give the namespace of unprefixed element names with `--default-namespace`:
+
+```sh
+xpath3 -n a=http://www.w3.org/2005/Atom '//a:title' feed.xml
+xpath3 --default-namespace http://www.w3.org/2005/Atom '//title' feed.xml
+```
+
+Put the expression in single quotes, so that the shell leaves `$`, `*` and `[` alone, and write strings inside it in double quotes. A value that contains an apostrophe, or comes from a shell variable, is easier to pass with `--var`, as `xs:untypedAtomic`. A long expression can go in a file read with `-f`.
+
+```sh
+xpath3 --text '//book[contains(title, "Dune")]/author' books.xml
+xpath3 --var t="Rock 'n' roll" --var who="$USER" '//song[title = $t][owner = $who]' songs.xml
+```
+
+A boolean result is a result even when it is false, so `count(//a:entry) >= $min` exits 0 either way. To exit 1 when a condition is false, filter it with `[.]`, which turns `false` into the empty sequence. A check in CI can then tell a finding from a failure of the check itself:
+
+```sh
+xpath3 -n a=http://www.w3.org/2005/Atom '(count(//a:entry) >= 2)[.]' feed.xml
+
+xpath3 -n a=http://www.w3.org/2005/Atom '//a:entry[not(a:updated)]' feed.xml
+case $? in
+  0) echo "entries without <updated>"; exit 1 ;;
+  1) echo "ok" ;;
+  *) echo "xpath3 failed"; exit 2 ;;
+esac
+```
 
 ## Usage
 

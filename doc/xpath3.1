@@ -246,6 +246,61 @@ xpath3 \-n a=http://www.w3.org/2005/Atom \-\-var min=2 \e
 .EE
 .RE
 .PP
+That prints
+.B true
+or
+.BR false ,
+and exits 0 either way, because a boolean is a result even when it is
+false. To exit 1 when the condition is false, as a check in a script
+needs, filter it with
+.BR [.] ,
+which turns
+.B false
+into the empty sequence:
+.PP
+.RS
+.EX
+xpath3 \-n a=http://www.w3.org/2005/Atom \e
+    \(aq(count(//a:entry) >= 2)[.]\(aq feed.xml
+.EE
+.RE
+.PP
+Unprefixed names in an expression are in no namespace, so in the Atom
+feed
+.B //title
+matches nothing and exits 1. Give the namespace of unprefixed element
+names instead of a prefix:
+.PP
+.RS
+.EX
+xpath3 \-\-default\-namespace http://www.w3.org/2005/Atom \e
+    \(aq//title\(aq feed.xml
+.EE
+.RE
+.PP
+Pass a value with an apostrophe, or from a shell variable, as a
+variable instead of quoting it inside the expression:
+.PP
+.RS
+.EX
+xpath3 \-\-var t="Rock \(aqn\(aq roll" \(aq//song[title = $t]\(aq songs.xml
+.EE
+.RE
+.PP
+Tell a finding from a failure of the check itself:
+.PP
+.RS
+.EX
+xpath3 \-n a=http://www.w3.org/2005/Atom \e
+    \(aq//a:entry[not(a:updated)]\(aq feed.xml
+case $? in
+  0) echo "entries without <updated>"; exit 1 ;;
+  1) echo "ok" ;;
+  *) echo "xpath3 failed"; exit 2 ;;
+esac
+.EE
+.RE
+.PP
 Show the type of each item:
 .PP
 .RS
