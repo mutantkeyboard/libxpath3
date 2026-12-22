@@ -171,7 +171,11 @@ static const xp3StackMix xp3StackMixes[] = {
  * evaluation's limit on its nesting must stop each with XPDY0130 before
  * the stack runs out. Each level of the recursion takes the frames of a
  * dynamic call and of the body of the function, and the partial
- * application and the coerced function add a hop of their own.
+ * application and the coerced function add a hop of their own. A call
+ * of a function item counts two levels of the limit, because these
+ * frames are larger than those of a level of the tree: with the
+ * weight of one, the direct recursion needed 817 KB with MSVC and
+ * 839 KB with MinGW (doc/DESIGN.md 7.3).
  */
 static const char *const xp3StackRecursions[] = {
     "let $f := function($f, $n) { $f($f, $n + 1) } return $f($f, 0)",
@@ -748,6 +752,14 @@ testChains(void) {
 
 int
 main(void) {
+    /*
+     * Write each line at once. When stdout is a pipe, as under meson
+     * test, ctest and CI, the C library buffers it in blocks, and on
+     * Windows a stack overflow ends the process without flushing them:
+     * the log then stops several tests before the one that crashed,
+     * and doesn't say which one it was.
+     */
+    setvbuf(stdout, NULL, _IONBF, 0);
     xmlInitParser();
 
     XP3_TEST_RUN(testSetUp);

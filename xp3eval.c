@@ -3685,6 +3685,9 @@ typedef struct {
 static xp3Value *
 callItem(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
          const xp3AstNode *node);
+static xp3Value *
+dispatchItem(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
+             const xp3AstNode *node);
 
 /* Release the arguments in an array, setting them to NULL; NULL ones,
  * placeholders, are skipped */
@@ -3716,9 +3719,9 @@ valueArray(xp3Eval *ev, int count, xp3Value **fixed) {
     return(values);
 }
 
-/* Count a level of nesting for a function item that calls another
- * without evalNode(): a partial application or a coerced function.
- * Returns 0, or -1 after recording LIMIT. */
+/* Count a level of nesting for a call of a function item, which
+ * evalNode() doesn't see (callItem()). Returns 0, or -1 after
+ * recording LIMIT. */
 static int
 enterCall(xp3Eval *ev, const xp3AstNode *node) {
     if (ev->depth >= ev->maxDepth) {
@@ -4213,7 +4216,8 @@ callInContext(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
     if (hasOwnClock(func))
         ev->clock = func->clock;
 
-    result = callItem(ev, func, args, node);
+    /* callItem() counted the level of this call */
+    result = dispatchItem(ev, func, args, node);
 
     if (otherExpr) {
         /* The function gave back the slots it bound: all are NULL */
@@ -4496,13 +4500,7 @@ callPartial(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
         else
             all[i] = args[next++];
     }
-    if (enterCall(ev, node) < 0) {
-        releaseArgs(all, target->arity);
-        result = NULL;
-    } else {
-        result = callItem(ev, target, all, node);
-        ev->depth--;
-    }
+    result = callItem(ev, target, all, node);
     if (all != fixed)
         xmlFree(all);
     return(result);
@@ -4532,26 +4530,17 @@ callCoerced(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
             return(NULL);
         }
     }
-    if (enterCall(ev, node) < 0) {
-        releaseArgs(args, func->arity);
-        return(NULL);
-    }
     result = callItem(ev, func->u.coerced.target, args, node);
-    ev->depth--;
     if (result == NULL)
         return(NULL);
     return(convertResult(ev, func, result, node));
 }
 
-/*
- * Call a function item with func->arity arguments, which are not
- * converted yet. Takes over their references; the array stays the
- * caller's. node is the call, for errors, or NULL. The caller keeps
- * the item alive.
- */
+/* Call a function item by its kind, without counting a level, as
+ * callItem() does */
 static xp3Value *
-callItem(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
-         const xp3AstNode *node) {
+dispatchItem(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
+             const xp3AstNode *node) {
     switch (func->kind) {
         case XP3_FUNC_ITEM_NAMED:
             return(callNamed(ev, func, args, node));
@@ -4562,6 +4551,31 @@ callItem(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
         default:
             return(callCoerced(ev, func, args, node));
     }
+}
+
+/*
+ * Call a function item with func->arity arguments, which are not
+ * converted yet. Takes over their references; the array stays the
+ * caller's. node is the call, for errors, or NULL. The caller keeps
+ * the item alive. The call counts a level of the evaluation depth, so
+ * a dynamic call takes two, with the evalNode() of the call: a level
+ * of recursion through function items takes more stack than a level
+ * of the tree, up to 580 bytes with MinGW (doc/DESIGN.md 7.3). A
+ * partial application or a coerced function that calls another item
+ * adds a level for that hop.
+ */
+static xp3Value *
+callItem(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
+         const xp3AstNode *node) {
+    xp3Value *result;
+
+    if (enterCall(ev, node) < 0) {
+        releaseArgs(args, func->arity);
+        return(NULL);
+    }
+    result = dispatchItem(ev, func, args, node);
+    ev->depth--;
+    return(result);
 }
 
 /* Call a function item, or apply it partially if an argument is NULL,
