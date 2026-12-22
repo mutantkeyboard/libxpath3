@@ -21,6 +21,7 @@
  * Author: Antonio Nešić <nesic.antonio@gmail.com>
  */
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -524,29 +525,31 @@ runWork(xp3StackResult *result) {
         runShape(result);
 }
 
+/* The lowest painted address. An integer in a global, since GCC and
+ * clang reject passing out the address of a local array */
+static volatile uintptr_t paintLow;
+
 /* Fill XP3_PAINT_SIZE bytes of the stack below the caller's frame with
- * XP3_PAINT_BYTE, and give their bounds */
+ * XP3_PAINT_BYTE, and keep their lowest address in paintLow */
 static XP3_TEST_NOINLINE void
-paintStack(const volatile unsigned char **low,
-           const volatile unsigned char **high) {
+paintStack(void) {
     volatile unsigned char buf[XP3_PAINT_SIZE];
     size_t i;
 
     for (i = 0; i < XP3_PAINT_SIZE; i++)
         buf[i] = XP3_PAINT_BYTE;
-    *low = buf;
-    *high = buf + XP3_PAINT_SIZE;
+    paintLow = (uintptr_t) buf;
 }
 
 /* Run the work, then print the deepest byte of the stack it changed */
 static void
 runResult(xp3StackResult *result) {
     const volatile unsigned char *low;
-    const volatile unsigned char *high;
     const char *name;
     size_t i;
 
-    paintStack(&low, &high);
+    paintStack();
+    low = (const volatile unsigned char *) paintLow;
     runWork(result);
     for (i = 0; i < XP3_PAINT_SIZE; i++)
         if (low[i] != XP3_PAINT_BYTE)
@@ -821,5 +824,9 @@ main(void) {
     xp3FreeDynamicContext(dynamicCtx);
     xp3FreeStaticContext(staticCtx);
     xmlFreeDoc(stackDoc);
+    /* Diagnostic branch: ctest and meson test print the output of a
+     * test only when it fails */
+    xp3TestFail("diagnostic branch: failing so that CI prints the "
+                "stack measurements");
     return(xp3TestDone());
 }
