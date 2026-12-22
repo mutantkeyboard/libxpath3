@@ -74,10 +74,17 @@
  * are larger than those measured: the limit is chosen from the frames
  * of clang and estimated for MSVC (doc/DESIGN.md 7.3).
  */
-#ifdef XP3_STACK_INSTRUMENTED
-  #define XP3_STACK_SIZE (8 * 1024 * 1024)
+/* Diagnostic branch: 8 MB everywhere, and the high-water mark of
+ * each run is measured and printed */
+#define XP3_STACK_SIZE (8 * 1024 * 1024)
+#define XP3_PAINT_SIZE (6 * 1024 * 1024)
+#define XP3_PAINT_BYTE 0xA5
+#if defined(_MSC_VER)
+  #define XP3_TEST_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__)
+  #define XP3_TEST_NOINLINE __attribute__((noinline))
 #else
-  #define XP3_STACK_SIZE (1024 * 1024 - 256 * 1024)
+  #define XP3_TEST_NOINLINE
 #endif
 
 /* No shape is accepted this deep, whatever the limit's cost per level */
@@ -502,14 +509,54 @@ runChain(xp3StackResult *result) {
 }
 
 /* In the thread: run a shape, a mix, a recursion or a chain */
-static void
-runResult(xp3StackResult *result) {
+static XP3_TEST_NOINLINE void
+runWork(xp3StackResult *result) {
     if (result->recursion != NULL)
         runRecursion(result);
     else if (result->chain != NULL)
         runChain(result);
     else
         runShape(result);
+}
+
+/* Fill XP3_PAINT_SIZE bytes of the stack below the caller's frame with
+ * XP3_PAINT_BYTE, and give their bounds */
+static XP3_TEST_NOINLINE void
+paintStack(const volatile unsigned char **low,
+           const volatile unsigned char **high) {
+    volatile unsigned char buf[XP3_PAINT_SIZE];
+    size_t i;
+
+    for (i = 0; i < XP3_PAINT_SIZE; i++)
+        buf[i] = XP3_PAINT_BYTE;
+    *low = buf;
+    *high = buf + XP3_PAINT_SIZE;
+}
+
+/* Run the work, then print the deepest byte of the stack it changed */
+static void
+runResult(xp3StackResult *result) {
+    const volatile unsigned char *low;
+    const volatile unsigned char *high;
+    const char *name;
+    size_t i;
+
+    paintStack(&low, &high);
+    runWork(result);
+    for (i = 0; i < XP3_PAINT_SIZE; i++)
+        if (low[i] != XP3_PAINT_BYTE)
+            break;
+    if (result->shape != NULL)
+        name = result->shape->name;
+    else if (result->mix != NULL)
+        name = result->mix->name;
+    else if (result->recursion != NULL)
+        name = result->recursion;
+    else
+        name = result->chain->name;
+    printf("# stack %7.1f KB  levels %5d  %s\n",
+           (double) (XP3_PAINT_SIZE - i) / 1024.0, result->levels, name);
+    fflush(stdout);
 }
 
 /*
@@ -748,6 +795,7 @@ testChains(void) {
 
 int
 main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     xmlInitParser();
 
     XP3_TEST_RUN(testSetUp);
