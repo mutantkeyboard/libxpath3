@@ -562,8 +562,12 @@ runResult(xp3StackResult *result) {
         name = result->recursion;
     else
         name = result->chain->name;
+    /* To stderr too: meson test reads stdout as TAP and shows only
+     * stderr in its log */
     printf("# stack %7.1f KB  levels %5d  %s\n",
            (double) (XP3_PAINT_SIZE - i) / 1024.0, result->levels, name);
+    fprintf(stderr, "# stack %7.1f KB  levels %5d  %s\n",
+            (double) (XP3_PAINT_SIZE - i) / 1024.0, result->levels, name);
     fflush(stdout);
 }
 
