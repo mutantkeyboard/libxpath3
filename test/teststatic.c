@@ -119,7 +119,22 @@ static const struct {
 
     /* Variables */
     { "$v + $ex:w", "(binary + (var v) (var " EX "w))" },
-    { "for $x in 1 return $x", "(for (bind x (integer 1)) (var x))" }
+    { "for $x in 1 return $x", "(for (bind x (integer 1)) (var x))" },
+
+    /* The free variables of inline functions, by slot, each once: $x
+     * is 0, $a 1 and the declared $v 2 */
+    { "function($a) { $a }", "(function (param a) (var a))" },
+    { "let $x := 1 return function($a) { $a + $x + $v + $x }",
+      "(let (bind x (integer 1)) (function captures 0 2 (param a) "
+      "(binary + (binary + (binary + (var a) (var x)) (var v)) "
+      "(var x))))" },
+    /* The outer function captures what the inner one does */
+    { "let $x := 1, $y := 2 return function() { function($a) { $y + $a } }",
+      "(let (bind x (integer 1)) (bind y (integer 2)) (function captures 1 "
+      "(function captures 1 (param a) (binary + (var y) (var a)))))" },
+    /* A parameter hides the variable of the same name */
+    { "for $x in 1 return function($x) { $x }",
+      "(for (bind x (integer 1)) (function (param x) (var x)))" }
 };
 
 static void
@@ -214,6 +229,7 @@ static const struct {
     { XP3_XPATH_31, "concat#99999999999999999999", "FOAR0002", 1 },
     { XP3_XPATH_31, "true#99999999999999999999",  "XPST0017", 1 },
     { XP3_XPATH_20, "has-children()",             "XPST0017", 1 },
+    { XP3_XPATH_20, "function-name(1)",           "XPST0017", 1 },
     { XP3_XPATH_30, "map:size(1)",                "XPST0017", 1 },
     { XP3_XPATH_31, "xs:integer(1, 2)",           "XPST0017", 1 },
     { XP3_XPATH_31, "xs:NOTATION('a')",           "XPST0017", 1 },
@@ -522,6 +538,18 @@ testApi(void) {
           "no default namespace");
     xmlFree(tree);
     check(xp3SetDefaultElementNamespace(NULL, NULL) < 0, "NULL context");
+
+    /* A constructor function item for xs:QName casts strings when it
+     * is called, with the namespaces of the static context (F&O 3.1,
+     * 18.2) */
+    compiled = xp3Compile(ctx, BAD_CAST "xs:QName#1, xs:QName(?)", NULL);
+    check((compiled != NULL) && (compiled->namespaces != NULL),
+          "xs:QName#1 keeps the namespaces");
+    xp3FreeExpr(compiled);
+    compiled = xp3Compile(ctx, BAD_CAST "xs:integer#1, xs:date(?)", NULL);
+    check((compiled != NULL) && (compiled->namespaces == NULL),
+          "other constructor function items don't");
+    xp3FreeExpr(compiled);
     xp3FreeStaticContext(ctx);
 }
 
@@ -1261,6 +1289,40 @@ testExtensionFunctions(void) {
     }
     xp3FreeExpr(compiled);
 
+    /* fn:function-lookup can find any of them when it runs, so an
+     * expression with it copies all, in its own entries (D73) */
+    compiled = xp3Compile(ctx, BAD_CAST "function-lookup(xs:QName('ex:f'), "
+                          "0), ex:nondet(1)", NULL);
+    if (compiled == NULL) {
+        check(0, "function-lookup compiled");
+    } else {
+        const xp3FuncInfo *call = compiled->ast->root->last->func;
+        int found = 0;
+        int j;
+
+        check(compiled->extensionCount == 5, "all five functions copied");
+        for (j = 0; j < compiled->extensionCount; j++) {
+            const xp3ExtFunction *copy = compiled->extensions[j];
+
+            check((copy->next == NULL) &&
+                  (copy->info.flags & XP3_FUNC_EXTENSION),
+                  "a copy of one function");
+            if (&copy->info == call)
+                found = 1;
+        }
+        check(found, "a static call shares the copy");
+    }
+    xp3FreeExpr(compiled);
+    compiled = xp3Compile(ctx, BAD_CAST "function-lookup#2", NULL);
+    check((compiled != NULL) && (compiled->extensionCount == 5),
+          "a reference to function-lookup copies them too");
+    xp3FreeExpr(compiled);
+    compiled = xp3Compile(ctx, BAD_CAST "ex:f#1, ex:f(?)", NULL);
+    check((compiled != NULL) && (compiled->extensionCount == 0) &&
+          (compiled->extensions == NULL),
+          "references to named functions copy only those");
+    xp3FreeExpr(compiled);
+
     /* XPST0017 knows the arities of extension names */
     for (i = 0; i < sizeof(extensionMessages) / sizeof(extensionMessages[0]);
          i++) {
@@ -1286,12 +1348,8 @@ testExtensionFunctions(void) {
 /* Compiling calls of extension functions, with each allocation failing
  * in turn: copying the entries, and folding */
 static void
-testExtensionAllocationFailures(void) {
+checkExtensionAllocationFailures(const char *text, const char *expected) {
     xp3StaticContext *ctx = extensionContext(XP3_XPATH_31);
-    const char *text = "ex:nondet($v), ex:det(3), ex:f(), ex:nondet(1)";
-    const char *expected = "(sequence (call " EX_FN "nondet (var v)) "
-                           "(constant integer:6) (call " EX_FN "f) "
-                           "(call " EX_FN "nondet (constant integer:1)))";
     int i;
 
     if (ctx == NULL) {
@@ -1331,6 +1389,21 @@ testExtensionAllocationFailures(void) {
     check((i > 0) && (i < 1000), "extension compile failure points");
     xp3TestAllocRestore();
     xp3FreeStaticContext(ctx);
+}
+
+static void
+testExtensionAllocationFailures(void) {
+    checkExtensionAllocationFailures("ex:nondet($v), ex:det(3), ex:f(), "
+                                     "ex:nondet(1)",
+                                     "(sequence (call " EX_FN "nondet "
+                                     "(var v)) (constant integer:6) "
+                                     "(call " EX_FN "f) (call " EX_FN
+                                     "nondet (constant integer:1)))");
+    /* Copying all of them for fn:function-lookup */
+    checkExtensionAllocationFailures("ex:f#0, function-lookup#2",
+                                     "(sequence (function-ref " EX_FN
+                                     "f#0) (function-ref " FN
+                                     "function-lookup#2))");
 }
 
 int

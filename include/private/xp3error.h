@@ -96,6 +96,7 @@ typedef enum
     XP3_ERR_FONS0005,  /* no static base URI to resolve against */
     XP3_ERR_FOTY0013,  /* atomizing a function item */
     XP3_ERR_FOTY0014,  /* the string value of a function item */
+    XP3_ERR_FOTY0015,  /* fn:deep-equal of a function item */
     XP3_ERR_USER       /* raised by fn:error, QName stored in the object */
 } xp3ErrCode;
 

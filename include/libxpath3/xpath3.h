@@ -523,6 +523,25 @@ XP3PUBFUN int
 XP3PUBFUN int
 		    xp3SequenceBoolean		(const xp3Sequence *seq,
 						 size_t index);
+XP3PUBFUN int
+		    xp3SequenceFunctionArity	(const xp3Sequence *seq,
+						 size_t index);
+XP3PUBFUN int
+		    xp3SequenceFunctionName	(const xp3Sequence *seq,
+						 size_t index,
+						 const xmlChar **uri,
+						 const xmlChar **localName);
+
+/*
+ * Calling function items
+ */
+XP3PUBFUN xp3Sequence *
+		    xp3CallFunction		(const xp3Sequence *seq,
+						 size_t index,
+						 xp3DynamicContext *ctx,
+						 xp3Sequence **args,
+						 size_t count,
+						 xp3Error **error);
 
 #ifdef __cplusplus
 }

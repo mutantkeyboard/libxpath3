@@ -51,6 +51,7 @@ subdir('include/libxpath3')
 
 xpath3_src = files(
     'xp3ast.c',
+    'xp3atomic.c',
     'xp3chars.c',
     'xp3context.c',
     'xp3datetime.c',
@@ -61,6 +62,7 @@ xpath3_src = files(
     'xp3fndatetime.c',
     'xp3fndoc.c',
     'xp3fnformat.c',
+    'xp3fnhof.c',
     'xp3fnnode.c',
     'xp3fnnumeric.c',
     'xp3fnqname.c',
@@ -68,6 +70,7 @@ xpath3_src = files(
     'xp3fnseq.c',
     'xp3fnstring.c',
     'xp3func.c',
+    'xp3funcitem.c',
     'xp3lexer.c',
     'xp3nodes.c',
     'xp3ops.c',

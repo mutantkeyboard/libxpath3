@@ -94,6 +94,7 @@ static const char *const xp3ErrCodeNames[] = {
     [XP3_ERR_FONS0005]  = "FONS0005",
     [XP3_ERR_FOTY0013]  = "FOTY0013",
     [XP3_ERR_FOTY0014]  = "FOTY0014",
+    [XP3_ERR_FOTY0015]  = "FOTY0015",
     [XP3_ERR_USER]      = NULL      /* the QName is stored in the object */
 };
 

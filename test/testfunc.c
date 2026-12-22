@@ -97,8 +97,8 @@ testTable(void) {
             default: check(0, "valid level"); break;
         }
     }
-    check(perLevel[0] == 153, "153 signatures in XPath 2.0");
-    check(perLevel[1] == 63, "63 more in XPath 3.0");
+    check(perLevel[0] == 152, "152 signatures in XPath 2.0");
+    check(perLevel[1] == 64, "64 more in XPath 3.0");
     check(perLevel[2] == 57, "57 more in XPath 3.1");
     check(xp3FuncAt(count) == NULL, "index out of range");
 }
@@ -468,7 +468,12 @@ testImplementations(void) {
         { "error", 0, XP3_FUNC_NONDETERMINISTIC },
         { "error", 1, XP3_FUNC_NONDETERMINISTIC },
         { "error", 2, XP3_FUNC_NONDETERMINISTIC },
-        { "error", 3, XP3_FUNC_NONDETERMINISTIC }
+        { "error", 3, XP3_FUNC_NONDETERMINISTIC },
+        /* Functions on functions (16.1) */
+        { "function-lookup", 2,
+          XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT | XP3_FUNC_HIGHER_ORDER },
+        { "function-name", 1, XP3_FUNC_HIGHER_ORDER },
+        { "function-arity", 1, XP3_FUNC_HIGHER_ORDER }
     };
     /* All of them may be folded */
     static const struct {

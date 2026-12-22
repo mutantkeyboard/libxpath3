@@ -700,7 +700,10 @@ xp3DeclareVariable(xp3StaticContext *ctx, const xmlChar *uri,
  * @param flags      xp3FunctionFlags, 0 for none
  * @param impl       the implementation
  * @param userData   passed to impl; never freed by the library, so it
- *                   must outlive every expression compiled with ctx
+ *                   must outlive every expression compiled with ctx,
+ *                   and every function item of those expressions,
+ *                   which keeps its expression alive after
+ *                   xp3FreeExpr()
  * @param error      where to store the error, or NULL. It is set to
  *                   NULL on success, and must be freed with
  *                   xp3ErrorFree() otherwise.
@@ -833,6 +836,42 @@ xp3StaticContextHasVariable(const xp3StaticContext *ctx, const xmlChar *uri,
     if ((ctx == NULL) || (ctx->variables == NULL) || (localName == NULL))
         return(0);
     return(xmlHashLookup2(ctx->variables, localName, uri) != NULL);
+}
+
+typedef struct {
+    xp3FuncScanner scan;
+    void *data;
+} xp3FuncScan;
+
+/* The entry of a name: its arities, chained by next */
+static void
+scanFunctionName(void *payload, void *data, const xmlChar *name) {
+    const xp3ExtFunction *func;
+    xp3FuncScan *scan = data;
+
+    (void) name;
+    for (func = payload; func != NULL; func = func->next)
+        scan->scan(func, scan->data);
+}
+
+/**
+ * Call a function for each extension function of the context, every
+ * arity of every name, in no particular order.
+ *
+ * @param ctx   the context, or NULL for none
+ * @param scan  called with each function
+ * @param data  passed to scan
+ */
+void
+xp3StaticContextScanFunctions(const xp3StaticContext *ctx,
+                              xp3FuncScanner scan, void *data) {
+    xp3FuncScan state;
+
+    if ((ctx == NULL) || (ctx->functions == NULL))
+        return;
+    state.scan = scan;
+    state.data = data;
+    xmlHashScan(ctx->functions, scanFunctionName, &state);
 }
 
 /**

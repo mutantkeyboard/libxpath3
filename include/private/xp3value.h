@@ -25,9 +25,10 @@
 #include "private/xp3types.h"
 
 /*
- * Ownership. Atomic values and sequences are reference counted and
- * immutable once built (doc/DESIGN.md 4.1). An xp3Item that holds an
- * atomic value owns one reference to it. Functions document whether
+ * Ownership. Atomic values, function items and sequences are
+ * reference counted and immutable once built (doc/DESIGN.md 4.1). An
+ * xp3Item that holds an atomic value or a function item owns one
+ * reference to it. Functions document whether
  * they take over a reference ("takes") or add one. Nodes are borrowed
  * from libxml2 and never counted. Counts are not atomic: a value
  * belongs to one evaluation at a time, as libxml2's objects do. The
@@ -41,16 +42,18 @@
 
 typedef struct _xp3Atomic xp3Atomic;
 typedef struct _xp3Value xp3Value;
+typedef struct _xp3FuncItem xp3FuncItem;
 
 /* An item, passed by value. Its kind is xp3ItemKind from xpath3.h:
- * nodes are borrowed xmlNode pointers and atomic values are counted;
- * functions, maps and arrays come with Part 12. */
+ * nodes are borrowed xmlNode pointers, atomic values and function
+ * items (xp3funcitem.h) are counted; maps and arrays come with Part
+ * 12. */
 typedef struct {
     xp3ItemKind kind;
     union {
         xmlNodePtr node;
         xp3Atomic *atomic;
-        void *reserved;
+        xp3FuncItem *function;
     } u;
 } xp3Item;
 
@@ -196,6 +199,9 @@ xp3ItemRef(xp3Item item);
 void
 xp3ItemUnref(xp3Item item);
 
+void
+xp3ItemDrop(xp3Item item, xp3FuncItem **pending);
+
 /*
  * Sequences
  */
@@ -226,8 +232,14 @@ xp3ValueFreeConstant(xp3Value *value);
 xp3Value *
 xp3ValueDetach(xp3Value *value);
 
+size_t
+xp3ValueDetachWork(const xp3Value *value, size_t *bytes);
+
 void
 xp3ValueUnref(xp3Value *value);
+
+void
+xp3ValueDrop(xp3Value *value, xp3FuncItem **pending);
 
 uint64_t
 xp3ValueCount(const xp3Value *value);

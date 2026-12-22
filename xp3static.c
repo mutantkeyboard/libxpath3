@@ -121,6 +121,18 @@ typedef struct {
     const xp3StaticNamespaces *namespaces; /* copied after analysis if
                                      * needed, see saveNamespaces() */
     int needsDecimalFormats;        /* fn:format-number is called */
+    int needsExtensions;            /* fn:function-lookup is called or
+                                     * referenced, see
+                                     * saveExtensions() */
+    int *captures;                  /* the variables an inline function
+                                     * uses from outside, see
+                                     * findCaptures() */
+    int captureCount;
+    int captureMax;
+    int *captureMarks;              /* by slot: the round of
+                                     * findCaptures() that added it */
+    int captureMarkCount;
+    int captureRound;
     const xp3DecimalFormats *decimalFormats; /* copied after analysis
                                      * if needed and declared, see
                                      * saveDecimalFormats() */
@@ -276,25 +288,33 @@ sameName(const xmlChar *uri1, const xmlChar *local1, const xmlChar *uri2,
  */
 
 /*
- * The built-in schema type a resolved name refers to: an xp3TypeId or
- * an xp3SchemaType, or -1 if there is none at the language level.
+ * The built-in schema type a name refers to: an xp3TypeId or an
+ * xp3SchemaType, or -1 if there is none at the language level.
  */
 static int
-schemaType(const xp3Analysis *st, const xp3AstNode *name) {
+schemaTypeAt(xp3LanguageLevel level, const xmlChar *uri,
+             const xmlChar *localName) {
     int atomic;
     size_t i;
 
-    if ((name->uri == NULL) || !xmlStrEqual(name->uri, BAD_CAST XP3_NS_XS))
+    if ((uri == NULL) || !xmlStrEqual(uri, BAD_CAST XP3_NS_XS))
         return(-1);
-    atomic = xp3TypeLookup(name->text);
+    atomic = xp3TypeLookup(localName);
     if (atomic >= 0)
         return(atomic);
     for (i = 0; i < sizeof(xp3OtherTypes) / sizeof(xp3OtherTypes[0]); i++) {
-        if (xmlStrEqual(name->text, BAD_CAST xp3OtherTypes[i].name))
-            return((xp3OtherTypes[i].level <= st->level) ?
+        if (xmlStrEqual(localName, BAD_CAST xp3OtherTypes[i].name))
+            return((xp3OtherTypes[i].level <= level) ?
                    (int) xp3OtherTypes[i].type : -1);
     }
     return(-1);
+}
+
+/* The built-in schema type a resolved name refers to, as
+ * schemaTypeAt() */
+static int
+schemaType(const xp3Analysis *st, const xp3AstNode *name) {
+    return(schemaTypeAt(st->level, name->uri, name->text));
 }
 
 /*
@@ -328,12 +348,37 @@ isAbstractSimple(int type) {
  * atomic types.
  */
 static int
-isCastTarget(const xp3Analysis *st, int type) {
+isCastTargetAt(xp3LanguageLevel level, int type) {
     if (isAbstractSimple(type))
         return(0);
-    if (st->level == XP3_XPATH_20)
+    if (level == XP3_XPATH_20)
         return((type >= 0) && (type < XP3_TYPE_COUNT));
     return(isGeneralizedAtomic(type) || isListType(type));
+}
+
+static int
+isCastTarget(const xp3Analysis *st, int type) {
+    return(isCastTargetAt(st->level, type));
+}
+
+/**
+ * The target type of the constructor function of a name (XPath 3.1,
+ * 3.1.5.1), for fn:function-lookup.
+ *
+ * @param uri        the namespace URI, or NULL for none
+ * @param localName  the local name
+ * @param level      the language level
+ * @returns the type, an xp3TypeId or an xp3SchemaType, or -1 if the
+ *          name has no constructor function at the level
+ */
+int
+xp3ConstructorType(const xmlChar *uri, const xmlChar *localName,
+                   xp3LanguageLevel level) {
+    int type = schemaTypeAt(level, uri, localName);
+
+    if ((type < 0) || !isCastTargetAt(level, type))
+        return(-1);
+    return(type);
 }
 
 /* An ATOMIC_TYPE in a sequence type [err:XPST0051] */
@@ -668,10 +713,128 @@ analyzeParams(xp3Analysis *st, xp3AstNode *node) {
     return(0);
 }
 
+/*
+ * The variables an inline function uses from outside, which its
+ * function items capture (XPath 3.1, 3.1.7): those whose slots are
+ * lower than the first slot it binds, and the declared variables,
+ * which may get their slots inside it. The slots are the same inside
+ * and outside, so a call binds the captured values to them again.
+ */
+
+/* Whether a slot belongs to a variable of the static context */
+static int
+isDeclaredSlot(const xp3Analysis *st, int slot) {
+    int i;
+
+    for (i = 0; i < st->declared.count; i++) {
+        if (st->declared.items[i].slot == slot)
+            return(1);
+    }
+    return(0);
+}
+
+/* Add a slot to st->captures, unless this round added it already */
+static int
+addCapture(xp3Analysis *st, int slot) {
+    if (st->captureMarks[slot] == st->captureRound)
+        return(0);
+    st->captureMarks[slot] = st->captureRound;
+    if (st->captureCount >= st->captureMax) {
+        int max = (st->captureMax > 0) ? st->captureMax * 2 : 8;
+        int *captures;
+
+        if (max > INT_MAX / (int) sizeof(int))
+            return(staticNoMemory(st));
+        captures = xmlRealloc(st->captures, (size_t) max * sizeof(int));
+        if (captures == NULL)
+            return(staticNoMemory(st));
+        st->captures = captures;
+        st->captureMax = max;
+    }
+    st->captures[st->captureCount++] = slot;
+    return(0);
+}
+
+/* Collect the slots below a node that are used from outside an inline
+ * function binding firstSlot and up. A nested inline function has its
+ * captures already, so its body isn't walked again. */
+static int
+collectCaptures(xp3Analysis *st, const xp3AstNode *node, int firstSlot) {
+    const xp3AstNode *child;
+    int i;
+
+    if (node->kind == XP3_AST_VARREF) {
+        if ((node->op < firstSlot) || isDeclaredSlot(st, node->op))
+            return(addCapture(st, node->op));
+        return(0);
+    }
+    if (node->kind == XP3_AST_INLINE_FUNCTION) {
+        for (i = 0; i < node->op; i++) {
+            int slot = node->captures[i];
+
+            if (((slot < firstSlot) || isDeclaredSlot(st, slot)) &&
+                (addCapture(st, slot) < 0))
+                return(-1);
+        }
+        return(0);
+    }
+    for (child = node->first; child != NULL; child = child->next) {
+        if (collectCaptures(st, child, firstSlot) < 0)
+            return(-1);
+    }
+    return(0);
+}
+
+/*
+ * Store the captures of an inline function in it, once its body is
+ * analysed. Each call is a round: a slot is marked with the round
+ * that added it, so that adding is constant time and collecting is
+ * linear in the variables used, also through nested functions.
+ */
+static XP3_NOINLINE int
+findCaptures(xp3Analysis *st, xp3AstNode *node, int firstSlot) {
+    int *captures;
+
+    /* Every slot used below has been given out by now. The array
+     * grows by half at least, as each function may add a slot. */
+    if (st->captureMarkCount < st->slotCount) {
+        int count = st->slotCount;
+        int *marks;
+
+        if ((count - st->captureMarkCount < count / 2) &&
+            (count <= INT_MAX / 2))
+            count += count / 2;
+        if (count > INT_MAX / (int) sizeof(int))
+            return(staticNoMemory(st));
+        marks = xmlRealloc(st->captureMarks, (size_t) count * sizeof(int));
+        if (marks == NULL)
+            return(staticNoMemory(st));
+        memset(marks + st->captureMarkCount, 0,
+               (size_t) (count - st->captureMarkCount) * sizeof(int));
+        st->captureMarks = marks;
+        st->captureMarkCount = count;
+    }
+    st->captureRound++;
+    st->captureCount = 0;
+    if (collectCaptures(st, node->last, firstSlot) < 0)
+        return(-1);
+    if (st->captureCount == 0)
+        return(0);
+    captures = xp3AstAlloc(st->ast, (size_t) st->captureCount *
+                                    sizeof(int));
+    if (captures == NULL)
+        return(staticNoMemory(st));
+    memcpy(captures, st->captures, (size_t) st->captureCount * sizeof(int));
+    node->captures = captures;
+    node->op = st->captureCount;
+    return(0);
+}
+
 /* function(PARAM...) as T { body } */
 static XP3_NOINLINE int
 analyzeInlineFunction(xp3Analysis *st, xp3AstNode *node) {
     int mark = st->scope.count;
+    int firstSlot = st->slotCount;
     xp3AstNode *child;
     int ret = 0;
 
@@ -688,7 +851,9 @@ analyzeInlineFunction(xp3Analysis *st, xp3AstNode *node) {
             ret = analyzeNode(st, child);       /* the body */
     }
     scopePop(st, mark);
-    return(ret);
+    if (ret < 0)
+        return(-1);
+    return(findCaptures(st, node, firstSlot));
 }
 
 /*
@@ -828,6 +993,8 @@ resolveFunction(xp3Analysis *st, xp3AstNode *node, int arity) {
             st->needsNamespaces = 1;
         if (xp3FuncNeedsDecimalFormats(info))
             st->needsDecimalFormats = 1;
+        if (xp3FuncNeedsExtensions(info))
+            st->needsExtensions = 1;
         return(0);
     }
     ext = lookupExtension(st, node->uri, node->text, arity);
@@ -844,6 +1011,10 @@ resolveFunction(xp3Analysis *st, xp3AstNode *node, int arity) {
             hasPlaceholder(node)) {
             node->op = type;
             node->flags |= XP3_AST_CONSTRUCTOR;
+            /* xs:QName#1 resolves prefixes with the namespaces of the
+             * reference (F&O 3.1, 18.2) */
+            if (type == XP3_TYPE_QNAME)
+                st->needsNamespaces = 1;
             return(0);
         }
         return(rewriteConstructor(st, node, type));
@@ -1802,6 +1973,68 @@ saveBaseUri(xp3Analysis *st, xp3Expr *expr) {
     return(0);
 }
 
+/* Copies the extension functions of the static context into the
+ * tree: the first scan counts them, the second copies */
+typedef struct {
+    xp3Analysis *st;
+    const xp3ExtFunction **copies; /* NULL while counting */
+    int count;
+    int max;
+    int failed;
+} xp3FuncCopy;
+
+static void
+copyExtension(const xp3ExtFunction *func, void *data) {
+    xp3FuncCopy *copy = data;
+    const xp3FuncInfo *info;
+
+    if (copy->copies == NULL) {
+        copy->count++;
+        return;
+    }
+    if (copy->count >= copy->max)
+        return;
+    info = staticExtension(copy->st, func);
+    if (info == NULL) {
+        copy->failed = 1;
+        return;
+    }
+    /* The info is the first field of its xp3ExtFunction */
+    copy->copies[copy->count++] = (const xp3ExtFunction *) info;
+}
+
+/*
+ * Copy every extension function of the static context into the tree,
+ * for an expression that calls fn:function-lookup, whose name and
+ * arity may only be known when it is evaluated (D73). The functions
+ * its static calls use are copied once only, as far as the cache of
+ * staticExtension() reaches.
+ */
+static int
+saveExtensions(xp3Analysis *st, xp3Expr *expr) {
+    xp3FuncCopy copy;
+
+    memset(&copy, 0, sizeof(copy));
+    copy.st = st;
+    xp3StaticContextScanFunctions(st->ctx, copyExtension, &copy);
+    if (copy.count == 0)
+        return(0);
+    if ((size_t) copy.count > SIZE_MAX / sizeof(*copy.copies))
+        return(staticNoMemory(st));
+    copy.copies = xp3AstAlloc(st->ast, (size_t) copy.count *
+                                       sizeof(*copy.copies));
+    if (copy.copies == NULL)
+        return(staticNoMemory(st));
+    copy.max = copy.count;
+    copy.count = 0;
+    xp3StaticContextScanFunctions(st->ctx, copyExtension, &copy);
+    if (copy.failed)
+        return(staticNoMemory(st));
+    expr->extensions = copy.copies;
+    expr->extensionCount = copy.count;
+    return(0);
+}
+
 /* Copy the declared variables in use into the tree. */
 static int
 saveVariables(xp3Analysis *st, xp3Expr *expr) {
@@ -1869,7 +2102,14 @@ xp3CompileLength(const xp3StaticContext *ctx, const xmlChar *expr,
     ret->slotCount = st.slotCount;
     ret->namespaces = st.namespaces;
     ret->decimalFormats = st.decimalFormats;
-    if ((saveVariables(&st, ret) < 0) || (saveBaseUri(&st, ret) < 0)) {
+    if ((saveVariables(&st, ret) < 0) || (saveBaseUri(&st, ret) < 0) ||
+        (st.needsExtensions && (saveExtensions(&st, ret) < 0))) {
+        xmlFree(ret);
+        ret = NULL;
+        goto done;
+    }
+    if (xp3SharedCountInit(&ret->refs) < 0) {
+        staticNoMemory(&st);
         xmlFree(ret);
         ret = NULL;
         goto done;
@@ -1887,6 +2127,8 @@ done:
     xmlFree(st.scope.items);
     xmlHashFree(st.inScope, NULL);
     xmlFree(st.declared.items);
+    xmlFree(st.captures);
+    xmlFree(st.captureMarks);
     if (error != NULL)
         *error = st.err;
     else
@@ -1920,14 +2162,40 @@ xp3Compile(const xp3StaticContext *ctx, const xmlChar *expr,
 }
 
 /**
- * Free a compiled expression. NULL is ignored.
+ * Free a compiled expression. NULL is ignored. Function items that
+ * evaluations made from it keep what they need of it, so sequences
+ * that hold them stay valid until they are freed too.
  *
  * @param expr  the expression
  */
 void
 xp3FreeExpr(xp3Expr *expr) {
+    xp3ExprUnref(expr);
+}
+
+/*
+ * Add a reference to a compiled expression, for a function item that
+ * refers to its tree. Evaluations share the expression as const; the
+ * count is the only part that changes, atomically, so the const is
+ * cast away here.
+ */
+xp3Expr *
+xp3ExprRef(const xp3Expr *expr) {
+    xp3Expr *shared = (xp3Expr *) expr;
+
+    xp3SharedCountIncrement(&shared->refs);
+    return(shared);
+}
+
+/* Release a reference to a compiled expression, freeing it with the
+ * last one. NULL is ignored. */
+void
+xp3ExprUnref(xp3Expr *expr) {
     if (expr == NULL)
         return;
+    if (!xp3SharedCountDecrement(&expr->refs))
+        return;
+    xp3SharedCountFree(&expr->refs);
     freeConstants(expr->constants, expr->constantCount);
     xp3AstFree(expr->ast);
     xmlFree(expr);

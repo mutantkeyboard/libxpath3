@@ -5,7 +5,7 @@
 
 libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https://gitlab.gnome.org/GNOME/libxml2). It evaluates expressions directly on libxml2's tree, so existing libxml2 code can use it without converting documents.
 
-> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, and functions the application registers. Still to come, from XPath 3.0 and 3.1, are maps, arrays, higher-order functions and JSON. [Conformance](#conformance) has the details and the test results.
+> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, functions the application registers, and function items: inline functions, named function references, partial application and dynamic calls. Still to come, from XPath 3.0 and 3.1, are maps, arrays, the higher-order functions of the function library and JSON. [Conformance](#conformance) has the details and the test results.
 
 ## Quick start
 
@@ -203,7 +203,7 @@ The gate is compile-only mode: each expression is compiled with the namespaces a
 
 The known failure, `fn-serialize/serialize-xml-012`, uses the namespace axis without declaring that it needs it. Without the namespace axis, the specification requires the static error XPST0010, which libxpath3 raises; the test expects the error of serializing a namespace node instead. `qt3/known-failures-*.txt` lists it with that explanation.
 
-The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, the logical, comparison and arithmetic operators, ranges, `union`, `intersect`, `except`, `||`, the simple map `!`, arrows to named functions, `cast`, `castable`, `instance of` and `treat`. Function calls apply the function conversion rules. These functions are implemented; any other raises `UNSUPPORTED` when called:
+The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, the logical, comparison and arithmetic operators, ranges, `union`, `intersect`, `except`, `||`, the simple map `!`, arrows, `cast`, `castable`, `instance of` and `treat`, and function items: inline functions, named function references such as `upper-case#1`, partial application such as `substring(?, 2)`, and dynamic calls. Function calls apply the function conversion rules, and a function item passed where a typed function test is expected is coerced to it. A function item in a result can be called from C with `xp3CallFunction()`, also after its expression is freed. These functions are implemented; any other raises `UNSUPPORTED` when called:
 
 | Area | Functions |
 |---|---|
@@ -218,6 +218,7 @@ The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, th
 | Numbers | `abs`, `ceiling`, `floor`, `round`, `round-half-to-even`, and the `math:` functions `pi`, `exp`, `exp10`, `log`, `log10`, `pow`, `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
 | Durations | `years-from-duration`, `months-from-duration`, `days-from-duration`, `hours-from-duration`, `minutes-from-duration`, `seconds-from-duration` |
 | Dates and times | `year-from-dateTime`, `month-from-dateTime`, `day-from-dateTime`, `hours-from-dateTime`, `minutes-from-dateTime`, `seconds-from-dateTime`, `timezone-from-dateTime`, `year-from-date`, `month-from-date`, `day-from-date`, `timezone-from-date`, `hours-from-time`, `minutes-from-time`, `seconds-from-time`, `timezone-from-time`, `dateTime`, `adjust-dateTime-to-timezone`, `adjust-date-to-timezone`, `adjust-time-to-timezone`, `parse-ietf-date`, `current-dateTime`, `current-date`, `current-time`, `implicit-timezone` |
+| Functions | `function-lookup`, `function-name`, `function-arity` (XPath 3.0 and later) |
 | Formatting | `format-integer`, `format-number`, `format-date`, `format-time`, `format-dateTime` (XPath 3.0 and later) |
 
 Where the specifications leave room, or where the behaviour is worth knowing before relying on it:
@@ -240,8 +241,8 @@ Where the specifications leave room, or where the behaviour is worth knowing bef
 | Spec | Passed | Failed | Not judged |
 |---|---|---|---|
 | XPath 2.0 | 15,174 | 4 (all known) | 114 |
-| XPath 3.0 | 17,651 | 7 (all known) | 1,715 |
-| XPath 3.1 | 18,623 | 82 (all known) | 3,326 |
+| XPath 3.0 | 18,765 | 7 (all known) | 601 |
+| XPath 3.1 | 19,838 | 82 (all known) | 2,111 |
 
 The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.0 and 3.1, `fn-resolve-uri/fn-resolve-uri-30` resolves an IRI with characters outside ASCII, which libxml2 doesn't parse (`doc/DESIGN.md` 6.3), and `fn-format-date/format-date-011` expects 30 January 2006 in the fifth week of January, where F&O 3.1, 9.8.4.8 puts each week in the month of its Thursday, which is 2 February, so in the first week of February (`doc/DESIGN.md` 4.2); `qt3/known-failures-*.txt` lists it as a failure of evaluation only (`eval:`), which compile-only mode leaves out. The other 77 failures at 3.1 use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
 

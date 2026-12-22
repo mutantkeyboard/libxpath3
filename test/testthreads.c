@@ -21,7 +21,15 @@
  * in libxml2's ID table of the shared document. A seventh reads
  * documents through fn:doc, from a resolver that each thread sets on
  * its own dynamic context, which serves shared documents and counts
- * its calls in the thread's state. The test checks every result; under
+ * its calls in the thread's state. An eighth makes and calls function
+ * items: closures, partial applications, a recursive function, items
+ * that capture the focus, and extension functions found by
+ * fn:function-lookup in the expression's copy of the registry. A ninth
+ * returns function items, which hold a reference to the shared
+ * expression: the threads keep them while the expression is freed,
+ * then call them through xp3CallFunction and free them, the last
+ * reference to the expression going with one of them, on whichever
+ * thread comes last. The test checks every result; under
  * ThreadSanitizer (the clang:tsan CI job) it also checks that no two
  * threads write the same memory.
  *
@@ -144,6 +152,31 @@ static const xp3DecimalFormatSetting xp3ThreadBrackets[] = {
     { XP3_DECIMAL_FORMAT_MINUS_SIGN, BAD_CAST "[" }
 };
 
+/* Function items made and called: a recursive sum, a partial
+ * application, closures over a path and over $v, references that
+ * capture the focus, and extension functions as items */
+static const char xp3ThreadFuncExpr[] =
+    "let $b := //b, $add := function($x, $y) { $x + $y }, "
+    "$sum := function($f, $n) { if ($n le 0) then 0 "
+    "else $n + $f($f, $n - 1) } "
+    "return ($sum($sum, 10), $add(?, 1)(2), "
+    "(for $i in 1 to 2 return function() { $b[$i] || $v }) ! .(), "
+    "//a ! name#0 ! .(), function-lookup(xs:QName('ex:tag'), 1)('x'), "
+    "function($f as function(xs:string) as item()*) { $f('y') }"
+    "(ex:tag#1), upper-case#1 instance of function(xs:string?) as "
+    "xs:string)";
+
+/* Function items that outlive their expression: a closure, a focus
+ * captured, a partial application over $v and a constructor */
+static const char xp3ThreadKeepExpr[] =
+    "let $c := //c return (function($s) { $s || $c }, c ! name#0, "
+    "concat(?, $v), xs:double#1)";
+
+static const char xp3ThreadKeepExpected[] = "x4.5 c xshared 2";
+
+/* The results of xp3ThreadKeepExpr each thread keeps */
+#define XP3_KEPT 50
+
 /* The URIs the resolver is asked for in each evaluation */
 #define XP3_THREAD_DOC_URIS 3
 
@@ -157,6 +190,8 @@ static xp3Expr *threadQNameExpr;
 static xp3Expr *threadIdExpr;
 static xp3Expr *threadDocExpr;
 static xp3Expr *threadFormatExpr;
+static xp3Expr *threadFuncExpr;
+static xp3Expr *threadKeepExpr;
 static char expected[4096];
 
 /* What one thread evaluates with and finds */
@@ -164,6 +199,7 @@ typedef struct {
     char label[16];             /* the user data of its dynamic context */
     int mismatches;
     int resolverCalls;          /* of the resolver of its context */
+    xp3Sequence *kept[XP3_KEPT]; /* results of threadKeepExpr */
 } xp3ThreadState;
 
 /* The resolver of a thread: the two shared documents, by URIs relative
@@ -257,6 +293,7 @@ evaluateMany(void *arg) {
     xp3ThreadState *state = arg;
     xp3DynamicContext *ctx = newThreadContext();
     char extExpected[128];
+    char funcExpected[256];
     char actual[4096];
     int i;
 
@@ -269,6 +306,9 @@ evaluateMany(void *arg) {
     }
     snprintf(extExpected, sizeof(extExpected),
              "shared:%s:1 shared:%s:2 shared:%s:3 42", state->label,
+             state->label, state->label);
+    snprintf(funcExpected, sizeof(funcExpected),
+             "55 3 twoshared threeshared a a shared:%s:x shared:%s:y true",
              state->label, state->label);
     for (i = 0; i < XP3_EVALUATIONS; i++) {
         xp3Sequence *result = xp3Evaluate(threadExpr, ctx, NULL);
@@ -324,10 +364,75 @@ evaluateMany(void *arg) {
             (strcmp(actual, xp3ThreadFormatExpected) != 0))
             state->mismatches++;
         xp3FreeSequence(result);
+
+        result = xp3Evaluate(threadFuncExpr, ctx, NULL);
+        describe(result, actual, sizeof(actual));
+        if ((result == NULL) || (strcmp(actual, funcExpected) != 0))
+            state->mismatches++;
+        xp3FreeSequence(result);
+
+        if (i < XP3_KEPT) {
+            state->kept[i] = xp3Evaluate(threadKeepExpr, ctx, NULL);
+            if (xp3SequenceLength(state->kept[i]) != 4)
+                state->mismatches++;
+        }
     }
     if (state->resolverCalls != XP3_THREAD_DOC_URIS * XP3_EVALUATIONS)
         state->mismatches++;
     xp3FreeDynamicContext(ctx);
+    return(NULL);
+}
+
+/* Call a kept function item with one string argument, or none if arg
+ * is NULL, and append the result's string value to out */
+static int
+callKept(const xp3Sequence *seq, size_t index, const char *arg, char *out,
+         size_t size) {
+    const xmlChar *text = BAD_CAST arg;
+    xp3Sequence *args[1];
+    xp3Sequence *result;
+    xmlChar *str;
+    size_t used = strlen(out);
+
+    args[0] = NULL;
+    if (arg != NULL) {
+        args[0] = xp3NewStringSequence(&text, 1);
+        if (args[0] == NULL)
+            return(-1);
+    }
+    result = xp3CallFunction(seq, index, NULL, args, (arg != NULL), NULL);
+    xp3FreeSequence(args[0]);
+    str = xp3SequenceStringValue(result, 0);
+    xp3FreeSequence(result);
+    if (str == NULL)
+        return(-1);
+    snprintf(out + used, size - used, "%s%s", (used > 0) ? " " : "",
+             (const char *) str);
+    xmlFree(str);
+    return(0);
+}
+
+/* One thread, after the expression is freed: call the function items
+ * it kept, and free them */
+static void *
+callManyKept(void *arg) {
+    xp3ThreadState *state = arg;
+    char actual[256];
+    int i;
+
+    for (i = 0; i < XP3_KEPT; i++) {
+        const xp3Sequence *seq = state->kept[i];
+
+        actual[0] = 0;
+        if ((callKept(seq, 0, "x", actual, sizeof(actual)) < 0) ||
+            (callKept(seq, 1, NULL, actual, sizeof(actual)) < 0) ||
+            (callKept(seq, 2, "x", actual, sizeof(actual)) < 0) ||
+            (callKept(seq, 3, "2", actual, sizeof(actual)) < 0) ||
+            (strcmp(actual, xp3ThreadKeepExpected) != 0))
+            state->mismatches++;
+        xp3FreeSequence(state->kept[i]);
+        state->kept[i] = NULL;
+    }
     return(NULL);
 }
 
@@ -369,11 +474,14 @@ testSetUp(void) {
     threadIdExpr = xp3Compile(sctx, BAD_CAST xp3ThreadIdExpr, NULL);
     threadDocExpr = xp3Compile(sctx, BAD_CAST xp3ThreadDocExpr, NULL);
     threadFormatExpr = xp3Compile(sctx, BAD_CAST xp3ThreadFormatExpr, NULL);
+    threadFuncExpr = xp3Compile(sctx, BAD_CAST xp3ThreadFuncExpr, NULL);
+    threadKeepExpr = xp3Compile(sctx, BAD_CAST xp3ThreadKeepExpr, NULL);
     xp3FreeStaticContext(sctx);
     xp3TestCheck((threadExpr != NULL) && (threadExtExpr != NULL) &&
                  (threadRegexExpr != NULL) && (threadClockExpr != NULL) &&
                  (threadQNameExpr != NULL) && (threadIdExpr != NULL) &&
-                 (threadDocExpr != NULL) && (threadFormatExpr != NULL),
+                 (threadDocExpr != NULL) && (threadFormatExpr != NULL) &&
+                 (threadFuncExpr != NULL) && (threadKeepExpr != NULL),
                  "expression compiled");
 }
 
@@ -404,19 +512,16 @@ testOneThread(void) {
         xp3TestFail("unexpected result %s", expected);
 }
 
+/* Run func in XP3_THREADS threads, one for each state, and check
+ * their results */
 static void
-testManyThreads(void) {
+runThreads(void *(*func)(void *), xp3ThreadState *states) {
     pthread_t threads[XP3_THREADS];
-    xp3ThreadState states[XP3_THREADS];
     int created = 0;
     int i;
 
     for (i = 0; i < XP3_THREADS; i++) {
-        snprintf(states[i].label, sizeof(states[i].label), "t%d", i);
-        states[i].mismatches = 0;
-        states[i].resolverCalls = 0;
-        if (pthread_create(&threads[i], NULL, evaluateMany,
-                           &states[i]) != 0) {
+        if (pthread_create(&threads[i], NULL, func, &states[i]) != 0) {
             xp3TestFail("thread %d not created", i);
             break;
         }
@@ -427,6 +532,27 @@ testManyThreads(void) {
         if (states[i].mismatches > 0)
             xp3TestFail("thread %d got %d wrong results", i,
                         states[i].mismatches);
+    }
+}
+
+static void
+testManyThreads(void) {
+    xp3ThreadState states[XP3_THREADS];
+    int i;
+    int j;
+
+    memset(states, 0, sizeof(states));
+    for (i = 0; i < XP3_THREADS; i++)
+        snprintf(states[i].label, sizeof(states[i].label), "t%d", i);
+    runThreads(evaluateMany, states);
+
+    /* The function items the threads kept outlive the expression */
+    xp3FreeExpr(threadKeepExpr);
+    threadKeepExpr = NULL;
+    runThreads(callManyKept, states);
+    for (i = 0; i < XP3_THREADS; i++) {
+        for (j = 0; j < XP3_KEPT; j++)
+            xp3FreeSequence(states[i].kept[j]);
     }
 }
 
@@ -449,6 +575,8 @@ main(void) {
     xp3FreeExpr(threadIdExpr);
     xp3FreeExpr(threadDocExpr);
     xp3FreeExpr(threadFormatExpr);
+    xp3FreeExpr(threadFuncExpr);
+    xp3FreeExpr(threadKeepExpr);
     xmlFreeDoc(threadDoc);
     xmlFreeDoc(threadOtherDoc);
     return(xp3TestDone());

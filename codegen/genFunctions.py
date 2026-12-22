@@ -148,6 +148,11 @@ def html_signatures(path):
     for div in re.finditer(r'<div class="proto">(.*?)</div>', text, re.S):
         markup_free = re.sub(r'<[^>]+>', '', div.group(1))
         proto = ' '.join(html.unescape(markup_free).split())
+        # The notation section shows made-up prototypes such as
+        # fn:function-name($parameter-name as parameter-type?), which
+        # would make fn:function-name#1 an XPath 2.0 function.
+        if 'parameter-type' in proto:
+            continue
         parts = re.match(r'([a-z]+:[\w-]+)\s*\((.*)\)\s*as', proto)
         if parts is None:
             continue

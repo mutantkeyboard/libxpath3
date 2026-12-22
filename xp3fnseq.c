@@ -1719,21 +1719,21 @@ nodesDeepEqual(xp3FuncCall *call, xmlNodePtr top1, xmlNodePtr top2,
     }
 }
 
-/* Whether items of a kind are nodes or atomic values, the items that
- * fn:deep-equal compares so far */
+/* Whether items of a kind are maps or arrays, which fn:deep-equal
+ * doesn't compare yet */
 static int
-isNodeOrAtomic(xp3ItemKind kind) {
-    return((kind == XP3_ITEM_NODE) || (kind == XP3_ITEM_ATOMIC));
+isMapOrArray(xp3ItemKind kind) {
+    return((kind == XP3_ITEM_MAP) || (kind == XP3_ITEM_ARRAY));
 }
 
 /**
  * fn:deep-equal#2 and #3 (F&O 3.1, 14.2.3): whether two sequences have
  * the same length and deep-equal items at each position: atomic values
  * that are equal, NaN equal to NaN, and nodes as nodesDeepEqual()
- * compares them. An atomic value is never equal to a node. Function
- * items, maps and arrays come with Part 12; until then comparing one
- * raises UNSUPPORTED, where FOTY0015 or the comparison of maps and
- * arrays belongs.
+ * compares them. An atomic value is never equal to a node. Comparing a
+ * function item with any item is the type error FOTY0015. Maps and
+ * arrays come with Part 12; until then comparing one raises
+ * UNSUPPORTED.
  *
  * @param call   the call
  * @param args   the two sequences (item()*) and the collation
@@ -1767,10 +1767,14 @@ xp3FnDeepEqual(xp3FuncCall *call, xp3Value **args, int count) {
             xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
             return(NULL);
         }
-        if (!isNodeOrAtomic(item1.kind) || !isNodeOrAtomic(item2.kind)) {
-            xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:deep-equal of "
-                         "function items, maps and arrays is not "
-                         "implemented yet");
+        if ((item1.kind == XP3_ITEM_FUNCTION) ||
+            (item2.kind == XP3_ITEM_FUNCTION)) {
+            xp3FuncError(call, XP3_ERR_FOTY0015, "fn:deep-equal can't "
+                         "compare function items");
+            equal = -1;
+        } else if (isMapOrArray(item1.kind) || isMapOrArray(item2.kind)) {
+            xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:deep-equal of maps "
+                         "and arrays is not implemented yet");
             equal = -1;
         } else if (item1.kind != item2.kind) {
             equal = 0;

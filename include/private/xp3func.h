@@ -133,6 +133,9 @@ xp3FuncNeedsNamespaces(const xp3FuncInfo *info);
 int
 xp3FuncNeedsDecimalFormats(const xp3FuncInfo *info);
 
+int
+xp3FuncNeedsExtensions(const xp3FuncInfo *info);
+
 const xp3FuncInfo *
 xp3FuncAt(size_t index);
 
@@ -234,6 +237,14 @@ xp3FuncAtomize(xp3FuncCall *call, xp3Value *value);
 
 const xmlChar *
 xp3FuncString(const xp3Value *value);
+
+const xp3FuncInfo *
+xp3FuncFindExtension(xp3FuncCall *call, const xmlChar *uri,
+                     const xmlChar *localName, int arity);
+
+xp3Value *
+xp3FuncNamedItem(xp3FuncCall *call, const xp3FuncInfo *info, int arity,
+                 int type, xp3Atomic *qname);
 
 /*
  * The compiled regular expressions of an evaluation, in xp3fnregex.c.
@@ -424,6 +435,16 @@ xp3FnMin(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnMax(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnhof.c */
+xp3Value *
+xp3FnFunctionLookup(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFunctionName(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFunctionArity(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnstring.c */
 xp3Value *

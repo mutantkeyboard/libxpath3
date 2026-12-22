@@ -1306,7 +1306,7 @@ static const xp3FuncInfo xp3Functions[] = {
       "function(*)?",
       { XP3_AST_FUNCTION_TEST, 0, XP3_OCC_OPTIONAL },
       xp3FuncParams + 131 },
-    { XP3_FUNC_NS_FN, "function-name", 1, XP3_XPATH_20, XP3_FUNC_HIGHER_ORDER,
+    { XP3_FUNC_NS_FN, "function-name", 1, XP3_XPATH_30, XP3_FUNC_HIGHER_ORDER,
       "fn:function-name($func as function(*)) as xs:QName?",
       { XP3_AST_ATOMIC_TYPE, XP3_TYPE_QNAME, XP3_OCC_OPTIONAL },
       xp3FuncParams + 133 },

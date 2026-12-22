@@ -24,6 +24,7 @@
 #include <libxml/xmlstring.h>
 
 #include "private/xp3double.h"
+#include "private/xp3funcitem.h"
 #include "private/xp3value.h"
 
 /* The empty sequence, shared and never freed */
@@ -422,6 +423,8 @@ xp3Item
 xp3ItemRef(xp3Item item) {
     if (item.kind == XP3_ITEM_ATOMIC)
         xp3AtomicRef(item.u.atomic);
+    else if (item.kind == XP3_ITEM_FUNCTION)
+        xp3FuncItemRef(item.u.function);
     return(item);
 }
 
@@ -434,6 +437,25 @@ void
 xp3ItemUnref(xp3Item item) {
     if (item.kind == XP3_ITEM_ATOMIC)
         xp3AtomicUnref(item.u.atomic);
+    else if (item.kind == XP3_ITEM_FUNCTION)
+        xp3FuncItemUnref(item.u.function);
+}
+
+/**
+ * Release a reference to an item while a function item is freed: a
+ * function item whose last reference goes is added to *pending
+ * instead of being freed (xp3FuncItemDrop()), so that freeing a chain
+ * of function items doesn't recurse.
+ *
+ * @param item     the item
+ * @param pending  the list of function items to free
+ */
+void
+xp3ItemDrop(xp3Item item, xp3FuncItem **pending) {
+    if (item.kind == XP3_ITEM_FUNCTION)
+        xp3FuncItemDrop(item.u.function, pending);
+    else
+        xp3ItemUnref(item);
 }
 
 /*
@@ -529,6 +551,39 @@ xp3ValueRef(xp3Value *value) {
     return(value);
 }
 
+/* Release an item, as xp3ItemDrop() if pending isn't NULL */
+static void
+releaseItem(xp3Item item, xp3FuncItem **pending) {
+    if (pending != NULL)
+        xp3ItemDrop(item, pending);
+    else
+        xp3ItemUnref(item);
+}
+
+/* Release a reference to a sequence, and its items with the last, as
+ * xp3ItemDrop() does if pending isn't NULL */
+static void
+releaseValue(xp3Value *value, xp3FuncItem **pending) {
+    size_t i;
+
+    if ((value == NULL) || (value == &xp3EmptyValue) || (value->refs < 0) ||
+        (--value->refs > 0))
+        return;
+    switch (value->shape) {
+        case XP3_SEQ_SINGLE:
+            releaseItem(value->u.single, pending);
+            break;
+        case XP3_SEQ_ARRAY:
+            for (i = 0; i < value->u.array.count; i++)
+                releaseItem(value->u.array.items[i], pending);
+            xmlFree(value->u.array.items);
+            break;
+        default:
+            break;
+    }
+    xmlFree(value);
+}
+
 /**
  * Release a reference to a sequence, freeing it and releasing its
  * items with the last one. NULL is ignored.
@@ -537,24 +592,21 @@ xp3ValueRef(xp3Value *value) {
  */
 void
 xp3ValueUnref(xp3Value *value) {
-    size_t i;
+    releaseValue(value, NULL);
+}
 
-    if ((value == NULL) || (value == &xp3EmptyValue) || (value->refs < 0) ||
-        (--value->refs > 0))
-        return;
-    switch (value->shape) {
-        case XP3_SEQ_SINGLE:
-            xp3ItemUnref(value->u.single);
-            break;
-        case XP3_SEQ_ARRAY:
-            for (i = 0; i < value->u.array.count; i++)
-                xp3ItemUnref(value->u.array.items[i]);
-            xmlFree(value->u.array.items);
-            break;
-        default:
-            break;
-    }
-    xmlFree(value);
+/**
+ * Release a reference to a sequence while a function item is freed, as
+ * xp3ValueUnref() does, except that the function items whose last
+ * reference goes are added to *pending (xp3ItemDrop()). NULL is
+ * ignored.
+ *
+ * @param value    the sequence
+ * @param pending  the list of function items to free
+ */
+void
+xp3ValueDrop(xp3Value *value, xp3FuncItem **pending) {
+    releaseValue(value, pending);
 }
 
 /**
@@ -1137,6 +1189,38 @@ xp3ValueDetach(xp3Value *value) {
     }
     xp3ValueUnref(value);
     return(copy);
+}
+
+/**
+ * Measure the work of xp3ValueDetach() on a value: the items it looks
+ * at, and the payload bytes (xp3AtomicSize()) of the constant atomic
+ * values it copies. Measuring reads each item once.
+ *
+ * @param value  the value
+ * @param bytes  set to the bytes it copies
+ * @returns the number of items it looks at: 0 for the empty sequence
+ *          and ranges
+ */
+size_t
+xp3ValueDetachWork(const xp3Value *value, size_t *bytes) {
+    size_t i;
+
+    *bytes = 0;
+    switch (value->shape) {
+        case XP3_SEQ_SINGLE:
+            if (isConstantItem(value->u.single))
+                *bytes = xp3AtomicSize(value->u.single.u.atomic, SIZE_MAX);
+            return(1);
+        case XP3_SEQ_ARRAY:
+            for (i = 0; i < value->u.array.count; i++) {
+                if (isConstantItem(value->u.array.items[i]))
+                    *bytes += xp3AtomicSize(value->u.array.items[i].u.atomic,
+                                            SIZE_MAX);
+            }
+            return(value->u.array.count);
+        default:
+            return(0);
+    }
 }
 
 /**

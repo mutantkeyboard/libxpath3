@@ -61,6 +61,7 @@
 #include "private/xp3context.h"
 #include "private/xp3error.h"
 #include "private/xp3eval.h"
+#include "private/xp3funcitem.h"
 #include "private/xp3nodes.h"
 #include "private/xp3static.h"
 #include "private/xp3types.h"
@@ -245,7 +246,20 @@ newDynamicContext(xmlNodePtr contextNode) {
     return(ctx);
 }
 
-/* A result as node numbers and typed atomic values */
+/* A function item as "function:prefix:local#N", or "function:#N"
+ * without a name, as test/testeval.c describes it */
+static int
+describeFunction(const xp3FuncItem *func, char *out, size_t size) {
+    const xmlChar *localName;
+    const xmlChar *prefix;
+
+    if (!xp3FuncItemName(func, NULL, &localName, &prefix))
+        return(snprintf(out, size, " function:#%d", func->arity));
+    return(snprintf(out, size, " function:%s:%s#%d", (const char *) prefix,
+                    (const char *) localName, func->arity));
+}
+
+/* A result as node numbers, typed atomic values and function items */
 static void
 describe(const xp3Sequence *seq, char *out, size_t size) {
     size_t used = 0;
@@ -259,6 +273,15 @@ describe(const xp3Sequence *seq, char *out, size_t size) {
         if (node != NULL) {
             written = snprintf(out + used, size - used, " #%ld",
                                (long) (intptr_t) node->_private);
+        } else if (xp3SequenceItemKind(seq, i) == XP3_ITEM_FUNCTION) {
+            xp3Item item;
+
+            written = -1;
+            if (xp3ValueItemAt(seq, i, &item) > 0) {
+                written = describeFunction(item.u.function, out + used,
+                                           size - used);
+                xp3ItemUnref(item);
+            }
         } else {
             xmlChar *str = xp3SequenceStringValue(seq, i);
             xp3Item item;
