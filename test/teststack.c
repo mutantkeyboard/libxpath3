@@ -79,6 +79,11 @@
 #define XP3_STACK_SIZE (8 * 1024 * 1024)
 #define XP3_PAINT_SIZE (6 * 1024 * 1024)
 #define XP3_PAINT_BYTE 0xA5
+/*
+ * paintStack() and runWork() must have frames of their own: inlined
+ * into runResult(), the painted buffer and the work would share one
+ * frame, and the work would run above the paint instead of in it.
+ */
 #if defined(_MSC_VER)
   #define XP3_TEST_NOINLINE __declspec(noinline)
 #elif defined(__GNUC__)
@@ -795,6 +800,13 @@ testChains(void) {
 
 int
 main(void) {
+    /*
+     * Write each line at once. When stdout is a pipe, as under meson
+     * test, ctest and CI, the C library buffers it in blocks, and on
+     * Windows a stack overflow ends the process without flushing them:
+     * the log then stops several tests before the one that crashed,
+     * and doesn't say which one it was.
+     */
     setvbuf(stdout, NULL, _IONBF, 0);
     xmlInitParser();
 
