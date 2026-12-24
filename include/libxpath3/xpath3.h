@@ -208,10 +208,13 @@ typedef struct _xp3FunctionCall xp3FunctionCall;
  * the xp3New*Sequence() functions return NULL.
  *
  * A compiled expression can be evaluated by several threads at once,
- * so the implementation may run concurrently; it may evaluate other
- * expressions, but not with the dynamic context of the call.
+ * so the implementation may run concurrently. It calls a function item
+ * it was given with xp3FunctionCallItem(), within the evaluation of
+ * the call and its limits. It may evaluate other expressions, but not
+ * with the dynamic context of the call.
  *
- * @param call      the call, for errors and the evaluation's user data
+ * @param call      the call, for errors, the evaluation's user data and
+ *                  calling function items
  * @param args      the arguments, converted to the declared parameter
  *                  types by the function conversion rules (XPath 3.1,
  *                  3.1.5.2); borrowed, valid during the call
@@ -397,6 +400,12 @@ XP3PUBFUN void
 						 const xmlChar *message);
 XP3PUBFUN void *
 		    xp3FunctionUserData		(xp3FunctionCall *call);
+XP3PUBFUN xp3Sequence *
+		    xp3FunctionCallItem		(xp3FunctionCall *call,
+						 const xp3Sequence *seq,
+						 size_t index,
+						 xp3Sequence **args,
+						 size_t count);
 
 /*
  * Compiling

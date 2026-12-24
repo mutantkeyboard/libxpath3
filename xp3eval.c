@@ -5275,6 +5275,129 @@ xp3FuncNamedItem(xp3FuncCall *call, const xp3FuncInfo *info, int arity,
     return(evalSingle(call->ev, xp3ItemFromFunction(func)));
 }
 
+/**
+ * Get the function item of a function argument of a higher-order
+ * function and check its arity, before the first call, so that a
+ * function of the wrong arity is an error also for empty input. The
+ * table types such a parameter function(*) (doc/DESIGN.md 6.3); the
+ * implementation checks the rest of its typed test: the item's own
+ * parameter types are converted by each call, and the result by
+ * xp3FuncConvertResult() (D80).
+ *
+ * @param call      the call
+ * @param value     the argument, one item of function(*)
+ * @param index     its position, from 1, for messages
+ * @param arity     the number of arguments the item must take
+ * @param expected  the typed function test, for messages, such as
+ *                  "function(item()) as xs:boolean"
+ * @returns the item, borrowed from value, or NULL after recording
+ *          XPTY0004, or UNSUPPORTED for a map or an array
+ */
+xp3FuncItem *
+xp3FuncFunctionArg(xp3FuncCall *call, const xp3Value *value, int index,
+                   int arity, const char *expected) {
+    char name[XP3_NAME_BUF];
+    xp3Item item;
+
+    if (xp3ValueItemAt(value, 0, &item) <= 0) {
+        evalNoMemory(call->ev);
+        return(NULL);
+    }
+    /* The argument holds the item */
+    xp3ItemUnref(item);
+    if (item.kind != XP3_ITEM_FUNCTION) {
+        evalError(call->ev, XP3_ERR_UNSUPPORTED, call->node, "maps and "
+                  "arrays as functions are not implemented yet");
+        return(NULL);
+    }
+    if (item.u.function->arity != arity) {
+        evalError(call->ev, XP3_ERR_XPTY0004, call->node, "argument %d of "
+                  "%s is a function of arity %d, where %s is expected",
+                  index, callName(call, name, sizeof(name)),
+                  item.u.function->arity, expected);
+        return(NULL);
+    }
+    return(item.u.function);
+}
+
+/* Call a function item from a call of a built-in or extension
+ * function, with extra levels of the depth besides that of
+ * callItem(), see xp3FuncCallItem() */
+static xp3Value *
+callItemFrom(xp3FuncCall *call, xp3FuncItem *func, xp3Value **args,
+             int count, unsigned int extra) {
+    xp3Eval *ev = call->ev;
+    xp3Value *result;
+
+    if (count != func->arity) {
+        releaseArgs(args, count);
+        evalError(ev, XP3_ERR_XPTY0004, call->node, "a function of arity "
+                  "%d is called with %d arguments", func->arity, count);
+        return(NULL);
+    }
+    if (evalCount(ev, call->node) < 0) {
+        releaseArgs(args, count);
+        return(NULL);
+    }
+    if ((extra > 0) && (enterCall(ev, call->node) < 0)) {
+        releaseArgs(args, count);
+        return(NULL);
+    }
+    result = callItem(ev, func, args, call->node);
+    if (extra > 0)
+        ev->depth--;
+    return(result);
+}
+
+/**
+ * Call a function item from the implementation of a higher-order
+ * function, as a dynamic call would (XPath 3.1, 3.1.5.1): the
+ * arguments are converted to the item's parameter types and its value
+ * to its result type. The call counts a step and two levels of the
+ * depth, that of callItem() and one for the frames of the higher-order
+ * function, which are part of each level of a recursion through it:
+ * with the level of the call of the higher-order function, each call
+ * of the item takes three (D75, doc/DESIGN.md 7.3). Calls of other
+ * expressions' items go through callInContext() as anywhere else.
+ *
+ * @param call   the call of the higher-order function
+ * @param func   the item, which the caller keeps alive
+ * @param args   the arguments, whose references are taken over; the
+ *               array stays the caller's
+ * @param count  their number, func->arity
+ * @returns the value, or NULL after recording an error
+ */
+xp3Value *
+xp3FuncCallItem(xp3FuncCall *call, xp3FuncItem *func, xp3Value **args,
+                int count) {
+    return(callItemFrom(call, func, args, count, 1));
+}
+
+/**
+ * Convert the value of a call of a function item to the result type of
+ * the typed function test its higher-order function expects, by the
+ * function conversion rules (XPath 3.1, 3.1.5.2), as wrapping the item
+ * in a coerced function would (D74, D80): an xs:untypedAtomic is cast,
+ * so an untyped 'true' is an xs:boolean, and a value of another type
+ * or length is XPTY0004, which names the item.
+ *
+ * @param call   the call of the higher-order function
+ * @param func   the item called
+ * @param value  the value, whose reference is taken over
+ * @param type   the expected type
+ * @returns the converted value, or NULL after recording an error
+ */
+xp3Value *
+xp3FuncConvertResult(xp3FuncCall *call, const xp3FuncItem *func,
+                     xp3Value *value, const xp3FuncType *type) {
+    xp3FuncCall result;
+
+    result.ev = call->ev;
+    result.node = call->node;
+    result.func = func;
+    return(convertArgument(&result, value, type, 0, call->node));
+}
+
 /*
  * The call interface of extension functions (xpath3.h)
  */
@@ -6346,6 +6469,14 @@ xp3SequenceFunctionName(const xp3Sequence *seq, size_t index,
  * bound to a sequence of items, may hold the same items as that
  * sequence.
  *
+ * This starts a new evaluation, with the limits of ctx counted from
+ * zero. The implementation of an extension function calls the items
+ * it is given with xp3FunctionCallItem() instead, so that the calls
+ * count against the limits of the evaluation that called it, its
+ * depth limit included: through this function, recursion from an
+ * extension function into an item that calls it again is bounded by
+ * nothing but the stack.
+ *
  * @param seq    the sequence
  * @param index  the 0-based position of the function item
  * @param ctx    the dynamic context of the call, or NULL for none
@@ -6383,6 +6514,10 @@ xp3CallFunction(const xp3Sequence *seq, size_t index,
         evalError(&ev, XP3_ERR_XPTY0004, NULL, "a function of arity %d is "
                   "called with %lu argument%s", func->arity,
                   (unsigned long) count, (count == 1) ? "" : "s");
+        goto done;
+    }
+    if ((count > 0) && (args == NULL)) {
+        evalError(&ev, XP3_ERR_XPTY0004, NULL, "the arguments are NULL");
         goto done;
     }
     for (i = 0; i < count; i++) {
@@ -6428,5 +6563,102 @@ done:
     } else {
         xp3ErrorFree(ev.err);
     }
+    return(result);
+}
+
+/**
+ * Call a function item from the implementation of an extension
+ * function, as a dynamic function call in the expression would (XPath
+ * 3.1, 3.1.5.1): the arguments are converted to the function's
+ * parameter types by the function conversion rules (3.1.5.2), and the
+ * result to its result type.
+ *
+ * The call runs within the evaluation that called the extension
+ * function, unlike xp3CallFunction(), which starts a new one. Its
+ * steps and levels of nesting count against the limits of that
+ * evaluation, so recursion through the extension function stops with
+ * XPDY0130 at the evaluation's depth limit instead of overflowing the
+ * stack, and its trace function, document resolver and user data are
+ * those of the evaluation. What the item captured stays with it, as
+ * for xp3CallFunction(). An error is recorded on the call, as by
+ * xp3FunctionError(): the implementation then returns NULL, and only
+ * the first error counts. After an error, further calls return NULL
+ * at once.
+ *
+ * Call it only during the call, from the thread that made it. The
+ * arguments may be those the implementation was given, or sequences
+ * made with the xp3New*Sequence() functions; they are borrowed. The
+ * result may share values with the expression, as the arguments do:
+ * return it, or keep it beyond the call with xp3SequenceRef().
+ *
+ * @param call   the call of the extension function
+ * @param seq    the sequence that holds the function item, such as an
+ *               argument
+ * @param index  the 0-based position of the function item
+ * @param args   the arguments, count sequences; NULL if count is 0
+ * @param count  the number of arguments
+ * @returns the result, to be freed with xp3FreeSequence(), or NULL
+ *          after recording the error: XPTY0004 if the item is not a
+ *          function item or count is not its arity, any error of the
+ *          conversion or of the call, XPDY0130 past a limit of the
+ *          evaluation, or NO_MEMORY
+ */
+xp3Sequence *
+xp3FunctionCallItem(xp3FunctionCall *call, const xp3Sequence *seq,
+                    size_t index, xp3Sequence **args, size_t count) {
+    xp3Value *fixed[XP3_CALL_ARGS];
+    xp3Value **values;
+    xp3FuncCall *base;
+    xp3FuncItem *func;
+    xp3Value *result;
+    xp3Eval *ev;
+    size_t i;
+
+    if (call == NULL)
+        return(NULL);
+    base = &call->base;
+    ev = base->ev;
+    if (ev->err != NULL)
+        return(NULL);
+    func = sequenceFunction(seq, index);
+    if (func == NULL) {
+        evalError(ev, XP3_ERR_XPTY0004, base->node, "the item to call is "
+                  "not a function item");
+        return(NULL);
+    }
+    if (count != (size_t) func->arity) {
+        evalError(ev, XP3_ERR_XPTY0004, base->node, "a function of arity "
+                  "%d is called with %lu arguments", func->arity,
+                  (unsigned long) count);
+        return(NULL);
+    }
+    if ((count > 0) && (args == NULL)) {
+        evalError(ev, XP3_ERR_XPTY0004, base->node, "the arguments are "
+                  "NULL");
+        return(NULL);
+    }
+    for (i = 0; i < count; i++) {
+        if (args[i] == NULL) {
+            evalError(ev, XP3_ERR_XPTY0004, base->node, "argument %lu is "
+                      "NULL", (unsigned long) i + 1);
+            return(NULL);
+        }
+    }
+    values = valueArray(ev, func->arity, fixed);
+    if (values == NULL)
+        return(NULL);
+    /* The arguments hold constants of the expression evaluated, if
+     * any; callInContext() copies them for an item of another one */
+    for (i = 0; i < count; i++)
+        values[i] = xp3ValueRef(args[i]);
+    /* The extra level is for the frames of the static call, of
+     * callExtension() and of the implementation, which are part of
+     * each level of a recursion through the extension. It is counted
+     * here, not for every call of an extension function, so that one
+     * at the deepest node of a tree that compiles doesn't reach the
+     * limit (D75). */
+    result = callItemFrom(base, func, values, func->arity, 1);
+    if (values != fixed)
+        xmlFree(values);
     return(result);
 }

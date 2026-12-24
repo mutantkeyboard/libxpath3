@@ -1964,11 +1964,241 @@ static const xp3EvalCase xp3Cases[] = {
     { "let $f := function-lookup(xs:QName('fn:position'), 0) "
       "return x ! $f()", "integer:1 integer:1" },
 
+    /* fn:for-each (F&O 3.1, 16.2.1): one call per item, in order */
+    { "for-each(1 to 3, function($x) { $x * 2 })",
+      "integer:2 integer:4 integer:6" },
+    { "for-each(1 to 3, function($x) { 1 to $x })",
+      "integer:1 integer:1 integer:2 integer:1 integer:2 integer:3" },
+    { "for-each(('a', 'b'), upper-case#1), for-each(x, name#1)",
+      "string:A string:B string:x string:x" },
+    { "for-each#2", "function:fn:for-each#2" },
+    { "for-each#2((1, -2), abs#1), (1, 2) => for-each(function($x) "
+      "{ -$x })", "integer:1 integer:2 integer:-1 integer:-2" },
+    { "for-each((1, 2), substring('abc', ?, 1))", "string:a string:b" },
+    { "for-each((), function($x) { error() })", "" },
+    /* The item's own parameter and result types are converted */
+    { "for-each(xs:untypedAtomic('5'), function($x as xs:integer) "
+      "{ $x * 2 })", "integer:10" },
+    { "for-each(5, function($x as xs:double) { $x instance of "
+      "xs:double })", "boolean:true" },
+    { "for-each((1, 'a'), function($x as xs:integer) { $x })",
+      "error:XPTY0004" },
+    { "for-each('a', abs#1)", "error:XPTY0004" },
+    { "for-each(1 to 3, function($x) as xs:string { $x })",
+      "error:XPTY0004" },
+    /* The arity is checked before any call, also for empty input */
+    { "for-each(1, function() { 1 })", "error:XPTY0004" },
+    { "for-each((), function() { 1 })", "error:XPTY0004" },
+    { "for-each(1 to 2, (upper-case#1, lower-case#1))", "error:XPTY0004" },
+    { "for-each((), ())", "error:XPTY0004" },
+    { "for-each(1, 1)", "error:XPTY0004" },
+    /* Eager: every call is made, and errors come in input order */
+    { "for-each((1, 0), function($x) { 1 idiv $x })[1]",
+      "error:FOAR0001" },
+    { "for-each((0, 'a'), function($x) { 1 idiv $x })", "error:FOAR0001" },
+    { "for-each(('a', 0), function($x) { 1 idiv $x })", "error:XPTY0004" },
+
+    /* fn:filter (16.2.2): the result converted to one xs:boolean */
+    { "filter(1 to 10, function($x) { $x mod 3 = 0 })",
+      "integer:3 integer:6 integer:9" },
+    { "filter(x, function($x) { $x/@id = 'x2' })", "e:x#x2" },
+    { "filter(('a', 'b'), function($s as xs:string) as xs:boolean "
+      "{ $s = 'b' })", "string:b" },
+    { "filter(1 to 3, function($x) { xs:untypedAtomic('true') })",
+      "integer:1 integer:2 integer:3" },
+    { "filter(1 to 3, function($x) { xs:untypedAtomic('0') })", "" },
+    { "filter(1 to 3, function($x) { xs:untypedAtomic('yes') })",
+      "error:FORG0001" },
+    { "filter(1 to 3, function($x) { 'true' })", "error:XPTY0004" },
+    { "filter(1 to 3, function($x) { 1 })", "error:XPTY0004" },
+    { "filter(1 to 3, function($x) { () })", "error:XPTY0004" },
+    { "filter(1 to 3, function($x) { (true(), true()) })",
+      "error:XPTY0004" },
+    { "filter(1 to 5, function($x) { if ($x = 3) then 'x' else true() })",
+      "error:XPTY0004" },
+    { "filter('a', upper-case#1)", "error:XPTY0004" },
+    { "filter(1, function($x) { upper-case#1 })", "error:FOTY0013" },
+    { "filter(1 to 3, function($x as xs:string) { true() })",
+      "error:XPTY0004" },
+    { "filter((), function($x) { 'true' })", "" },
+    { "filter((), function($a, $b) { true() })", "error:XPTY0004" },
+    { "filter((1, 0), function($x) { 1 idiv $x = 1 })[1]",
+      "error:FOAR0001" },
+
+    /* fn:fold-left and fn:fold-right (16.2.3, 16.2.4) */
+    { "fold-left((1, 2, 3), 0, function($a, $b) { ($a, $b) })",
+      "integer:0 integer:1 integer:2 integer:3" },
+    { "fold-right((1, 2, 3), 0, function($a, $b) { ($a, $b) })",
+      "integer:1 integer:2 integer:3 integer:0" },
+    { "fold-left(('a', 'b', 'c'), '', function($acc, $s) { $acc || $s }), "
+      "fold-right(('a', 'b', 'c'), '', function($s, $acc) "
+      "{ $acc || $s })", "string:abc string:cba" },
+    { "fold-left(1 to 5, (), function($acc, $x) { ($x, $acc) })",
+      "integer:5 integer:4 integer:3 integer:2 integer:1" },
+    { "fold-left((1, 2), 0, function($a as xs:integer, $b as xs:integer) "
+      "as xs:integer { $a + $b })", "integer:3" },
+    { "fold-left((), 'z', function($a, $b) { error() }), "
+      "fold-right((), 'z', function($a, $b) { error() })",
+      "string:z string:z" },
+    { "fold-left((), 0, function($a) { 0 })", "error:XPTY0004" },
+    { "fold-right((), 0, function($a) { 0 })", "error:XPTY0004" },
+    { "fold-left(1 to 3, 0, function($a, $b, $c) { 0 })",
+      "error:XPTY0004" },
+    { "fold-left((), 0, 1)", "error:XPTY0004" },
+    { "fold-left((1, 2), 0, function($a as xs:string, $b) { 1 })",
+      "error:XPTY0004" },
+    { "fold-right((1, 2), 0, function($a, $b as xs:string) { 1 })",
+      "error:XPTY0004" },
+    /* Loops, not recursion: far deeper than the depth limit */
+    { "fold-left(1 to 1000000, 0, function($a, $b) { $a + 1 }), "
+      "fold-right(1 to 1000000, 0, function($a, $b) { $b + 1 })",
+      "integer:1000000 integer:1000000" },
+    /* Errors in the order of the calls: from the end for fold-right */
+    { "fold-left((0, 'a'), 0, function($acc, $x) { $acc + 1 idiv $x })",
+      "error:FOAR0001" },
+    { "fold-right((0, 'a'), 0, function($x, $acc) { 1 idiv $x + $acc })",
+      "error:XPTY0004" },
+    { "fold-right((1, 0), 0, function($x, $acc) { 1 idiv $x })",
+      "error:FOAR0001" },
+
+    /* fn:for-each-pair (16.2.5): up to the shorter sequence */
+    { "for-each-pair((1, 2, 3), (4, 5), function($a, $b) { $a + $b })",
+      "integer:5 integer:7" },
+    { "for-each-pair((1, 2), (4, 5, 6), function($a, $b) { $a * $b })",
+      "integer:4 integer:10" },
+    { "for-each-pair(('a', 'b'), ('x', 'y'), concat#2)",
+      "string:ax string:by" },
+    { "for-each-pair(1 to 2, 1 to 2, function($a, $b) { ($a, $b) })",
+      "integer:1 integer:1 integer:2 integer:2" },
+    { "for-each-pair((1, 2), (), function($a, $b) { error() })", "" },
+    { "for-each-pair((), (), function($a) { 1 })", "error:XPTY0004" },
+    { "for-each-pair((), 1, ())", "error:XPTY0004" },
+    { "for-each-pair((1, 2), (3, 'a'), function($a, $b) { $a + $b })",
+      "error:XPTY0004" },
+    { "for-each-pair((1, 0), (1, 1), function($a, $b) { $b idiv $a })[1]",
+      "error:FOAR0001" },
+
+    /* fn:sort (16.2.6), the examples of the spec, and stability */
+    { "sort((1, 4, 6, 5, 3))",
+      "integer:1 integer:3 integer:4 integer:5 integer:6" },
+    { "sort((1, -2, 5, 10, -10, 10, 8), (), abs#1)",
+      "integer:1 integer:-2 integer:5 integer:8 integer:10 integer:-10 "
+      "integer:10" },
+    { "sort(1 to 5, (), function($x) { $x mod 2 })",
+      "integer:2 integer:4 integer:1 integer:3 integer:5" },
+    { "sort((-0e0, 0e0, 0)), sort((0, -0e0, 0e0))",
+      "double:-0 double:0 integer:0 integer:0 double:-0 double:0" },
+    { "sort(()), sort((), (), function($x) { error() })", "" },
+    { "sort(reverse(1 to 4)), sort(1 to 3)",
+      "integer:1 integer:2 integer:3 integer:4 integer:1 integer:2 "
+      "integer:3" },
+    { "sort((3, 1, 2), (), function($x) { -$x })",
+      "integer:3 integer:2 integer:1" },
+    { "sort((1, 3, 2), (), function($x) as xs:string { string($x) }), "
+      "sort((10, 9), (), string#1)",
+      "integer:1 integer:2 integer:3 integer:10 integer:9" },
+    { "sort((1, 3, 2), (), function($x as xs:string) { $x })",
+      "error:XPTY0004" },
+    /* Nodes, by their typed values or a key */
+    { "sort(//x)", "e:x#x3 e:x#x1 e:x#x2" },
+    { "sort(//x, (), function($e) { -number(substring($e/@id, 2)) })",
+      "e:x#x3 e:x#x2 e:x#x1" },
+    /* NaN first, the empty key before it */
+    { "sort((1, xs:double('NaN'), 0))",
+      "double:NaN integer:0 integer:1" },
+    { "sort((xs:double('NaN'), 1, xs:float('NaN'), 0, "
+      "xs:double('NaN')))",
+      "double:NaN float:NaN double:NaN integer:0 integer:1" },
+    { "sort(('a', xs:double('NaN'))), sort((xs:double('NaN'), 'a'))",
+      "double:NaN string:a double:NaN string:a" },
+    { "sort((1, 2), (), function($x) { if ($x = 1) then "
+      "xs:double('NaN') else () })", "integer:2 integer:1" },
+    { "sort((1, 2), (), function($x) { if ($x = 1) then () else "
+      "xs:double('NaN') })", "integer:1 integer:2" },
+    { "sort((1, 2, 3), (), function($x) { if ($x = 2) then () else if "
+      "($x = 3) then xs:double('NaN') else 0 })",
+      "integer:2 integer:3 integer:1" },
+    { "sort(('a', 'b', 'c'), (), function($x) { if ($x = 'c') then "
+      "xs:double('NaN') else $x })", "string:c string:a string:b" },
+    /* Composite keys: position by position, a prefix first */
+    { "sort(('a', 'b'), (), function($x) { if ($x = 'a') then (1, 2) "
+      "else 1 })", "string:b string:a" },
+    { "sort(('a', 'b', 'c'), (), function($x) { if ($x = 'a') then "
+      "(1, 2) else if ($x = 'b') then (1, 1) else 1 })",
+      "string:c string:b string:a" },
+    { "sort((1, 2), (), function($x) { if ($x = 1) then "
+      "(1, xs:double('NaN')) else (1, ()) })", "integer:2 integer:1" },
+    { "sort(('a', 'b'), (), function($x) { if ($x = 'a') then (1, 'x') "
+      "else (2, 2) })", "string:a string:b" },
+    { "sort((2, 1), (), function($x) { ($x, 'a') }), "
+      "sort(1, (), function($x) { (1, 'a') })",
+      "integer:1 integer:2 integer:1" },
+    { "sort(('a', 'b'), (), function($x) { if ($x = 'a') then (1, 'x') "
+      "else (1, 2) })", "error:XPTY0004" },
+    /* Strings, URIs and untyped values under the collation; untyped
+     * values against numbers can't be compared */
+    { "sort((xs:untypedAtomic('b'), 'a', xs:anyURI('c'), "
+      "xs:untypedAtomic('A')))",
+      "untypedAtomic:A string:a untypedAtomic:b anyURI:c" },
+    { "sort((xs:untypedAtomic('10'), '9')), "
+      "sort((xs:untypedAtomic('2'), xs:untypedAtomic('10')))",
+      "untypedAtomic:10 string:9 untypedAtomic:10 untypedAtomic:2" },
+    { "sort((xs:untypedAtomic('10'), 9))", "error:XPTY0004" },
+    { "sort((1, xs:untypedAtomic('2')))", "error:XPTY0004" },
+    { "sort((1, 'a'))", "error:XPTY0004" },
+    { "sort(('b', 'A', 'a', 'B'), " HTML_ASCII ")",
+      "string:A string:a string:b string:B" },
+    { "sort(('b', 'A', 'a'), ()), sort(('b', 'A', 'a'), "
+      "'http://www.w3.org/2005/xpath-functions/collation/codepoint')",
+      "string:A string:a string:b string:A string:a string:b" },
+    /* Types without order raise XPTY0004 when two keys meet, also when
+     * they are equal, and nothing for one item */
+    { "sort((xs:duration('P1Y'), xs:duration('P12M')))",
+      "error:XPTY0004" },
+    { "sort((xs:yearMonthDuration('P13M'), xs:yearMonthDuration('P1Y')))",
+      "yearMonthDuration:P1Y yearMonthDuration:P1Y1M" },
+    { "sort((xs:dayTimeDuration('PT1H'), xs:yearMonthDuration('P1M')))",
+      "error:XPTY0004" },
+    { "sort((xs:duration('P1Y'), 1))", "error:XPTY0004" },
+    { "sort((xs:QName('a'), xs:QName('a')))", "error:XPTY0004" },
+    { "sort((xs:gYear('2001'), xs:gYear('2000')))", "error:XPTY0004" },
+    { "sort((xs:date('2000-01-01'), xs:dateTime('2000-01-01T00:00:00')))",
+      "error:XPTY0004" },
+    { "sort(xs:duration('P1Y')), sort(xs:QName('a'))",
+      "duration:P1Y QName:a" },
+    { "sort(('a', 'b'), (), function($x) { if ($x = 'a') then "
+      "(1, xs:QName('q')) else (2, xs:QName('q')) })",
+      "string:a string:b" },
+    { "sort(('a', 'b'), (), function($x) { (1, xs:QName('q')) })",
+      "error:XPTY0004" },
+    { "sort((true(), false(), true()))",
+      "boolean:false boolean:true boolean:true" },
+    { "sort((xs:hexBinary('0F'), xs:hexBinary('0A')))",
+      "hexBinary:0A hexBinary:0F" },
+    /* Mixed decimals and doubles don't compare transitively: any order
+     * will do, but every item is there */
+    { "count(sort((1, 1e0, 1.0000000000000000000000001, xs:float(1), 2, "
+      "0.5e0, 1.0000000000000000000000001, 1e0)))", "integer:8" },
+    /* The spec over Saxon: an unknown collation is FOCH0002, also for
+     * empty input, and a function as a key FOTY0013 */
+    { "sort((1, 2), 'http://unknown/collation')", "error:FOCH0002" },
+    { "sort((), 'http://unknown/collation', function($x) { $x })",
+      "error:FOCH0002" },
+    { "sort((1, 2), (), function($x) { upper-case#1 })",
+      "error:FOTY0013" },
+    { "sort(upper-case#1)", "error:FOTY0013" },
+    /* The key function: its arity first, then called once per item,
+     * also for a single item */
+    { "sort((), (), function($x, $y) { 1 })", "error:XPTY0004" },
+    { "sort((), (), 1)", "error:XPTY0004" },
+    { "sort(1 to 3, (), ())", "error:XPTY0004" },
+    { "sort(1, (), function($x) { error() })", "error:FOER0000" },
+    { "sort(('b', 'a'), 5)", "error:XPTY0004" },
+
     /* Not implemented yet */
     { "analyze-string('a', 'b')", "error:UNSUPPORTED" },
     { "'a' => analyze-string('b')", "error:UNSUPPORTED" },
-    { "for-each#2", "function:fn:for-each#2" },
-    { "for-each#2((1, 2), abs#1)", "error:UNSUPPORTED" },
+    { "apply(concat#2, ['a', 'b'])", "error:UNSUPPORTED" },
     { "map { 1: 2 }", "error:UNSUPPORTED" },
     { "(1)?*", "error:UNSUPPORTED" },
 };
@@ -3891,6 +4121,29 @@ testBaseUriSteps(void) {
 }
 
 /*
+ * fn:sort counts a step per position of two keys it compares, so keys
+ * that are long ranges, which their conversion reads for next to
+ * nothing, are bounded by the step limit too, as in fn:deep-equal
+ */
+static void
+testSortKeySteps(void) {
+    xp3DynamicContext *ctx = xp3NewDynamicContext();
+
+    if (ctx == NULL) {
+        check(0, "sort step test set up");
+        return;
+    }
+    checkEval(NULL, ctx, "count(sort(1 to 100, (), "
+              "function($x) { 1 to 1000 }))", "integer:100");
+    xp3SetMaxSteps(ctx, 100000);
+    checkEval(NULL, ctx, "count(sort(1 to 10, (), "
+              "function($x) { 1 to 1000 }))", "integer:10");
+    checkEval(NULL, ctx, "count(sort(1 to 100, (), "
+              "function($x) { 1 to 100000 }))", "error:XPDY0130");
+    xp3FreeDynamicContext(ctx);
+}
+
+/*
  * fn:error: the code with its namespace, and the description as the
  * message
  */
@@ -4966,6 +5219,56 @@ testDateTimeContext(void) {
  * needs one stays for the evaluation, while values with timezones,
  * casts and adding a duration to a date fold
  */
+/* fn:sort compares dates and times without a timezone in the implicit
+ * timezone of the evaluation; equal ones keep their order */
+static const xp3EvalCase xp3SortTimezoneCases[] = {
+    /* At +01:00, 01:00:00 is 00:00:00Z */
+    { "sort((xs:dateTime('2000-01-01T01:00:00'), "
+      "xs:dateTime('2000-01-01T00:00:00Z')))",
+      "dateTime:2000-01-01T01:00:00 dateTime:2000-01-01T00:00:00Z" },
+    { "sort((xs:dateTime('2000-01-01T00:00:00Z'), "
+      "xs:dateTime('2000-01-01T01:00:00')))",
+      "dateTime:2000-01-01T00:00:00Z dateTime:2000-01-01T01:00:00" },
+    { "sort((xs:dateTime('2000-01-01T00:30:00Z'), "
+      "xs:dateTime('2000-01-01T00:00:00')))",
+      "dateTime:2000-01-01T00:00:00 dateTime:2000-01-01T00:30:00Z" },
+    { "sort((xs:date('2000-01-02'), xs:date('2000-01-01Z'), "
+      "xs:date('2000-01-01+05:00')))",
+      "date:2000-01-01+05:00 date:2000-01-01Z date:2000-01-02" },
+    { "sort((xs:time('23:00:00'), xs:time('00:30:00+01:00')))",
+      "time:00:30:00+01:00 time:23:00:00" }
+};
+
+static void
+testSortTimezones(void) {
+    xp3DynamicContext *ctx = xp3NewDynamicContext();
+    xp3StaticContext *plain = xp3NewStaticContext();
+    size_t i;
+
+    if ((ctx == NULL) || (plain == NULL) ||
+        (xp3SetImplicitTimezone(ctx, 60) < 0)) {
+        check(0, "sort timezone test set up");
+        goto done;
+    }
+    plain->noOptimize = 1;
+    for (i = 0; i < sizeof(xp3SortTimezoneCases) /
+                    sizeof(xp3SortTimezoneCases[0]); i++) {
+        checkEval(NULL, ctx, xp3SortTimezoneCases[i].expr,
+                  xp3SortTimezoneCases[i].expected);
+        checkEval(plain, ctx, xp3SortTimezoneCases[i].expr,
+                  xp3SortTimezoneCases[i].expected);
+    }
+    /* At -05:00, 00:30:00 is 05:30:00Z */
+    xp3SetImplicitTimezone(ctx, -300);
+    checkEval(NULL, ctx, "sort((xs:dateTime('2000-01-01T00:30:00'), "
+              "xs:dateTime('2000-01-01T00:00:00Z')))",
+              "dateTime:2000-01-01T00:00:00Z dateTime:2000-01-01T00:30:00");
+
+done:
+    xp3FreeStaticContext(plain);
+    xp3FreeDynamicContext(ctx);
+}
+
 static void
 testDateTimeFolding(void) {
     xp3DynamicContext *ctx = xp3NewDynamicContext();
@@ -6725,6 +7028,24 @@ static const char *const xp3AllocFunctionItemsExpected =
     "QName:fn:abs integer:7 string:xy function:fn:name#0 string:z string:x "
     "integer:4 boolean:true string:const integer:2 integer:1 string:abc";
 
+/* The higher-order functions, the keys and buffers of fn:sort among
+ * them */
+static const char *const xp3AllocHigherOrder =
+    "(for-each((1, 2), function($x) { $x * 2 }), "
+    "filter(1 to 4, function($x) { $x mod 2 = 0 }), "
+    "fold-left((1, 2, 3), 0, function($a, $b) { $a + $b }), "
+    "fold-right(('a', 'b'), '', concat#2), "
+    "for-each-pair((1, 2), (3, 4), function($a, $b) { $a * $b }), "
+    "sort((5, 3, 1, 4, 2)), "
+    "sort(x, (), function($e) { -number(substring($e/@id, 2)) }) ! "
+    "string(@id), "
+    "sort(('b', 'A', 'a'), " HTML_ASCII ", function($s) { ($s, 1) }))";
+
+static const char *const xp3AllocHigherOrderExpected =
+    "integer:2 integer:4 integer:2 integer:4 integer:6 string:ab "
+    "integer:3 integer:8 integer:1 integer:2 integer:3 integer:4 "
+    "integer:5 string:x2 string:x1 string:A string:a string:b";
+
 static xp3Sequence *
 allocatingWork(xmlDocPtr doc, const char *text, char *code, size_t size) {
     xp3StaticContext *sctx = xp3NewStaticContext();
@@ -6881,6 +7202,13 @@ testAllocationFailures(void) {
                             xp3AllocFunctionItemsExpected);
     checkAllocationFailures("function($a as xs:integer) { $a }('x')",
                             "error:XPTY0004");
+    checkAllocationFailures(xp3AllocHigherOrder,
+                            xp3AllocHigherOrderExpected);
+    /* A sort stopped by a comparison or a key frees what it built */
+    checkAllocationFailures("sort((3, 1, 'a', 2))", "error:XPTY0004");
+    checkAllocationFailures("sort((3, 1, 2), (), function($x) { "
+                            "if ($x = 2) then error() else $x })",
+                            "error:FOER0000");
 }
 
 /*
@@ -7214,6 +7542,71 @@ extRange(xp3FunctionCall *call, xp3Sequence **args, int count,
     return(result);
 }
 
+/* $f($x) */
+static xp3Sequence *
+extCallItem(xp3FunctionCall *call, xp3Sequence **args, int count,
+            void *userData) {
+    (void) count;
+    (void) userData;
+    return(xp3FunctionCallItem(call, args[0], 0, &args[1], 1));
+}
+
+/* $f($f, $n), so that $f can call this again */
+static xp3Sequence *
+extRecurse(xp3FunctionCall *call, xp3Sequence **args, int count,
+           void *userData) {
+    (void) count;
+    (void) userData;
+    return(xp3FunctionCallItem(call, args[0], 0, args, 2));
+}
+
+/* $f(1), $f(2) ... $f($n), and the value of the last call; an error
+ * of any call is the error of the extension */
+static xp3Sequence *
+extRepeat(xp3FunctionCall *call, xp3Sequence **args, int count,
+          void *userData) {
+    xp3Sequence *result = NULL;
+    int64_t n;
+    int64_t i;
+
+    (void) count;
+    (void) userData;
+    if (xp3SequenceInteger(args[1], 0, &n) != 0)
+        return(NULL);
+    for (i = 1; i <= n; i++) {
+        xp3Sequence *arg = xp3NewIntegerSequence(&i, 1);
+
+        xp3FreeSequence(result);
+        result = NULL;
+        if (arg == NULL)
+            return(NULL);
+        result = xp3FunctionCallItem(call, args[0], 0, &arg, 1);
+        xp3FreeSequence(arg);
+        if (result == NULL)
+            return(NULL);
+    }
+    return(result);
+}
+
+/* The value of $f(), kept after the call as a binding may keep one */
+static xp3Sequence *
+extKeepCall(xp3FunctionCall *call, xp3Sequence **args, int count,
+            void *userData) {
+    xp3Sequence *result;
+
+    (void) count;
+    (void) userData;
+    result = xp3FunctionCallItem(call, args[0], 0, NULL, 0);
+    if (result == NULL)
+        return(NULL);
+    xp3FreeSequence(extKept);
+    extKept = xp3SequenceRef(result);
+    xp3FreeSequence(result);
+    if (extKept == NULL)
+        return(NULL);
+    return(xp3NewIntegerSequence(NULL, 0));
+}
+
 /* Whether the signature names one of the local names, a NULL-terminated
  * list; NULL is all of them */
 static int
@@ -7274,7 +7667,11 @@ extContext(xmlNodePtr node, int *counter, const char *const *names) {
         { "ex:keep($a) as empty-sequence()", 0, extKeep, 0, NULL },
         { "ex:range($n as xs:integer)", 0, extRange, 0, NULL },
         { "ex:range-integers($n as xs:integer) as xs:integer*", 0, extRange,
-          0, NULL }
+          0, NULL },
+        { "ex:call-item($f, $x)", 0, extCallItem, 0, NULL },
+        { "ex:recurse($f, $n)", 0, extRecurse, 0, NULL },
+        { "ex:repeat($f, $n as xs:integer)", 0, extRepeat, 0, NULL },
+        { "ex:keep-call($f) as empty-sequence()", 0, extKeepCall, 0, NULL }
     };
     xp3StaticContext *ctx = xp3NewStaticContext();
     size_t i;
@@ -7767,6 +8164,129 @@ done:
     xp3FreeStaticContext(inner);
 }
 
+/*
+ * Extension functions that call function items back within the
+ * evaluation, with xp3FunctionCallItem()
+ */
+
+static const char *const xp3CallBackNames[] = {
+    "call-item", "recurse", "repeat", "keep-call", NULL
+};
+
+/* The functions of the call-back tests, with the prefix ex:, and $f */
+static xp3StaticContext *
+extCallBackContext(void) {
+    xp3StaticContext *sctx = extContext(NULL, NULL, xp3CallBackNames);
+
+    if ((sctx != NULL) &&
+        (xp3DeclareVariable(sctx, NULL, BAD_CAST "f") < 0)) {
+        xp3FreeStaticContext(sctx);
+        return(NULL);
+    }
+    return(sctx);
+}
+
+static const xp3EvalCase xp3CallBackCases[] = {
+    { "ex:call-item(upper-case#1, 'a')", "string:A" },
+    { "let $k := 10 return ex:call-item(function($x) { $x + $k }, 1)",
+      "integer:11" },
+    { "ex:call-item(function($x) { ex:call-item(upper-case#1, $x) }, 'b')",
+      "string:B" },
+    { "ex:call-item(substring(?, 2), 'abc')", "string:bc" },
+    /* The arguments are converted as in a dynamic call */
+    { "ex:call-item(function($x as xs:integer) { $x }, 'a')",
+      "error:XPTY0004" },
+    { "ex:call-item(function($x as xs:double) { $x }, 1)", "double:1" },
+    { "ex:call-item(1, 2)", "error:XPTY0004" },
+    { "ex:call-item(concat#2, 1)", "error:XPTY0004" },
+    /* An error of the item is the error of the call */
+    { "ex:call-item(function($x) { error(xs:QName('ex:boom')) }, 1)",
+      "error:boom" },
+    { "ex:repeat(function($i) { 1 idiv (3 - $i) }, 5)", "error:FOAR0001" },
+    { "ex:repeat(function($i) { $i * 2 }, 3)", "integer:6" },
+    /* Recursion through the extension ends at the depth limit */
+    { "let $f := function($f, $n) { if ($n ge 10) then $n else "
+      "ex:recurse($f, $n + 1) } return ex:recurse($f, 0)", "integer:10" },
+    { "let $f := function($f, $n) { ex:recurse($f, $n + 1) } "
+      "return ex:recurse($f, 0)", "error:XPDY0130" }
+};
+
+/*
+ * An extension function calls the items it is given within the
+ * evaluation: the calls count against its limits, recursion through
+ * the extension ends with XPDY0130, and items of other expressions get
+ * copies of the constants passed to them
+ */
+static void
+testExtensionCallsBack(void) {
+    xp3StaticContext *sctx = extCallBackContext();
+    xp3StaticContext *plain = extCallBackContext();
+    xp3DynamicContext *ctx = xp3NewDynamicContext();
+    xp3Sequence *f = NULL;
+    xp3Sequence *g = NULL;
+    xp3Expr *expr = NULL;
+    char actual[128];
+    size_t i;
+
+    if ((sctx == NULL) || (plain == NULL) || (ctx == NULL)) {
+        check(0, "call-back test set up");
+        goto done;
+    }
+    plain->noOptimize = 1;
+    for (i = 0; i < sizeof(xp3CallBackCases) / sizeof(xp3CallBackCases[0]);
+         i++) {
+        checkEval(sctx, ctx, xp3CallBackCases[i].expr,
+                  xp3CallBackCases[i].expected);
+        checkEval(plain, ctx, xp3CallBackCases[i].expr,
+                  xp3CallBackCases[i].expected);
+    }
+
+    /* The steps of the calls are the evaluation's */
+    xp3SetMaxSteps(ctx, 1000);
+    checkEval(sctx, ctx, "ex:repeat(function($i) { $i }, 100)",
+              "integer:100");
+    checkEval(sctx, ctx, "ex:repeat(function($i) { $i }, 2000)",
+              "error:XPDY0130");
+    xp3SetMaxSteps(ctx, 0);
+    /* And so is the depth */
+    xp3SetMaxDepth(ctx, 20);
+    checkEval(sctx, ctx, "let $f := function($f, $n) { if ($n ge 10) "
+              "then $n else ex:recurse($f, $n + 1) } return "
+              "ex:recurse($f, 0)", "error:XPDY0130");
+    xp3FreeDynamicContext(ctx);
+    ctx = NULL;
+
+    /* An item of another expression gets a copy of a constant of the
+     * caller, so the closure it makes outlives the caller */
+    f = evaluate(NULL, "function($s) { function() { $s } }");
+    g = evaluateWithF(sctx, f, "ex:call-item($f, 'constant of the "
+                      "caller')");
+    xp3FreeSequence(f);
+    f = NULL;
+    checkCall(g, 0, NULL, NULL, 0, "string:constant of the caller");
+
+    /* The result may be a constant of the expression; kept with
+     * xp3SequenceRef(), it is a copy */
+    expr = xp3Compile(sctx, BAD_CAST "ex:keep-call(function() "
+                      "{ (1, 'a', 2.5) })", NULL);
+    xp3FreeSequence(xp3Evaluate(expr, NULL, NULL));
+    xp3FreeExpr(expr);
+    expr = NULL;
+    describe(extKept, actual, sizeof(actual));
+    check(strcmp(actual, "integer:1 string:a decimal:2.5") == 0,
+          "a kept result outlives its expression");
+    xp3FreeSequence(extKept);
+    extKept = NULL;
+
+done:
+    xp3FreeExpr(expr);
+    xp3FreeSequence(g);
+    xp3FreeSequence(f);
+    xp3FreeDynamicContext(ctx);
+    xp3FreeStaticContext(plain);
+    xp3FreeStaticContext(sctx);
+}
+
 /* Copying a constant fails cleanly; a reference needs no memory */
 static void
 testSequenceRefAllocationFailures(void) {
@@ -7930,6 +8450,16 @@ testExtensionAllocationFailures(void) {
                                      "error:oops");
     checkExtensionAllocationFailures(xp3IntegerNames, "ex:integer('string')",
                                      "error:XPTY0004");
+    /* Calling items back with xp3FunctionCallItem() */
+    checkExtensionAllocationFailures(xp3CallBackNames,
+                                     "ex:call-item(function($x) "
+                                     "{ $x || 'b' }, 'a'), "
+                                     "ex:repeat(substring('abc', ?), 2)",
+                                     "string:ab string:bc");
+    checkExtensionAllocationFailures(xp3CallBackNames,
+                                     "ex:call-item(function($x as "
+                                     "xs:integer) { $x }, 'a')",
+                                     "error:XPTY0004");
     /* Extension functions as items, with the copy of the registry that
      * fn:function-lookup searches */
     checkExtensionAllocationFailures(xp3FNames,
@@ -8007,6 +8537,7 @@ main(void) {
     XP3_TEST_RUN(testPathSteps);
     XP3_TEST_RUN(testNamespaceSteps);
     XP3_TEST_RUN(testBaseUriSteps);
+    XP3_TEST_RUN(testSortKeySteps);
     XP3_TEST_RUN(testUserErrors);
     XP3_TEST_RUN(testTreeChange);
     XP3_TEST_RUN(testInvalidUtf8);
@@ -8044,11 +8575,13 @@ main(void) {
     XP3_TEST_RUN(testExtensionKeep);
     XP3_TEST_RUN(testExtensionCallsItem);
     XP3_TEST_RUN(testExtensionBindsArgument);
+    XP3_TEST_RUN(testExtensionCallsBack);
     XP3_TEST_RUN(testSequenceRefAllocationFailures);
     XP3_TEST_RUN(testExtensionAllocationFailures);
     XP3_TEST_RUN(testDateTimes);
     XP3_TEST_RUN(testDateTimeContext);
     XP3_TEST_RUN(testDateTimeFolding);
+    XP3_TEST_RUN(testSortTimezones);
     XP3_TEST_RUN(testLocale);
 
     return(xp3TestDone());

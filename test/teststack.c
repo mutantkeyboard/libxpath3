@@ -153,6 +153,11 @@ static const xp3StackMix xp3StackMixes[] = {
      * stops the chain before the tree is as deep as the bound */
     { "signs and additions",        600, "-",  "$x", " + 1",     "", 0 },
     { "additions in parentheses",    20, "(",  "$x", " + 1",     ")", 1 },
+    /* the same with a call of an extension function at the deepest
+     * node, which must not count a level of the evaluation depth of
+     * its own: only a call back does (xp3FunctionCallItem()) */
+    { "extension call in parentheses", 20, "(", "ex:one()", " + 1", ")",
+      1 },
     { "arrows in parentheses",       20, "(",  "$x", " => abs()", ")", 1 },
     { "simple maps in parentheses",  20, "(",  "$x", " ! .",     ")", 1 },
     /* the path through the predicates is the deepest one */
@@ -175,7 +180,11 @@ static const xp3StackMix xp3StackMixes[] = {
  * of a function item counts two levels of the limit, because these
  * frames are larger than those of a level of the tree: with the
  * weight of one, the direct recursion needed 817 KB with MSVC and
- * 839 KB with MinGW (doc/DESIGN.md 7.3).
+ * 839 KB with MinGW (doc/DESIGN.md 7.3). A higher-order function and
+ * an extension function that calls its argument back
+ * (xp3FunctionCallItem()) add the frames of their call to each level,
+ * so a call of an item from a higher-order function, and a call back
+ * from an extension function, count one level more.
  */
 static const char *const xp3StackRecursions[] = {
     "let $f := function($f, $n) { $f($f, $n + 1) } return $f($f, 0)",
@@ -186,7 +195,18 @@ static const char *const xp3StackRecursions[] = {
     "let $f := function($f, $n) { $f(?, $n + 1)($f) } return $f($f, 0)",
     "let $f := function($f as function(item()*, item()*) as item()*, $n) "
     "{ $f($f, $n + 1) } return $f($f, 0)",
-    "let $f := function($n, $f) { $n + 1 => $f($f) } return $f(0, $f)"
+    "let $f := function($n, $f) { $n + 1 => $f($f) } return $f(0, $f)",
+    "let $f := function($f, $n) { for-each(1, function($x) "
+    "{ $f($f, $n + 1) }) } return $f($f, 0)",
+    "let $f := function($f, $n) { ex:recurse($f, $n + 1) } "
+    "return $f($f, 0)",
+    /* Chains of partial applications through fn:sort and through an
+     * extension that calls back: no node is evaluated per level, so
+     * each takes the frames of the calls only */
+    "let $p := fold-left(1 to 3000, data#1, function($acc, $i) "
+    "{ sort#3(?, (), $acc) }) return $p(1)",
+    "let $p := fold-left(1 to 3000, data#1, function($acc, $i) "
+    "{ ex:call1($acc, ?) }) return $p(1)"
 };
 
 #define XP3_RECURSION_COUNT \
@@ -241,6 +261,37 @@ static const xp3StackChain xp3StackChains[] = {
 static xp3StaticContext *staticCtx;
 static xp3DynamicContext *dynamicCtx;
 static xmlDocPtr stackDoc;
+
+/* ex:recurse($f, $n): $f($f, $n), within the evaluation */
+static xp3Sequence *
+extRecurse(xp3FunctionCall *call, xp3Sequence **args, int count,
+           void *userData) {
+    (void) count;
+    (void) userData;
+    return(xp3FunctionCallItem(call, args[0], 0, args, 2));
+}
+
+/* ex:call1($f, $x): $f($x), within the evaluation */
+static xp3Sequence *
+extCall1(xp3FunctionCall *call, xp3Sequence **args, int count,
+         void *userData) {
+    (void) count;
+    (void) userData;
+    return(xp3FunctionCallItem(call, args[0], 0, &args[1], 1));
+}
+
+/* ex:one(): 1, nondeterministic, so that it is never folded */
+static xp3Sequence *
+extOne(xp3FunctionCall *call, xp3Sequence **args, int count,
+       void *userData) {
+    const int64_t one = 1;
+
+    (void) call;
+    (void) args;
+    (void) count;
+    (void) userData;
+    return(xp3NewIntegerSequence(&one, 1));
+}
 
 /* What the thread found for one shape or mix. Checked in the main
  * thread. */
@@ -615,6 +666,15 @@ testSetUp(void) {
     }
     check(xp3DeclareVariable(staticCtx, NULL, BAD_CAST "x") == 0,
           "$x declared");
+    check((xp3DeclareNamespace(staticCtx, BAD_CAST "ex",
+                               BAD_CAST "urn:example") == 0) &&
+          (xp3RegisterFunction(staticCtx, BAD_CAST "ex:recurse($f, $n)", 0,
+                               extRecurse, NULL, NULL) == 0) &&
+          (xp3RegisterFunction(staticCtx, BAD_CAST "ex:call1($f, $x)", 0,
+                               extCall1, NULL, NULL) == 0) &&
+          (xp3RegisterFunction(staticCtx, BAD_CAST "ex:one() as xs:integer",
+                               0, extOne, NULL, NULL) == 0),
+          "extension functions registered");
     check(xp3SetContextNode(dynamicCtx,
                             xmlDocGetRootElement(stackDoc)) == 0,
           "context node set");

@@ -473,7 +473,15 @@ testImplementations(void) {
         { "function-lookup", 2,
           XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT | XP3_FUNC_HIGHER_ORDER },
         { "function-name", 1, XP3_FUNC_HIGHER_ORDER },
-        { "function-arity", 1, XP3_FUNC_HIGHER_ORDER }
+        { "function-arity", 1, XP3_FUNC_HIGHER_ORDER },
+        /* Higher-order functions (16.2) */
+        { "for-each", 2, XP3_FUNC_HIGHER_ORDER },
+        { "filter", 2, XP3_FUNC_HIGHER_ORDER },
+        { "fold-left", 3, XP3_FUNC_HIGHER_ORDER },
+        { "fold-right", 3, XP3_FUNC_HIGHER_ORDER },
+        { "for-each-pair", 3, XP3_FUNC_HIGHER_ORDER },
+        { "sort", 1, XP3_FUNC_CONTEXT }, { "sort", 2, XP3_FUNC_CONTEXT },
+        { "sort", 3, XP3_FUNC_CONTEXT | XP3_FUNC_HIGHER_ORDER }
     };
     /* All of them may be folded */
     static const struct {

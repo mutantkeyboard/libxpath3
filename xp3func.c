@@ -269,7 +269,16 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     /* Functions on functions (16.1) */
     [XP3_FN_FUNCTION_LOOKUP_2] = xp3FnFunctionLookup,
     [XP3_FN_FUNCTION_NAME_1] = xp3FnFunctionName,
-    [XP3_FN_FUNCTION_ARITY_1] = xp3FnFunctionArity
+    [XP3_FN_FUNCTION_ARITY_1] = xp3FnFunctionArity,
+    /* Higher-order functions (16.2); fn:apply waits for arrays */
+    [XP3_FN_FOR_EACH_2] = xp3FnForEach,
+    [XP3_FN_FILTER_2] = xp3FnFilter,
+    [XP3_FN_FOLD_LEFT_3] = xp3FnFoldLeft,
+    [XP3_FN_FOLD_RIGHT_3] = xp3FnFoldRight,
+    [XP3_FN_FOR_EACH_PAIR_3] = xp3FnForEachPair,
+    [XP3_FN_SORT_1] = xp3FnSort,
+    [XP3_FN_SORT_2] = xp3FnSort,
+    [XP3_FN_SORT_3] = xp3FnSort
 };
 
 /* Indexed by xp3FuncNamespace */

@@ -1,6 +1,6 @@
 /*
  * xp3fnseq.c: the accessor, boolean, error, sequence, comparison and
- * aggregate functions
+ * aggregate functions, and fn:sort
  *
  * Implementations of built-in functions of F&O 3.1,
  * https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/, bound
@@ -14,6 +14,10 @@
  * fn:distinct-values never expand one. Copying items counts a step per
  * item, and results respect the limit on sequence length, as
  * everywhere in the evaluator.
+ *
+ * fn:sort (16.2.6) is a higher-order function, but it orders values
+ * as fn:min and fn:max do, so it is here, with their helpers; its key
+ * function is called as those of xp3fnhof.c are (D80).
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -32,6 +36,7 @@
 #include <libxml/xmlstring.h>
 
 #include "private/xp3chars.h"
+#include "private/xp3compiler.h"
 #include "private/xp3decimal.h"
 #include "private/xp3double.h"
 #include "private/xp3eval.h"
@@ -2339,6 +2344,393 @@ xp3FnMax(xp3FuncCall *call, xp3Value **args, int count) {
     if (callCollation(call, args, count, 1, &collation) < 0)
         return(NULL);
     return(extremeValue(call, args[0], XP3_OP_VAL_GT, collation, "fn:max"));
+}
+
+/*
+ * fn:sort
+ *
+ * Each item gets its sort key first, in input order: the value of the
+ * key function, converted to xs:anyAtomicType*, or the item atomized
+ * for fn:sort#1 and #2, as F&O 3.1, 16.2.6 defines them with
+ * fn:data#1. The keys are kept as sequences, and a merge sort orders
+ * the positions of the items by them. qsort() would not do: it isn't
+ * stable, and its behaviour is undefined for a comparison that isn't
+ * transitive, which mixed xs:decimal and xs:double keys are not. The
+ * merge sort is stable, and only ever asks which of two items comes
+ * first, so it ends whatever the comparison answers.
+ *
+ * Two keys are compared position by position, as the spec's
+ * deep-less-than does (D81): a key that ends first comes first, so the
+ * empty key comes before all others; NaN comes before every value but
+ * NaN, which it equals, and is compared with nothing else, so a NaN
+ * key against a string raises no error; two strings, URIs or untyped
+ * values compare under the collation; anything else with lt, so that
+ * values of incomparable types, or of a type without order (xs:QName,
+ * xs:duration, the xs:gYear family), raise XPTY0004 when two of them
+ * meet at a position, also if they are equal. A key past the first
+ * position that differs is never looked at, and neither is the key of
+ * a single item.
+ */
+
+/*
+ * Record that two values of sort keys can't be ordered, or the error
+ * comparing them raised. Returns -1.
+ */
+static int
+sortKeyError(xp3FuncCall *call, xp3ErrCode err, const xp3Atomic *left,
+             const xp3Atomic *right) {
+    if (err == XP3_ERR_NEEDS_CONTEXT)
+        return(needsTimezone(call));
+    if (err == XP3_ERR_NO_MEMORY)
+        xp3FuncError(call, err, NULL);
+    else if (err != XP3_ERR_XPTY0004)
+        xp3FuncError(call, err, "the sort keys can't be compared");
+    else if (left->type == right->type)
+        xp3FuncError(call, err, "sort keys of type xs:%s have no order",
+                     (const char *) xp3TypeLocalName(left->type));
+    else
+        xp3FuncError(call, err, "sort keys of the types xs:%s and xs:%s "
+                     "can't be compared",
+                     (const char *) xp3TypeLocalName(left->type),
+                     (const char *) xp3TypeLocalName(right->type));
+    return(-1);
+}
+
+/*
+ * Compare two values at the same position of two sort keys: set *order
+ * to -1, 0 or 1 as left comes before, with, or after right. Returns
+ * 0, or -1 after recording an error.
+ */
+static int
+compareKeyValues(xp3FuncCall *call, const xp3Atomic *left,
+                 const xp3Atomic *right, xp3Collation collation,
+                 int *order) {
+    int leftNaN = isNaNValue(left);
+    int rightNaN = isNaNValue(right);
+    xp3ErrCode err;
+    int less;
+    int greater;
+
+    if (compareSteps(call, left, right) < 0)
+        return(-1);
+    if (leftNaN || rightNaN) {
+        *order = rightNaN - leftNaN;
+        return(0);
+    }
+    err = orderValues(call, XP3_OP_VAL_LT, left, right, collation, &less);
+    if (err != XP3_ERR_OK)
+        return(sortKeyError(call, err, left, right));
+    if (less) {
+        *order = -1;
+        return(0);
+    }
+    err = orderValues(call, XP3_OP_VAL_GT, left, right, collation,
+                      &greater);
+    if (err != XP3_ERR_OK)
+        return(sortKeyError(call, err, left, right));
+    *order = greater;
+    return(0);
+}
+
+/*
+ * Compare two sort keys position by position: set *order to -1, 0 or
+ * 1 as left comes before, with, or after right. Each position compared
+ * counts a step, as in fn:deep-equal, so that keys which are long
+ * ranges are bounded by the step limit too. Returns 0, or -1 after
+ * recording an error.
+ */
+static int
+compareKeys(xp3FuncCall *call, const xp3Value *left, const xp3Value *right,
+            xp3Collation collation, int *order) {
+    uint64_t pos;
+
+    for (pos = 0; ; pos++) {
+        xp3Item a;
+        xp3Item b;
+        int hasLeft;
+        int hasRight;
+        int ret;
+
+        if (xp3FuncSteps(call, 1) < 0)
+            return(-1);
+        hasLeft = xp3ValueItemAt(left, pos, &a);
+        hasRight = xp3ValueItemAt(right, pos, &b);
+        if ((hasLeft <= 0) || (hasRight <= 0)) {
+            if (hasLeft > 0)
+                xp3ItemUnref(a);
+            if (hasRight > 0)
+                xp3ItemUnref(b);
+            if ((hasLeft < 0) || (hasRight < 0)) {
+                xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+                return(-1);
+            }
+            /* The key that ends first comes first */
+            *order = hasLeft - hasRight;
+            return(0);
+        }
+        /* Converted to xs:anyAtomicType*: atomic values only */
+        ret = compareKeyValues(call, a.u.atomic, b.u.atomic, collation,
+                               order);
+        xp3ItemUnref(a);
+        xp3ItemUnref(b);
+        if ((ret < 0) || (*order != 0))
+            return(ret);
+    }
+}
+
+/* What a merge sort works on: the keys of the items, and the
+ * collation they compare strings with */
+typedef struct {
+    xp3FuncCall *call;
+    xp3Value **keys;
+    xp3Collation collation;
+} xp3SortKeys;
+
+/*
+ * Merge two sorted runs of positions, from[start] to from[mid - 1] and
+ * from[mid] to from[end - 1], into to[start] to to[end - 1]. Of equal
+ * keys the one of the first run comes first, so the sort is stable.
+ * Returns 0, or -1 after recording the error of a comparison.
+ */
+static int
+mergeRuns(const xp3SortKeys *sort, const size_t *from, size_t *to,
+          size_t start, size_t mid, size_t end) {
+    size_t i = start;
+    size_t j = mid;
+    size_t k = start;
+
+    while ((i < mid) && (j < end)) {
+        int order;
+
+        if (compareKeys(sort->call, sort->keys[from[i]],
+                        sort->keys[from[j]], sort->collation, &order) < 0)
+            return(-1);
+        if (order > 0)
+            to[k++] = from[j++];
+        else
+            to[k++] = from[i++];
+    }
+    while (i < mid)
+        to[k++] = from[i++];
+    while (j < end)
+        to[k++] = from[j++];
+    return(0);
+}
+
+/*
+ * Sort the positions 0 to count - 1 in order by their keys: a merge
+ * sort from runs of one up, which merges back and forth between order
+ * and buf, each count long, and leaves the result in order. A failed
+ * comparison stops it. Returns 0, or -1 after recording the error.
+ */
+static XP3_NOINLINE int
+mergeSort(const xp3SortKeys *sort, size_t *order, size_t *buf,
+          size_t count) {
+    size_t *from = order;
+    size_t *to = buf;
+    size_t width;
+    size_t i;
+
+    for (i = 0; i < count; i++)
+        order[i] = i;
+    /* count is at most SIZE_MAX / 4, so width * 2 doesn't wrap */
+    for (width = 1; width < count; width *= 2) {
+        size_t *swap;
+        size_t start;
+
+        for (start = 0; start < count; start += 2 * width) {
+            size_t mid = start + width;
+            size_t end = start + 2 * width;
+
+            if (mid > count)
+                mid = count;
+            if (end > count)
+                end = count;
+            if (mergeRuns(sort, from, to, start, mid, end) < 0)
+                return(-1);
+        }
+        swap = from;
+        from = to;
+        to = swap;
+    }
+    if (from != order)
+        memcpy(order, from, count * sizeof(size_t));
+    return(0);
+}
+
+/*
+ * The sort key of an item: the value of the key function, converted
+ * to xs:anyAtomicType*, or, without one, the item atomized, so that a
+ * function item raises FOTY0013 either way. Takes over the item's
+ * reference. Returns the key, or NULL after recording an error.
+ */
+static xp3Value *
+sortKey(xp3FuncCall *call, xp3FuncItem *func, xp3Item item) {
+    static const xp3FuncType atomics = {
+        XP3_AST_ATOMIC_TYPE, XP3_TYPE_ANY_ATOMIC, XP3_OCC_ZERO_OR_MORE
+    };
+    xp3Value *value = xp3ValueSingle(item);
+
+    if (value == NULL) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(NULL);
+    }
+    if (func == NULL)
+        return(xp3FuncAtomize(call, value));
+    value = xp3FuncCallItem(call, func, &value, 1);
+    if (value == NULL)
+        return(NULL);
+    return(xp3FuncConvertResult(call, func, value, &atomics));
+}
+
+/* Release the first count keys and the arrays of a sort */
+static void
+freeSortKeys(xp3Value **keys, size_t count, size_t *order) {
+    size_t i;
+
+    for (i = 0; i < count; i++)
+        xp3ValueUnref(keys[i]);
+    xmlFree(keys);
+    xmlFree(order);
+}
+
+/*
+ * Make the sort keys of the items of input, in order, and sort the
+ * positions by them into *order. The keys and the positions, with the
+ * merge buffer after them, are allocated here and count against the
+ * limit on sequences, as any sequence built does, also for a range,
+ * which a built sequence of its length would exceed. Returns 0, or -1
+ * after recording an error.
+ */
+static XP3_NOINLINE int
+sortPositions(xp3FuncCall *call, const xp3Value *input, xp3FuncItem *func,
+              xp3Collation collation, size_t max, size_t **order) {
+    uint64_t length = xp3ValueCount(input);
+    xp3Value **keys;
+    xp3SortKeys sort;
+    size_t count;
+    size_t made;
+    int ret = -1;
+
+    *order = NULL;
+    if (length > max) {
+        xp3FuncError(call, XP3_ERR_LIMIT, "a sequence would have more "
+                     "than %lu items", (unsigned long) max);
+        return(-1);
+    }
+    count = (size_t) length;
+    if (count > SIZE_MAX / 4 / sizeof(size_t)) {
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    /* A step per item, for its key; the comparisons count their own */
+    if (xp3FuncSteps(call, length) < 0)
+        return(-1);
+    keys = xmlMalloc(count * sizeof(xp3Value *));
+    *order = xmlMalloc(2 * count * sizeof(size_t));
+    if ((keys == NULL) || (*order == NULL)) {
+        freeSortKeys(keys, 0, *order);
+        *order = NULL;
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    for (made = 0; made < count; made++) {
+        xp3Item item;
+
+        if (xp3ValueItemAt(input, made, &item) <= 0) {
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            break;
+        }
+        keys[made] = sortKey(call, func, item);
+        if (keys[made] == NULL)
+            break;
+    }
+    sort.call = call;
+    sort.keys = keys;
+    sort.collation = collation;
+    if (made == count)
+        ret = mergeSort(&sort, *order, *order + count, count);
+    if (ret < 0) {
+        freeSortKeys(keys, made, *order);
+        *order = NULL;
+        return(-1);
+    }
+    freeSortKeys(keys, count, NULL);
+    return(0);
+}
+
+/**
+ * fn:sort#1, #2 and #3 (F&O 3.1, 16.2.6): the items in the order of
+ * their sort keys, which are the values of $key, or the items
+ * atomized; items with equal keys keep their order. Strings in the
+ * keys compare under the collation, the default one for fn:sort#1 or
+ * the empty sequence. Before anything else, an unknown collation
+ * raises FOCH0002, as for fn:distinct-values, and a key function of an
+ * arity other than 1 XPTY0004, both also for empty input. The key
+ * function is called once per item, in input order, also for a single
+ * item. Keys that can't be ordered raise XPTY0004 (see above). A range
+ * sorted without a key function is in order already.
+ *
+ * @param call   the call
+ * @param args   $input (item()*), $collation (xs:string?) and $key
+ *               (function(item()) as xs:anyAtomicType*)
+ * @param count  1, 2 or 3
+ * @returns the items, or NULL on error
+ */
+xp3Value *
+xp3FnSort(xp3FuncCall *call, xp3Value **args, int count) {
+    const xp3Value *uri = NULL;
+    xp3FuncItem *func = NULL;
+    xp3Collation collation;
+    xp3SeqBuilder builder;
+    size_t *order;
+    size_t length;
+    size_t i;
+
+    if ((count > 1) && (xp3ValueCount(args[1]) > 0))
+        uri = args[1];
+    if (xp3FuncCollation(call, uri, &collation) < 0)
+        return(NULL);
+    if (count > 2) {
+        func = xp3FuncFunctionArg(call, args[2], 3, 1,
+                                  "function(item()) as xs:anyAtomicType*");
+        if (func == NULL)
+            return(NULL);
+    }
+    if (xp3ValueCount(args[0]) == 0)
+        return(xp3ValueRef(args[0]));
+    if ((func == NULL) && (args[0]->shape == XP3_SEQ_RANGE))
+        return(xp3ValueRef(args[0]));
+
+    xp3FuncBuilderInit(call, &builder);
+    if (sortPositions(call, args[0], func, collation, builder.max,
+                      &order) < 0)
+        return(NULL);
+    /* Within the limit, so a size_t */
+    length = (size_t) xp3ValueCount(args[0]);
+    if (length <= 1) {
+        xmlFree(order);
+        return(xp3ValueRef(args[0]));
+    }
+    if (xp3FuncSteps(call, length) < 0)
+        goto error;
+    for (i = 0; i < length; i++) {
+        xp3Item item;
+
+        if (xp3ValueItemAt(args[0], order[i], &item) <= 0) {
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            goto error;
+        }
+        if (xp3FuncBuilderAdd(call, &builder, item) < 0)
+            goto error;
+    }
+    xmlFree(order);
+    return(xp3FuncBuilderFinish(call, &builder));
+
+error:
+    xmlFree(order);
+    xp3SeqBuilderClear(&builder);
+    return(NULL);
 }
 
 /*

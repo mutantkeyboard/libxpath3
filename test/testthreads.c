@@ -23,8 +23,9 @@
  * its own dynamic context, which serves shared documents and counts
  * its calls in the thread's state. An eighth makes and calls function
  * items: closures, partial applications, a recursive function, items
- * that capture the focus, and extension functions found by
- * fn:function-lookup in the expression's copy of the registry. A ninth
+ * that capture the focus, extension functions found by
+ * fn:function-lookup in the expression's copy of the registry, and
+ * fn:sort with a key function and fn:fold-left over nodes. A ninth
  * returns function items, which hold a reference to the shared
  * expression: the threads keep them while the expression is freed,
  * then call them through xp3CallFunction and free them, the last
@@ -154,7 +155,8 @@ static const xp3DecimalFormatSetting xp3ThreadBrackets[] = {
 
 /* Function items made and called: a recursive sum, a partial
  * application, closures over a path and over $v, references that
- * capture the focus, and extension functions as items */
+ * capture the focus, extension functions as items, and higher-order
+ * functions with a closure over $v */
 static const char xp3ThreadFuncExpr[] =
     "let $b := //b, $add := function($x, $y) { $x + $y }, "
     "$sum := function($f, $n) { if ($n le 0) then 0 "
@@ -164,7 +166,8 @@ static const char xp3ThreadFuncExpr[] =
     "//a ! name#0 ! .(), function-lookup(xs:QName('ex:tag'), 1)('x'), "
     "function($f as function(xs:string) as item()*) { $f('y') }"
     "(ex:tag#1), upper-case#1 instance of function(xs:string?) as "
-    "xs:string)";
+    "xs:string, sort(//b, (), function($e) { -string-length($e) }) ! "
+    "string(), fold-left(//a, $v, function($acc, $a) { $acc || $a/@id }))";
 
 /* Function items that outlive their expression: a closure, a focus
  * captured, a partial application over $v and a constructor */
@@ -308,7 +311,8 @@ evaluateMany(void *arg) {
              "shared:%s:1 shared:%s:2 shared:%s:3 42", state->label,
              state->label, state->label);
     snprintf(funcExpected, sizeof(funcExpected),
-             "55 3 twoshared threeshared a a shared:%s:x shared:%s:y true",
+             "55 3 twoshared threeshared a a shared:%s:x shared:%s:y true "
+             "three two sharedi1i2",
              state->label, state->label);
     for (i = 0; i < XP3_EVALUATIONS; i++) {
         xp3Sequence *result = xp3Evaluate(threadExpr, ctx, NULL);

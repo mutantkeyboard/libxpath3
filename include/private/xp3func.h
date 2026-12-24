@@ -247,6 +247,25 @@ xp3FuncNamedItem(xp3FuncCall *call, const xp3FuncInfo *info, int arity,
                  int type, xp3Atomic *qname);
 
 /*
+ * Calling function items from the higher-order functions (D80): the
+ * item of a function argument with its arity checked, a call as a
+ * dynamic call makes it, and the conversion of its value to the result
+ * type of the test the parameter has in F&O, which the table keeps as
+ * function(*).
+ */
+xp3FuncItem *
+xp3FuncFunctionArg(xp3FuncCall *call, const xp3Value *value, int index,
+                   int arity, const char *expected);
+
+xp3Value *
+xp3FuncCallItem(xp3FuncCall *call, xp3FuncItem *func, xp3Value **args,
+                int count);
+
+xp3Value *
+xp3FuncConvertResult(xp3FuncCall *call, const xp3FuncItem *func,
+                     xp3Value *value, const xp3FuncType *type);
+
+/*
  * The compiled regular expressions of an evaluation, in xp3fnregex.c.
  * The evaluation creates the cache when a call first asks for it
  * (xp3FuncRegexCache()) and frees it at its end, as it does its
@@ -436,6 +455,9 @@ xp3FnMin(xp3FuncCall *call, xp3Value **args, int count);
 xp3Value *
 xp3FnMax(xp3FuncCall *call, xp3Value **args, int count);
 
+xp3Value *
+xp3FnSort(xp3FuncCall *call, xp3Value **args, int count);
+
 /* Implementations in xp3fnhof.c */
 xp3Value *
 xp3FnFunctionLookup(xp3FuncCall *call, xp3Value **args, int count);
@@ -445,6 +467,21 @@ xp3FnFunctionName(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnFunctionArity(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnForEach(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFilter(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFoldLeft(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFoldRight(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnForEachPair(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnstring.c */
 xp3Value *
