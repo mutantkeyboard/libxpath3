@@ -26,25 +26,65 @@
 #include "private/xp3chars.h"
 
 /**
- * Decode one UTF-8 character, as xmlGetUTF8Char() does but without
- * accepting the lead bytes 0xF8 to 0xFF. They never appear in UTF-8
- * (RFC 3629, section 1), and xmlGetUTF8Char() reads any lead byte from
- * 0xF0 by its last three bits, so F8 90 80 80 would decode as U+10000.
- * libxml2 rejects them from 2.16.0, so the check can go once that is
- * the oldest version supported.
+ * Decode one UTF-8 character, with the contract of xmlGetUTF8Char().
+ * libxml2's decoder can't be used: before 2.12 it accepts overlong
+ * forms, such as C0 AF for "/", surrogates, code points above U+10FFFF
+ * and a continuation byte as a lead byte, and from 2.12 to 2.15 it
+ * reads the lead bytes F8 to FF as F0 to F7, so that F8 90 80 80 is
+ * U+10000. This one takes UTF-8 as RFC 3629 defines it: the lead
+ * bytes C0, C1 and F5 to FF never appear (section 1), and overlong
+ * forms and surrogates are invalid (section 3).
  *
  * @param utf  the bytes
  * @param len  the number of bytes available; set to the length of the
  *             character, or 0 for invalid UTF-8
- * @returns the code point, or -1 for invalid UTF-8
+ * @returns the code point, or -1 for invalid UTF-8, a character cut
+ *          off by *len, or a NULL argument
  */
 int
 xp3GetUTF8Char(const xmlChar *utf, int *len) {
-    if (utf[0] >= 0xF8) {
-        *len = 0;
-        return(-1);
+    int bytes;
+    int min;
+    int c;
+    int i;
+
+    if ((utf == NULL) || (len == NULL))
+        goto error;
+    c = utf[0];
+    if (c < 0x80) {
+        bytes = 1;
+        min = 0;
+    } else if ((c >= 0xC2) && (c <= 0xDF)) {
+        bytes = 2;
+        min = 0x80;
+        c &= 0x1F;
+    } else if ((c >= 0xE0) && (c <= 0xEF)) {
+        bytes = 3;
+        min = 0x800;
+        c &= 0x0F;
+    } else if ((c >= 0xF0) && (c <= 0xF4)) {
+        bytes = 4;
+        min = 0x10000;
+        c &= 0x07;
+    } else {
+        goto error;
     }
-    return(xmlGetUTF8Char(utf, len));
+    if (*len < bytes)
+        goto error;
+    for (i = 1; i < bytes; i++) {
+        if ((utf[i] & 0xC0) != 0x80)
+            goto error;
+        c = (c << 6) | (utf[i] & 0x3F);
+    }
+    if ((c < min) || (c > 0x10FFFF) || ((c >= 0xD800) && (c <= 0xDFFF)))
+        goto error;
+    *len = bytes;
+    return(c);
+
+error:
+    if (len != NULL)
+        *len = 0;
+    return(-1);
 }
 
 /**

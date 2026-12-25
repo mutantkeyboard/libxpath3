@@ -534,6 +534,9 @@ int
 xp3UriBuild(const xmlChar *relative, const xmlChar *base,
             xmlChar **resolved);
 
+int
+xp3UriIsHierarchical(const xmlChar *uri, const char *scheme);
+
 /* Implementations in xp3fndoc.c */
 xp3Value *
 xp3FnDoc(xp3FuncCall *call, xp3Value **args, int count);

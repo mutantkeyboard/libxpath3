@@ -48,6 +48,26 @@ codeName(xp3ErrCode code) {
     return(name);
 }
 
+/*
+ * add appended to str, which may be NULL; NULL if memory ran out, with
+ * str freed. Not xmlStrcat() or xmlStrncatNew(): before libxml2 2.13,
+ * when their allocation fails, they return the old string or a copy of
+ * it, and the failure is lost.
+ */
+static xmlChar *
+append(xmlChar *str, const xmlChar *add) {
+    size_t strLen = (str == NULL) ? 0 : strlen((const char *) str);
+    size_t addLen = strlen((const char *) add);
+    xmlChar *joined = xmlRealloc(str, strLen + addLen + 1);
+
+    if (joined == NULL) {
+        xmlFree(str);
+        return(NULL);
+    }
+    memcpy(joined + strLen, add, addLen + 1);
+    return(joined);
+}
+
 /* Cast a lexical form to a type, as from xs:string. Sets *code. */
 static xp3Atomic *
 castString(xp3TypeId type, const char *lexical, xp3ErrCode *code) {
@@ -2686,7 +2706,7 @@ operationChain(const xp3Expr *expr, xp3DynamicContext *ctx,
         xp3AtomicUnref(atomic);
         if (*code != XP3_ERR_OK)
             goto error;
-        out = xmlStrcat(out, str->u.str);
+        out = append(out, str->u.str);
         xp3AtomicUnref(str);
         if (out == NULL) {
             *code = XP3_ERR_NO_MEMORY;
@@ -2706,7 +2726,7 @@ operationChain(const xp3Expr *expr, xp3DynamicContext *ctx,
         xmlChar *str = xp3SequenceStringValue(result, i);
 
         if (str != NULL)
-            out = xmlStrcat(out, str);
+            out = append(out, str);
         xmlFree(str);
         if ((str == NULL) || (out == NULL)) {
             xp3FreeSequence(result);

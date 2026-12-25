@@ -849,6 +849,25 @@ currentDirectory(void) {
 }
 
 /*
+ * add appended to str; NULL if memory ran out, with str freed. Not
+ * xmlStrcat(): before libxml2 2.13, when its allocation fails, it
+ * returns the old string, and the failure is lost.
+ */
+static xmlChar *
+append(xmlChar *str, const xmlChar *add) {
+    size_t strLen = (str == NULL) ? 0 : strlen((const char *) str);
+    size_t addLen = strlen((const char *) add);
+    xmlChar *joined = xmlRealloc(str, strLen + addLen + 1);
+
+    if (joined == NULL) {
+        xmlFree(str);
+        return(NULL);
+    }
+    memcpy(joined + strLen, add, addLen + 1);
+    return(joined);
+}
+
+/*
  * The current directory as a file: URI ending in '/', the static base
  * URI against which doc() resolves relative URIs. Returns the URI, to
  * be freed with xmlFree(), or NULL if the directory can't be read or
@@ -883,10 +902,10 @@ currentDirectoryURI(void) {
         xmlFree(escaped);
         return(NULL);
     }
-    uri = xmlStrcat(uri, escaped);
+    uri = append(uri, escaped);
     xmlFree(escaped);
     if ((uri != NULL) && (uri[xmlStrlen(uri) - 1] != '/'))
-        uri = xmlStrcat(uri, BAD_CAST "/");
+        uri = append(uri, BAD_CAST "/");
     return(uri);
 }
 

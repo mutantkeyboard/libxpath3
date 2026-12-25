@@ -330,15 +330,20 @@ static const xp3DocCase baseCases[] = {
 };
 
 /* A resolver and a static base URI that is not hierarchical, which
- * xp3SetBaseURI() takes: libxml2 leaves a relative reference as it is,
- * so there is no absolute URI to ask the resolver for. A reference
- * that resolves to the base itself, and an absolute one, are asked
- * for. */
+ * xp3SetBaseURI() takes: a relative reference is not resolved against
+ * it, on any libxml2 version, so there is no absolute URI to ask the
+ * resolver for. The empty reference, which gives the base itself, and
+ * an absolute one are asked for. */
 static const xp3DocCase opaqueBaseCases[] = {
     { "doc('a.xml')", "error:FODC0002", 0 },
     { "doc-available('a.xml')", "boolean:false", 0 },
     { "doc('../a.xml')", "error:FODC0002", 0 },
     { "doc-available('/a.xml')", "boolean:false", 0 },
+    { "doc('#x')", "error:FODC0002", 0 },
+    { "doc-available('#x')", "boolean:false", 0 },
+    { "doc('?q')", "error:FODC0002", 0 },
+    { "doc-available('?q')", "boolean:false", 0 },
+    { "doc-available('//example.com/a.xml')", "boolean:false", 0 },
     { "doc-available('')", "boolean:false", 1 },
     { "doc('" HOST "a.xml') ! name(*)", "string:a", 1 },
     { "doc-available('" HOST "b.xml')", "boolean:true", 1 }
@@ -354,38 +359,46 @@ testDoc(void) {
     CHECK_CASES(XP3_XPATH_31, "mailto:a@example.com", 1, opaqueBaseCases);
 }
 
-/* The URI the resolver gets: absolute, resolved by libxml2 */
+/* The URI the resolver gets: absolute, resolved by libxml2. The empty
+ * reference against a base that is not hierarchical gives the base as
+ * it is, fragment identifier included, as libxml2 from 2.13 on does. */
 static void
 testResolvedUri(void) {
     static const struct {
+        const char *base;
         const char *expr;
         const char *uri;
     } cases[] = {
-        { "doc-available('x.xml')", HOST "dir/x.xml" },
-        { "doc-available('../x.xml')", HOST "x.xml" },
-        { "doc-available('./y/../x.xml?q#f')", HOST "dir/x.xml?q#f" },
-        { "doc-available('urn:example:x')", "urn:example:x" },
-        { "doc-available('HTTP://example.com/x')", "HTTP://example.com/x" }
+        { BASE, "doc-available('x.xml')", HOST "dir/x.xml" },
+        { BASE, "doc-available('../x.xml')", HOST "x.xml" },
+        { BASE, "doc-available('./y/../x.xml?q#f')", HOST "dir/x.xml?q#f" },
+        { BASE, "doc-available('urn:example:x')", "urn:example:x" },
+        { BASE, "doc-available('HTTP://example.com/x')",
+          "HTTP://example.com/x" },
+        { "urn:x:y", "doc-available('')", "urn:x:y" },
+        { "urn:x:y#f", "doc-available('')", "urn:x:y#f" },
+        { "mailto:a@example.com?q#f", "doc-available('')",
+          "mailto:a@example.com?q#f" }
     };
-    xp3StaticContext *sctx = newContext(XP3_XPATH_31, BASE);
     size_t i;
 
-    if (sctx == NULL) {
-        check(0, "static context created");
-        return;
-    }
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        xp3StaticContext *sctx = newContext(XP3_XPATH_31, cases[i].base);
         xp3Served served;
         char actual[256];
 
+        if (sctx == NULL) {
+            check(0, "static context created");
+            return;
+        }
         memset(&served, 0, sizeof(served));
         run(sctx, &served, cases[i].expr, actual, sizeof(actual));
         if ((served.calls != 1) || (strcmp(served.last, cases[i].uri) != 0))
-            xp3TestFail("%s asked %d times, last for %s, expected %s",
-                        cases[i].expr, served.calls, served.last,
-                        cases[i].uri);
+            xp3TestFail("%s against %s asked %d times, last for %s, "
+                        "expected %s", cases[i].expr, cases[i].base,
+                        served.calls, served.last, cases[i].uri);
+        xp3FreeStaticContext(sctx);
     }
-    xp3FreeStaticContext(sctx);
 }
 
 /* An invalid URI: false from fn:doc-available and FODC0005 from fn:doc
@@ -764,9 +777,22 @@ static const char xp3AllocExpr[] =
 
 static const char xp3AllocExpected[] = "string:40 1 2 true true false";
 
+/* Against a static base URI that is not hierarchical */
+static const char xp3AllocOpaqueExpr[] =
+    "string-join(("
+    "string(doc-available('')), "
+    "string(doc-available('a.xml')), "
+    "string(doc-available('" HOST "b.xml'))"
+    "), ' ')";
+
+static const char xp3AllocOpaqueExpected[] = "string:false false true";
+
+/* Evaluate expr with the n-th allocation failing, for each n until it
+ * completes; each run must fail with NO_MEMORY or give expected */
 static void
-testAllocationFailures(void) {
-    xp3StaticContext *sctx = newContext(XP3_XPATH_31, BASE);
+checkAllocationFailures(const char *base, const char *expr,
+                        const char *expected) {
+    xp3StaticContext *sctx = newContext(XP3_XPATH_31, base);
     xp3Served served;
     char actual[1024];
     int i;
@@ -777,8 +803,8 @@ testAllocationFailures(void) {
     }
     sctx->noOptimize = 1;
     memset(&served, 0, sizeof(served));
-    run(sctx, &served, xp3AllocExpr, actual, sizeof(actual));
-    if (strcmp(actual, xp3AllocExpected) != 0) {
+    run(sctx, &served, expr, actual, sizeof(actual));
+    if (strcmp(actual, expected) != 0) {
         xp3TestFail("the expression gave %s", actual);
         goto done;
     }
@@ -791,10 +817,10 @@ testAllocationFailures(void) {
     for (i = 0; i < 5000; i++) {
         memset(&served, 0, sizeof(served));
         xp3TestAllocFailAt(i);
-        run(sctx, &served, xp3AllocExpr, actual, sizeof(actual));
+        run(sctx, &served, expr, actual, sizeof(actual));
         if (!xp3TestAllocFailed()) {
             xp3TestAllocFailAt(-1);
-            check(strcmp(actual, xp3AllocExpected) == 0,
+            check(strcmp(actual, expected) == 0,
                   "the expression completes after allocation failures");
             break;
         }
@@ -809,6 +835,13 @@ testAllocationFailures(void) {
 
 done:
     xp3FreeStaticContext(sctx);
+}
+
+static void
+testAllocationFailures(void) {
+    checkAllocationFailures(BASE, xp3AllocExpr, xp3AllocExpected);
+    checkAllocationFailures("urn:x:y", xp3AllocOpaqueExpr,
+                            xp3AllocOpaqueExpected);
 }
 
 static xmlDocPtr

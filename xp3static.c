@@ -617,7 +617,7 @@ bindVariable(xp3Analysis *st, xp3AstNode *node) {
     if (bindingsPush(st, &st->scope, node->uri, node->text, node->op) < 0)
         return(-1);
     if (st->inScope == NULL) {
-        st->inScope = xmlHashCreate(0);
+        st->inScope = xp3HashCreate();
         if (st->inScope == NULL) {
             st->scope.count = index;
             return(staticNoMemory(st));

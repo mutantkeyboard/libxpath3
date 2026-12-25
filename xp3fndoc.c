@@ -34,6 +34,7 @@
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
+#include "private/xp3context.h"
 #include "private/xp3func.h"
 #include "private/xp3value.h"
 
@@ -65,7 +66,7 @@ xp3DocCacheNew(xp3DocumentResolver resolver, void *userData) {
     memset(cache, 0, sizeof(*cache));
     cache->resolver = resolver;
     cache->userData = userData;
-    cache->docs = xmlHashCreate(0);
+    cache->docs = xp3HashCreate();
     if (cache->docs == NULL) {
         xmlFree(cache);
         return(NULL);
@@ -151,18 +152,50 @@ typedef enum {
 } xp3DocUri;
 
 /*
+ * Resolve a relative reference against the static base URI with
+ * libxml2, as xp3UriBuild() does, but not against a base that is not
+ * hierarchical, such as urn:x:y or mailto:a@example.com, which
+ * xp3SetBaseURI() takes and fn:resolve-uri rejects (FORG0002). From
+ * 2.13 on, libxml2 resolves against a base without "://" as against a
+ * file path, which gives the base for the empty reference, fragment
+ * identifier included, and leaves any other reference as it is, while
+ * older versions build URIs such as urn:a.xml and urn:x%3Ay. Here the
+ * empty reference gives the base, and any other reference is not
+ * resolved, on every version. Returns as xp3UriBuild() does.
+ */
+static int
+resolveAgainstBase(const xmlChar *arg, const xmlChar *base,
+                   xmlChar **uri) {
+    xmlURIPtr parsed;
+    int hierarchical;
+    int ret;
+
+    *uri = NULL;
+    ret = xp3UriParse(base, &parsed);
+    if (ret != 0)
+        return(ret);
+    hierarchical = (parsed->scheme != NULL) &&
+                   xp3UriIsHierarchical(base, parsed->scheme);
+    xmlFreeURI(parsed);
+    if (hierarchical)
+        return(xp3UriBuild(arg, base, uri));
+    if (arg[0] != 0)
+        return(1);
+    *uri = xmlStrdup(base);
+    if (*uri == NULL)
+        return(-1);
+    return(0);
+}
+
+/*
  * The absolute URI of the argument of fn:doc or fn:doc-available,
  * parsed with libxml2 and resolved against the static base URI as
  * fn:resolve-uri does; an absolute argument is kept as it is. On
  * XP3_DOC_URI_ABSOLUTE, *uri is set to it, to be freed.
  *
- * xp3SetBaseURI() takes any absolute URI, also one that is not
- * hierarchical, such as urn:x:y or mailto:a@example.com, and against
- * such a base xmlBuildURI() returns a relative reference unchanged.
- * fn:resolve-uri rejects these bases (FORG0002); here the result is
- * parsed again, and one without a scheme is XP3_DOC_URI_UNRESOLVED, so
- * that the resolver only ever gets an absolute URI, as xpath3.h
- * promises.
+ * The result of resolving is parsed again, and one without a scheme
+ * is XP3_DOC_URI_UNRESOLVED, so that the resolver only ever gets an
+ * absolute URI, as xpath3.h promises, whatever libxml2 builds.
  *
  * libxml2 parses URIs, not IRIs, and only ASCII characters pass its
  * parser, here and in xp3SetBaseURI(), and xmlBuildURI() escapes what
@@ -202,7 +235,7 @@ absoluteUri(xp3FuncCall *call, const xmlChar *arg, xmlChar **uri) {
     base = xp3FuncBaseUri(call);
     if (base == NULL)
         return(XP3_DOC_URI_NO_BASE);
-    ret = xp3UriBuild(arg, base, uri);
+    ret = resolveAgainstBase(arg, base, uri);
     if (ret < 0) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
         return(XP3_DOC_URI_ERROR);
@@ -210,8 +243,6 @@ absoluteUri(xp3FuncCall *call, const xmlChar *arg, xmlChar **uri) {
     if (ret > 0)
         return(XP3_DOC_URI_UNRESOLVED);
 
-    /* Against a base that is not hierarchical the result is still
-     * relative */
     ret = xp3UriParse(*uri, &parsed);
     if (ret < 0) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);

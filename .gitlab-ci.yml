@@ -1,6 +1,7 @@
 # CI for libxpath3.
 #
-# All jobs use the public Fedora image, so no project-specific image is needed.
+# The jobs use the public Fedora image, so no project-specific image is needed,
+# except libxml2:2.9, which uses Ubuntu's for its libxml2.
 # glibc-langpack-de provides a locale with a decimal comma, so testvalue checks
 # that number formatting ignores the locale.
 # The mingw and msvc jobs build on Windows, on GNOME's Windows runners.
@@ -102,6 +103,24 @@ libxml2:master:
     expire_in: 1 week
     reports:
       junit: build/meson-logs/testlog.junit.xml
+
+# Build and test against libxml2 2.9.14, which Debian 12 and Ubuntu 22.04
+# and 24.04 ship, because the build accepts libxml2 from 2.9.0. Before
+# 2.13, libxml2 loses some allocation failures, and before 2.12 it accepts
+# invalid UTF-8, which the library works around (doc/DESIGN.md, 9). Ubuntu
+# 24.04, because Debian 12's Meson 1.0.1 is older than the 1.3 the build
+# needs. No German locale: testvalue skips that part.
+libxml2:2.9:
+  extends: .meson
+  image: ubuntu:24.04
+  variables:
+    CC: gcc
+    DEBIAN_FRONTEND: noninteractive
+  before_script:
+    - apt-get update -qq
+    - >
+      apt-get install -y -qq --no-install-recommends
+      gcc libc6-dev meson ninja-build pkgconf libxml2-dev
 
 # Compile-only QT3 conformance, against a pinned commit of the test suite.
 # The job log ends with the pass rate of each level. Known failures are

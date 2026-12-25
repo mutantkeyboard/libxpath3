@@ -149,6 +149,10 @@ void
 xp3StaticContextScanFunctions(const xp3StaticContext *ctx,
                               xp3FuncScanner scan, void *data);
 
+/* A hash table with a dictionary of its own for its names */
+xmlHashTable *
+xp3HashCreate(void);
+
 const xp3DecimalFormat *
 xp3DecimalFormatFind(const xp3DecimalFormats *formats, const xmlChar *uri,
                      const xmlChar *name);
