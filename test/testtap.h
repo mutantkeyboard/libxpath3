@@ -22,10 +22,14 @@
 void
 xp3TestCheck(int cond, const char *what);
 
-/* Count a failure and print the formatted message as "# FAIL: ". */
+/* Count a failure and print the formatted message as "# FAIL: ". On
+ * MinGW the formatting functions are C99 ones (__USE_MINGW_ANSI_STDIO,
+ * as for xp3ErrorNew()), so gnu_printf, which knows %zu, checks it. */
 void
 xp3TestFail(const char *format, ...)
-#ifdef __GNUC__
+#if defined(__MINGW32__)
+__attribute__((format(gnu_printf, 1, 2)))
+#elif defined(__GNUC__)
 __attribute__((format(printf, 1, 2)))
 #endif
 ;
