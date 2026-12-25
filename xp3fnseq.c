@@ -738,13 +738,16 @@ isStringType(xp3TypeId type) {
            (type == XP3_TYPE_ANY_URI) || (type == XP3_TYPE_UNTYPED_ATOMIC));
 }
 
+/* Whether a value is a float or double NaN. Returns 0 or 1, not the
+ * raw isnan() result: C only promises that is nonzero (MinGW-w64
+ * returns -1), and compareKeyValues() subtracts the results. */
 static int
 isNaNValue(const xp3Atomic *atomic) {
     switch (xp3TypeRepresentation(atomic->type)) {
         case XP3_REP_FLOAT:
-            return(isnan(atomic->u.f));
+            return(isnan(atomic->u.f) != 0);
         case XP3_REP_DOUBLE:
-            return(isnan(atomic->u.d));
+            return(isnan(atomic->u.d) != 0);
         default:
             return(0);
     }
