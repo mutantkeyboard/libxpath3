@@ -325,6 +325,12 @@ static const xp3DocCase baseCases[] = {
     { "doc('b.xml')", "error:FODC0002", 1 },
     /* The fragment identifier is part of the URI the resolver gets */
     { "doc-available('../a.xml#x')", "boolean:false", 1 },
+    /* libxml2 writes a decoded server back as it is, which can give a
+     * result that doesn't parse */
+    { "doc-available('//%5B/x')", "boolean:false", 0 },
+    { "doc('//%5B/x')", "error:FODC0002", 0 },
+    { "doc-available('//h%3A/x')", "boolean:false", 0 },
+    { "doc('//h%3A/x')", "error:FODC0002", 0 },
     /* An absolute URI is asked for as it is */
     { "doc('" HOST "a.xml') ! name(*)", "string:a", 1 }
 };
@@ -372,6 +378,7 @@ testResolvedUri(void) {
         { BASE, "doc-available('x.xml')", HOST "dir/x.xml" },
         { BASE, "doc-available('../x.xml')", HOST "x.xml" },
         { BASE, "doc-available('./y/../x.xml?q#f')", HOST "dir/x.xml?q#f" },
+        { BASE, "doc-available('//h%2Fx/p')", "http://h/x/p" },
         { BASE, "doc-available('urn:example:x')", "urn:example:x" },
         { BASE, "doc-available('HTTP://example.com/x')",
           "HTTP://example.com/x" },

@@ -1862,6 +1862,57 @@ legacySamePart(const char *part1, const char *part2) {
 }
 
 /*
+ * The URI that xmlBuildURI() built, with the server of its authority
+ * replaced by "h", to be parsed again, before libxml2 2.13. 2.9 stores
+ * the server decoded, and xmlSaveUri() writes it as it is stored, not
+ * encoded again: //h%2Fx/p gives http://h/x/p, which parses with the
+ * server "h" and the path "/x/p", and //%5B/x gives http://[/x, which
+ * doesn't parse. So the server is checked as a string where
+ * xmlSaveUri() writes it: after the scheme and ":", "//", and the user
+ * up to its "@", which a user written encoded doesn't contain. Returns
+ * 0, 1 if the server isn't there, or -1 if memory ran out.
+ */
+static int
+legacyMaskServer(const xmlChar *built, const char *scheme,
+                 const xmlURI *authority, xmlChar **masked) {
+    const char *cur = (const char *) built;
+    size_t serverLen = strlen(authority->server);
+    size_t prefixLen;
+    size_t restLen;
+
+    *masked = NULL;
+    if (scheme != NULL) {
+        size_t schemeLen = strlen(scheme);
+
+        if ((strncmp(cur, scheme, schemeLen) != 0) ||
+            (cur[schemeLen] != ':'))
+            return(1);
+        cur += schemeLen + 1;
+    }
+    if (strncmp(cur, "//", 2) != 0)
+        return(1);
+    cur += 2;
+    if (authority->user != NULL) {
+        cur = strchr(cur, '@');
+        if (cur == NULL)
+            return(1);
+        cur++;
+    }
+    if (strncmp(cur, authority->server, serverLen) != 0)
+        return(1);
+
+    prefixLen = cur - (const char *) built;
+    restLen = strlen(cur + serverLen);
+    *masked = xmlMalloc(prefixLen + 1 + restLen + 1);
+    if (*masked == NULL)
+        return(-1);
+    memcpy(*masked, built, prefixLen);
+    (*masked)[prefixLen] = 'h';
+    memcpy(*masked + prefixLen + 1, cur + serverLen, restLen + 1);
+    return(0);
+}
+
+/*
  * Whether a URI that xmlBuildURI() built from a relative reference and
  * a base, before libxml2 2.13, has every part that RFC 3986, 5.2.2
  * takes from them. xmlBuildURI() copies the parts with xmlMemStrdup()
@@ -1883,9 +1934,13 @@ legacySamePart(const char *part1, const char *part2) {
  *   http://h without a path, so it isn't checked.
  *
  * Parts are compared for equality, not presence, because the query
- * has two copies, raw and decoded. An absolute reference is copied
- * whole, with a failure that libxml2 reports. Returns 1, 0 if a part
- * is missing or differs, or -1 if memory ran out.
+ * has two copies, raw and decoded. The server is the exception: it is
+ * checked where it is written, and replaced before parsing
+ * (legacyMaskServer()). A result that doesn't parse again is kept:
+ * leaving a part out doesn't make a URI that parses one that doesn't.
+ * An absolute reference is copied whole, with a failure that libxml2
+ * reports. Returns 1, 0 if a part is missing or differs, or -1 if
+ * memory ran out.
  */
 static int
 legacyBuiltUriComplete(const xmlChar *relative, const xmlChar *base,
@@ -1893,6 +1948,7 @@ legacyBuiltUriComplete(const xmlChar *relative, const xmlChar *base,
     xmlURIPtr ref = NULL;
     xmlURIPtr bas = NULL;
     xmlURIPtr res = NULL;
+    xmlChar *masked = NULL;
     const xmlURI *authority;
     const xmlURI *query;
     int needsPath;
@@ -1910,15 +1966,24 @@ legacyBuiltUriComplete(const xmlChar *relative, const xmlChar *base,
         ret = 1;
         goto done;
     }
-    ret = legacyUriParse(built, &res);
-    if (ret != 0) {
-        ret = (ret < 0) ? -1 : 0;
-        goto done;
-    }
 
     authority = bas;
     if ((ref->server != NULL) || (ref->authority != NULL))
         authority = ref;
+    if (authority->server != NULL) {
+        ret = legacyMaskServer(built, bas->scheme, authority, &masked);
+        if (ret != 0) {
+            ret = (ret < 0) ? -1 : 0;
+            goto done;
+        }
+        built = masked;
+    }
+    ret = legacyUriParse(built, &res);
+    if (ret != 0) {
+        ret = (ret < 0) ? -1 : 1;
+        goto done;
+    }
+
     query = ref;
     if ((authority == bas) && (ref->path == NULL) &&
         (ref->query == NULL) && (ref->query_raw == NULL))
@@ -1931,7 +1996,7 @@ legacyBuiltUriComplete(const xmlChar *relative, const xmlChar *base,
         needsPath = (ref->path[0] == '/');
     ret = legacySamePart(res->scheme, bas->scheme) &&
           legacySamePart(res->authority, authority->authority) &&
-          legacySamePart(res->server, authority->server) &&
+          ((res->server == NULL) == (authority->server == NULL)) &&
           legacySamePart(res->user, authority->user) &&
           (res->port == authority->port) &&
           legacySamePart(res->query, query->query) &&
@@ -1943,6 +2008,7 @@ done:
     xmlFreeURI(ref);
     xmlFreeURI(bas);
     xmlFreeURI(res);
+    xmlFree(masked);
     return(ret);
 }
 
