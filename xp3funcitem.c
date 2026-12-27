@@ -17,6 +17,7 @@
 #include <libxml/xmlstring.h>
 
 #include "private/xp3funcitem.h"
+#include "private/xp3map.h"
 #include "private/xp3static.h"
 
 /**
@@ -58,33 +59,33 @@ xp3FuncItemRef(xp3FuncItem *func) {
  * Freeing function items
  *
  * An item can hold others: the target of a partial application or a
- * coerced function, a captured value, a captured focus item. Chains
- * of them have no bound on their length (doc/DESIGN.md 7.3), so
+ * coerced function, a captured value, a captured focus item, a map.
+ * Chains of them have no bound on their length (doc/DESIGN.md 7.3), so
  * freeing them doesn't recurse: an item whose last reference goes
- * while another is freed is put on a list, and xp3FuncItemUnref()
- * frees the items of the list in a loop.
+ * while another is freed is put on a list, and xp3PendingFree() frees
+ * the items of the list in a loop.
  */
 
 /**
- * Release a reference to a function item while another is freed: if
- * it was the last, the item is added to *pending, for the loop of
- * xp3FuncItemUnref() to free. NULL is ignored.
+ * Release a reference to a function item while another item is freed:
+ * if it was the last, the item is added to pending, for the loop of
+ * xp3PendingFree() to free. NULL is ignored.
  *
  * @param func     the item
- * @param pending  the list of items to free
+ * @param pending  the items to free
  */
 void
-xp3FuncItemDrop(xp3FuncItem *func, xp3FuncItem **pending) {
+xp3FuncItemDrop(xp3FuncItem *func, xp3Pending *pending) {
     if ((func == NULL) || (--func->refs > 0))
         return;
-    func->next = *pending;
-    *pending = func;
+    func->next = pending->funcs;
+    pending->funcs = func;
 }
 
-/* Release each value of an array, adding the function items whose last
- * reference goes to *pending, and free the array */
+/* Release each value of an array, adding the items whose last
+ * reference goes to pending, and free the array */
 static void
-dropValues(xp3Value **values, int count, xp3FuncItem **pending) {
+dropValues(xp3Value **values, int count, xp3Pending *pending) {
     int i;
 
     if (values == NULL)
@@ -94,10 +95,16 @@ dropValues(xp3Value **values, int count, xp3FuncItem **pending) {
     xmlFree(values);
 }
 
-/* Release what an item holds, adding the function items whose last
- * reference goes to *pending */
-static void
-dropContents(xp3FuncItem *func, xp3FuncItem **pending) {
+/**
+ * Free a function item whose last reference went, adding the items
+ * whose last reference it held to pending. Only xp3PendingFree() calls
+ * it.
+ *
+ * @param func     the item
+ * @param pending  the items to free
+ */
+void
+xp3FuncItemFree(xp3FuncItem *func, xp3Pending *pending) {
     switch (func->kind) {
         case XP3_FUNC_ITEM_NAMED:
             if (func->u.named.qname != NULL)
@@ -119,7 +126,12 @@ dropContents(xp3FuncItem *func, xp3FuncItem **pending) {
         case XP3_FUNC_ITEM_COERCED:
             xp3FuncItemDrop(func->u.coerced.target, pending);
             break;
+        case XP3_FUNC_ITEM_MAP:
+            xp3MapDrop(func->u.map, pending);
+            break;
     }
+    xp3ExprUnref(func->expr);
+    xmlFree(func);
 }
 
 /**
@@ -131,16 +143,35 @@ dropContents(xp3FuncItem *func, xp3FuncItem **pending) {
  */
 void
 xp3FuncItemUnref(xp3FuncItem *func) {
-    xp3FuncItem *pending = NULL;
+    xp3Pending pending = { NULL, NULL };
 
     xp3FuncItemDrop(func, &pending);
-    while (pending != NULL) {
-        func = pending;
-        pending = func->next;
-        dropContents(func, &pending);
-        xp3ExprUnref(func->expr);
-        xmlFree(func);
-    }
+    xp3PendingFree(&pending);
+}
+
+/**
+ * Make the function item of a map, for where a map is used as a
+ * function item: partially applied, coerced to a typed function test,
+ * or given to a higher-order function. Calling it is map:get (XPath
+ * 3.1, 3.11.1.2). It holds no expression: maps hold no constants
+ * (xp3map.h).
+ *
+ * @param map  the map, which gets a reference
+ * @returns the item with one reference, or NULL if memory allocation
+ *          failed
+ */
+xp3FuncItem *
+xp3FuncItemFromMap(xp3Map *map) {
+    xp3FuncItem *func = xmlMalloc(sizeof(*func));
+
+    if (func == NULL)
+        return(NULL);
+    memset(func, 0, sizeof(*func));
+    func->refs = 1;
+    func->kind = XP3_FUNC_ITEM_MAP;
+    func->arity = 1;
+    func->u.map = xp3MapRef(map);
+    return(func);
 }
 
 /**
@@ -162,8 +193,8 @@ xp3ItemFromFunction(xp3FuncItem *func) {
  * Get the name of a function item, as fn:function-name returns it
  * (F&O 3.1, 16.1.2): the name of a named function, that of the
  * original of a coerced function (XPath 3.1, 3.1.5.3), and none for
- * inline functions (3.1.7) and partial applications (3.1.5.1). The
- * strings belong to the item.
+ * inline functions (3.1.7), partial applications (3.1.5.1) and maps
+ * (F&O 3.1, 17.2). The strings belong to the item.
  *
  * @param func       the item
  * @param uri        set to the namespace URI, or NULL; may be NULL
@@ -273,7 +304,9 @@ constructorResult(int target, xp3SigType *type) {
  * Get the type of a parameter of a function item, from its signature
  * (XDM 3.1, 2.8.1): the declared one, item()* if none is declared, the
  * one of the function table, xs:anyAtomicType? for a constructor
- * function, and for a coerced function the one it was coerced to.
+ * function, for a coerced function the one it was coerced to, and
+ * xs:anyAtomicType for a map, whose signature is
+ * function(xs:anyAtomicType) as item()* (XPath 3.1, 2.5.5.8).
  *
  * @param func   the item
  * @param index  the 0-based parameter, less than the arity
@@ -332,6 +365,13 @@ xp3FuncItemParamType(const xp3FuncItem *func, int index, xp3SigType *type) {
             xp3SigTypeFromTree(childAt(func->u.coerced.test, index), type);
             type->expr = func->expr;
             return;
+        case XP3_FUNC_ITEM_MAP:
+            type->type.kind = XP3_AST_ATOMIC_TYPE;
+            type->type.type = XP3_TYPE_ANY_ATOMIC;
+            type->type.occurrence = XP3_OCC_ONE;
+            type->node = NULL;
+            type->expr = NULL;
+            return;
     }
 }
 
@@ -373,6 +413,9 @@ xp3FuncItemResultType(const xp3FuncItem *func, xp3SigType *type) {
         case XP3_FUNC_ITEM_COERCED:
             xp3SigTypeFromTree(func->u.coerced.test->last, type);
             type->expr = func->expr;
+            return;
+        case XP3_FUNC_ITEM_MAP:
+            defaultType(type);
             return;
     }
 }

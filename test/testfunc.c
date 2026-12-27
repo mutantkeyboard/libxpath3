@@ -493,6 +493,18 @@ testImplementations(void) {
         { "cos", 1 }, { "tan", 1 }, { "asin", 1 }, { "acos", 1 },
         { "atan", 1 }, { "atan2", 2 }
     };
+    /* map:find waits for arrays */
+    static const struct {
+        const char *name;
+        int arity;
+        int flags;
+    } maps[] = {
+        { "merge", 1, 0 }, { "merge", 2, 0 }, { "size", 1, 0 },
+        { "keys", 1, XP3_FUNC_ORDER }, { "contains", 2, 0 },
+        { "get", 2, 0 }, { "put", 3, 0 }, { "entry", 2, 0 },
+        { "remove", 2, 0 },
+        { "for-each", 2, XP3_FUNC_HIGHER_ORDER | XP3_FUNC_ORDER }
+    };
     size_t count = 0;
     size_t i;
 
@@ -518,12 +530,25 @@ testImplementations(void) {
         check((info != NULL) && (xp3FuncImplementation(info) != NULL) &&
               (info->flags == 0), what);
     }
+    for (i = 0; i < sizeof(maps) / sizeof(maps[0]); i++) {
+        const xp3FuncInfo *info = lookup(MAP, maps[i].name, maps[i].arity,
+                                         XP3_XPATH_31);
+        char what[200];
+
+        snprintf(what, sizeof(what), "map:%s#%d implemented", maps[i].name,
+                 maps[i].arity);
+        check((info != NULL) && (xp3FuncImplementation(info) != NULL) &&
+              (info->flags == maps[i].flags), what);
+    }
+    check(xp3FuncImplementation(lookup(MAP, "find", 2, XP3_XPATH_31)) ==
+          NULL, "map:find#2 not implemented");
     for (i = 0; i < xp3FuncCount(); i++) {
         if (xp3FuncImplementation(xp3FuncAt(i)) != NULL)
             count++;
     }
     check(count == sizeof(implemented) / sizeof(implemented[0]) +
-                   sizeof(math) / sizeof(math[0]),
+                   sizeof(math) / sizeof(math[0]) +
+                   sizeof(maps) / sizeof(maps[0]),
           "no other function implemented");
     check(xp3FuncImplementation(lookup(FN, "analyze-string", 2,
                                        XP3_XPATH_31)) == NULL,

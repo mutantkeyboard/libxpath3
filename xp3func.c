@@ -278,7 +278,18 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_FOR_EACH_PAIR_3] = xp3FnForEachPair,
     [XP3_FN_SORT_1] = xp3FnSort,
     [XP3_FN_SORT_2] = xp3FnSort,
-    [XP3_FN_SORT_3] = xp3FnSort
+    [XP3_FN_SORT_3] = xp3FnSort,
+    /* Maps (17.1); map:find waits for arrays */
+    [XP3_FN_MAP_MERGE_1] = xp3FnMapMerge,
+    [XP3_FN_MAP_MERGE_2] = xp3FnMapMerge,
+    [XP3_FN_MAP_SIZE_1] = xp3FnMapSize,
+    [XP3_FN_MAP_KEYS_1] = xp3FnMapKeys,
+    [XP3_FN_MAP_CONTAINS_2] = xp3FnMapContains,
+    [XP3_FN_MAP_GET_2] = xp3FnMapGet,
+    [XP3_FN_MAP_PUT_3] = xp3FnMapPut,
+    [XP3_FN_MAP_ENTRY_2] = xp3FnMapEntry,
+    [XP3_FN_MAP_REMOVE_2] = xp3FnMapRemove,
+    [XP3_FN_MAP_FOR_EACH_2] = xp3FnMapForEach
 };
 
 /* Indexed by xp3FuncNamespace */

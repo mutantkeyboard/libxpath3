@@ -168,8 +168,27 @@ as
 .B document\-node()
 alone.
 .PP
-Functions, maps and arrays are printed as
-.BR "(a function, map or array)" .
+A map is printed on one line as
+.BR "map{key: value, ...}" ,
+in the order of
+.BR map:keys :
+keys as XPath literals, such as
+.B \(dqa\(dq
+or
+.BR 1 ,
+or as constructor calls, such as
+.BR xs:date(\(dq2020\-01\-01\(dq) ,
+and values the same way, with nodes as
+.B \-\-types
+prints them, maps nested in their own braces, and a value of no item
+or of two or more in parentheses. The value of an
+.B xs:QName
+key is printed as
+.BR ? ,
+and maps nested more than 32 deep as
+.BR map{...} .
+Functions and arrays are printed as
+.BR "(a function or array)" .
 .PP
 .B fn:trace
 writes a line to standard error for each call:

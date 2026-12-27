@@ -25,10 +25,10 @@
 #include "private/xp3types.h"
 
 /*
- * Ownership. Atomic values, function items and sequences are
+ * Ownership. Atomic values, function items, maps and sequences are
  * reference counted and immutable once built (doc/DESIGN.md 4.1). An
- * xp3Item that holds an atomic value or a function item owns one
- * reference to it. Functions document whether
+ * xp3Item that holds an atomic value, a function item or a map owns
+ * one reference to it. Functions document whether
  * they take over a reference ("takes") or add one. Nodes are borrowed
  * from libxml2 and never counted. Counts are not atomic: a value
  * belongs to one evaluation at a time, as libxml2's objects do. The
@@ -43,19 +43,34 @@
 typedef struct _xp3Atomic xp3Atomic;
 typedef struct _xp3Value xp3Value;
 typedef struct _xp3FuncItem xp3FuncItem;
+typedef struct _xp3Map xp3Map;
 
 /* An item, passed by value. Its kind is xp3ItemKind from xpath3.h:
- * nodes are borrowed xmlNode pointers, atomic values and function
- * items (xp3funcitem.h) are counted; maps and arrays come with Part
- * 12. */
+ * nodes are borrowed xmlNode pointers, atomic values, function items
+ * (xp3funcitem.h) and maps (xp3map.h) are counted. Arrays are not
+ * implemented yet. */
 typedef struct {
     xp3ItemKind kind;
     union {
         xmlNodePtr node;
         xp3Atomic *atomic;
         xp3FuncItem *function;
+        xp3Map *map;
     } u;
 } xp3Item;
+
+/*
+ * The function items and maps whose last reference went while another
+ * item was freed, each list linked through the items' next fields.
+ * Items hold others without a bound on the depth: chains of function
+ * items, maps in the values of maps. Freeing them in a loop over these
+ * lists, instead of recursing, keeps any depth off the stack
+ * (doc/DESIGN.md 7.3). xp3PendingFree() runs the loop.
+ */
+typedef struct {
+    xp3FuncItem *funcs;
+    xp3Map *maps;
+} xp3Pending;
 
 /*
  * An atomic value: a type and a payload, stored as the type's
@@ -178,6 +193,9 @@ xp3AtomicNewDuration(xp3TypeId type, const xp3Duration *value);
 xp3Atomic *
 xp3AtomicRef(xp3Atomic *atomic);
 
+xp3Atomic *
+xp3AtomicDetach(xp3Atomic *atomic);
+
 void
 xp3AtomicUnref(xp3Atomic *atomic);
 
@@ -200,7 +218,10 @@ void
 xp3ItemUnref(xp3Item item);
 
 void
-xp3ItemDrop(xp3Item item, xp3FuncItem **pending);
+xp3ItemDrop(xp3Item item, xp3Pending *pending);
+
+void
+xp3PendingFree(xp3Pending *pending);
 
 /*
  * Sequences
@@ -239,7 +260,7 @@ void
 xp3ValueUnref(xp3Value *value);
 
 void
-xp3ValueDrop(xp3Value *value, xp3FuncItem **pending);
+xp3ValueDrop(xp3Value *value, xp3Pending *pending);
 
 uint64_t
 xp3ValueCount(const xp3Value *value);

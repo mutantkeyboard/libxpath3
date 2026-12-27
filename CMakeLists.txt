@@ -56,6 +56,7 @@ set(XP3_SOURCES
     xp3fndoc.c
     xp3fnformat.c
     xp3fnhof.c
+    xp3fnmap.c
     xp3fnnode.c
     xp3fnnumeric.c
     xp3fnqname.c
@@ -65,6 +66,7 @@ set(XP3_SOURCES
     xp3func.c
     xp3funcitem.c
     xp3lexer.c
+    xp3map.c
     xp3nodes.c
     xp3ops.c
     xp3parser.c
@@ -155,7 +157,7 @@ if(BUILD_TESTING)
     # Tests of internal functions compile the library sources directly,
     # because the shared library only exports the public API.
     foreach(name error context lexer ast parser decimal value func static nodes eval
-            unicode regex datetime fndatetime qname fnmisc fndoc fnformat)
+            unicode regex datetime fndatetime qname fnmisc fndoc fnformat map)
         add_executable(test${name} test/test${name}.c test/testalloc.c
             test/testtap.c ${XP3_SOURCES})
         target_compile_definitions(test${name} PRIVATE XP3_STATIC)
@@ -322,6 +324,7 @@ if(XP3_BUILD_TOOLS)
             false-result
             help
             level-20
+            maps
             mixed-sequence
             namespace
             node-kinds

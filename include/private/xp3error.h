@@ -52,6 +52,8 @@ typedef enum
     XP3_ERR_XQST0070,  /* the xmlns namespace in a name */
     XP3_ERR_XPDY0002,  /* context item or variable value absent */
     XP3_ERR_XPDY0050,  /* the root of the context node is no document */
+    XP3_ERR_XQDY0137,  /* two entries of a map constructor with the same
+                        * key */
     XP3_ERR_XPTY0004,  /* type error */
     XP3_ERR_XPTY0018,  /* last step mixes nodes and other items */
     XP3_ERR_XPTY0019,  /* non-node on the left of a path step */
@@ -92,6 +94,8 @@ typedef enum
                         * date formatting function */
     XP3_ERR_FOFD1350,  /* a date formatting picture asks for a component
                         * the value doesn't have */
+    XP3_ERR_FOJS0003,  /* map:merge with duplicates reject finds one */
+    XP3_ERR_FOJS0005,  /* invalid value of an option */
     XP3_ERR_FONS0004,  /* no namespace bound to a prefix */
     XP3_ERR_FONS0005,  /* no static base URI to resolve against */
     XP3_ERR_FOTY0013,  /* atomizing a function item */

@@ -22,6 +22,7 @@
 #include "private/xp3ast.h"
 #include "private/xp3context.h"
 #include "private/xp3error.h"
+#include "private/xp3map.h"
 #include "private/xp3value.h"
 
 /* Namespace of a built-in function */
@@ -228,6 +229,21 @@ xp3FuncNodePosition(xp3FuncCall *call, xmlNodePtr node, size_t *position);
 
 xp3Value *
 xp3FuncBuilderFinish(xp3FuncCall *call, xp3SeqBuilder *builder);
+
+void
+xp3FuncMapBuilderInit(xp3FuncCall *call, xp3MapBuilder *builder);
+
+void
+xp3FuncMapError(xp3FuncCall *call, xp3ErrCode code);
+
+int
+xp3FuncMapWork(xp3FuncCall *call, xp3MapWork *work);
+
+int
+xp3FuncEnter(xp3FuncCall *call);
+
+void
+xp3FuncLeave(xp3FuncCall *call);
 
 xp3Value *
 xp3FuncAtomic(xp3FuncCall *call, xp3Atomic *atomic);
@@ -482,6 +498,34 @@ xp3FnFoldRight(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnForEachPair(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnmap.c */
+xp3Value *
+xp3FnMapMerge(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapSize(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapKeys(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapContains(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapGet(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapPut(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapEntry(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapRemove(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapForEach(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnstring.c */
 xp3Value *

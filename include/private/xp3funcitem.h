@@ -28,9 +28,11 @@ typedef enum {
                                  * what fn:function-lookup found */
     XP3_FUNC_ITEM_INLINE,       /* function($x) { ... } */
     XP3_FUNC_ITEM_PARTIAL,      /* a partial application, f(?, 1) */
-    XP3_FUNC_ITEM_COERCED       /* a function item passed where a typed
+    XP3_FUNC_ITEM_COERCED,      /* a function item passed where a typed
                                  * function test is expected (XPath 3.1,
                                  * 3.1.5.3) */
+    XP3_FUNC_ITEM_MAP           /* a map used as a function item, see
+                                 * xp3FuncItemFromMap() */
 } xp3FuncItemKind;
 
 /* The focus a context-dependent function captured where it was made */
@@ -52,10 +54,10 @@ typedef struct {
 struct _xp3FuncItem {
     int refs;
     xp3FuncItem *next;          /* while it is freed: the next item to
-                                 * free (xp3FuncItemUnref()) */
+                                 * free (xp3PendingFree()) */
     xp3FuncItemKind kind;
     int arity;
-    xp3Expr *expr;              /* one reference */
+    xp3Expr *expr;              /* one reference; NULL for a map */
     xp3Clock clock;             /* the current dateTime and implicit
                                  * timezone where it was made: of inline
                                  * functions, and of named functions
@@ -99,6 +101,7 @@ struct _xp3FuncItem {
                                  * coerced, which target keeps; it
                                  * has the name */
         } coerced;
+        xp3Map *map;            /* one reference */
     } u;
 };
 
@@ -127,7 +130,13 @@ void
 xp3FuncItemUnref(xp3FuncItem *func);
 
 void
-xp3FuncItemDrop(xp3FuncItem *func, xp3FuncItem **pending);
+xp3FuncItemDrop(xp3FuncItem *func, xp3Pending *pending);
+
+void
+xp3FuncItemFree(xp3FuncItem *func, xp3Pending *pending);
+
+xp3FuncItem *
+xp3FuncItemFromMap(xp3Map *map);
 
 xp3Item
 xp3ItemFromFunction(xp3FuncItem *func);

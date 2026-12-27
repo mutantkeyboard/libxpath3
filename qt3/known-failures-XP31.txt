@@ -73,6 +73,7 @@ eval:fn-contains/fn-contains-33
 eval:fn-contains/fn-contains-34
 eval:fn-contains/fn-contains-36
 eval:fn-contains/fn-contains-38
+eval:fn-deep-equal/fn-deep-equal-maps-14
 eval:fn-ends-with/fn-ends-with-19
 eval:fn-ends-with/fn-ends-with-20
 eval:fn-ends-with/fn-ends-with-21

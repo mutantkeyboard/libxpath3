@@ -126,9 +126,9 @@ xp3FnFunctionLookup(xp3FuncCall *call, xp3Value **args, int count) {
 
 /**
  * fn:function-name#1 (F&O 3.1, 16.1.2): the name of a function item,
- * or the empty sequence for one without a name, an inline function or
- * a partial application. A coerced function has the name of the one
- * it wraps.
+ * or the empty sequence for one without a name, an inline function, a
+ * partial application or a map (17.2). A coerced function has the name
+ * of the one it wraps.
  *
  * @param call   the call
  * @param args   $func (function(*))
@@ -148,9 +148,11 @@ xp3FnFunctionName(xp3FuncCall *call, xp3Value **args, int count) {
         return(NULL);
     /* The argument holds the item, and so its name */
     xp3ItemUnref(func);
+    if (func.kind == XP3_ITEM_MAP)
+        return(xp3ValueEmpty());
     if (func.kind != XP3_ITEM_FUNCTION) {
-        xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:function-name of maps "
-                     "and arrays is not implemented yet");
+        xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:function-name of "
+                     "arrays is not implemented yet");
         return(NULL);
     }
     named = xp3FuncItemName(func.u.function, &uri, &localName, &prefix);
@@ -161,7 +163,7 @@ xp3FnFunctionName(xp3FuncCall *call, xp3Value **args, int count) {
 
 /**
  * fn:function-arity#1 (F&O 3.1, 16.1.3): the number of arguments a
- * function item takes.
+ * function item takes, 1 for a map (17.2).
  *
  * @param call   the call
  * @param args   $func (function(*))
@@ -176,9 +178,11 @@ xp3FnFunctionArity(xp3FuncCall *call, xp3Value **args, int count) {
     if (argItem(call, args[0], &func) < 0)
         return(NULL);
     xp3ItemUnref(func);
+    if (func.kind == XP3_ITEM_MAP)
+        return(xp3FuncAtomic(call, xp3AtomicNewInteger(1)));
     if (func.kind != XP3_ITEM_FUNCTION) {
-        xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:function-arity of maps "
-                     "and arrays is not implemented yet");
+        xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:function-arity of "
+                     "arrays is not implemented yet");
         return(NULL);
     }
     return(xp3FuncAtomic(call,
@@ -308,9 +312,11 @@ xp3FnForEach(xp3FuncCall *call, xp3Value **args, int count) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
         goto error;
     }
+    xp3FuncItemUnref(func);
     return(xp3FuncBuilderFinish(call, &builder));
 
 error:
+    xp3FuncItemUnref(func);
     xp3SeqBuilderClear(&builder);
     return(NULL);
 }
@@ -370,9 +376,11 @@ xp3FnFilter(xp3FuncCall *call, xp3Value **args, int count) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
         goto error;
     }
+    xp3FuncItemUnref(func);
     return(xp3FuncBuilderFinish(call, &builder));
 
 error:
+    xp3FuncItemUnref(func);
     xp3SeqBuilderClear(&builder);
     return(NULL);
 }
@@ -395,7 +403,7 @@ xp3FnFoldLeft(xp3FuncCall *call, xp3Value **args, int count) {
     xp3Value *acc;
     xp3Iter iter;
     xp3Item item;
-    int found;
+    int found = 0;
 
     (void) count;
     func = xp3FuncFunctionArg(call, args[2], 3, 2,
@@ -404,12 +412,10 @@ xp3FnFoldLeft(xp3FuncCall *call, xp3Value **args, int count) {
         return(NULL);
     acc = xp3ValueRef(args[1]);
     xp3IterInit(&iter, args[0]);
-    while ((found = xp3IterNext(&iter, &item)) > 0) {
+    while ((acc != NULL) && ((found = xp3IterNext(&iter, &item)) > 0))
         acc = callFold(call, func, acc, item, 0);
-        if (acc == NULL)
-            return(NULL);
-    }
-    if (found < 0) {
+    xp3FuncItemUnref(func);
+    if ((acc != NULL) && (found < 0)) {
         xp3ValueUnref(acc);
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
         return(NULL);
@@ -440,19 +446,19 @@ xp3FnFoldRight(xp3FuncCall *call, xp3Value **args, int count) {
     if (func == NULL)
         return(NULL);
     acc = xp3ValueRef(args[1]);
-    while (index > 0) {
+    while ((acc != NULL) && (index > 0)) {
         xp3Item item;
 
         index--;
         if (xp3ValueItemAt(args[0], index, &item) <= 0) {
             xp3ValueUnref(acc);
+            acc = NULL;
             xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
-            return(NULL);
+            break;
         }
         acc = callFold(call, func, acc, item, 1);
-        if (acc == NULL)
-            return(NULL);
     }
+    xp3FuncItemUnref(func);
     return(acc);
 }
 
@@ -500,9 +506,11 @@ xp3FnForEachPair(xp3FuncCall *call, xp3Value **args, int count) {
         if ((value == NULL) || (addValue(call, &builder, value) < 0))
             goto error;
     }
+    xp3FuncItemUnref(func);
     return(xp3FuncBuilderFinish(call, &builder));
 
 error:
+    xp3FuncItemUnref(func);
     xp3SeqBuilderClear(&builder);
     return(NULL);
 }

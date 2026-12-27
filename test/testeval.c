@@ -4,7 +4,8 @@
  * Each case evaluates an expression and compares a description of the
  * result: "e:name#id" for elements (with their id attribute), "a:name"
  * for attributes, "t:text", "c:text", "p:target" and "d" for the other
- * nodes, "type:value" for atomic values, and "error:CODE" for errors.
+ * nodes, "type:value" for atomic values, "map:size" for maps, and
+ * "error:CODE" for errors.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -30,6 +31,7 @@
 #include "private/xp3double.h"
 #include "private/xp3eval.h"
 #include "private/xp3funcitem.h"
+#include "private/xp3map.h"
 #include "private/xp3nodes.h"
 #include "private/xp3ops.h"
 #include "private/xp3regex.h"
@@ -95,6 +97,8 @@ describeItem(const xp3Sequence *seq, size_t index, char *out, size_t size) {
                      (value != NULL) ? (const char *) value : "?");
         else if ((found > 0) && (item.kind == XP3_ITEM_FUNCTION))
             describeFunction(item.u.function, out, size);
+        else if ((found > 0) && (item.kind == XP3_ITEM_MAP))
+            snprintf(out, size, "map:%lu", (unsigned long) item.u.map->size);
         else
             snprintf(out, size, "?");
         if (found > 0)
@@ -2195,12 +2199,433 @@ static const xp3EvalCase xp3Cases[] = {
     { "sort(1, (), function($x) { error() })", "error:FOER0000" },
     { "sort(('b', 'a'), 5)", "error:XPTY0004" },
 
+    /* Map constructors (3.11.1.1): keys are atomized, one atomic value
+     * each, and a duplicate key is XQDY0137 */
+    { "map {}", "map:0" },
+    { "map { 1: 2 }", "map:1" },
+    { "map { 'a': 1, 'b': (2, 3) }?b", "integer:2 integer:3" },
+    { "map { 'a': 1, 'b': () }?b", "" },
+    { "map:keys(map { @a: 1 }) instance of xs:untypedAtomic",
+      "boolean:true" },
+    { "map { (): 1 }", "error:XPTY0004" },
+    { "map { (1, 2): 1 }", "error:XPTY0004" },
+    { "map { map {}: 1 }", "error:FOTY0013" },
+    { "map { upper-case#1: 1 }", "error:FOTY0013" },
+    { "map { 1: 1, 1.0e0: 2 }", "error:XQDY0137" },
+    { "map { 'a': 1, xs:untypedAtomic('a'): 2 }", "error:XQDY0137" },
+    { "map { 'a': 1, xs:anyURI('a'): 2 }", "error:XQDY0137" },
+    { "map { xs:dayTimeDuration('PT0S'): 1, "
+      "xs:yearMonthDuration('P0M'): 2 }", "error:XQDY0137" },
+    { "map { 0.1: 1, 0.1e0: 2 } => map:size()", "integer:2" },
+    /* Each key, then its value, left to right; a duplicate is found
+     * when the entry goes in */
+    { "map { 1 div 0: 1, 1: 2 }", "error:FOAR0001" },
+    { "map { 1: 1 div 0, 1: 2 }", "error:FOAR0001" },
+    { "map { 1: 2, 1: 1 div 0 }", "error:FOAR0001" },
+    { "map { 1: 2, 1: 3, 1 div 0: 4 }", "error:XQDY0137" },
+    { "map { 'a': map { 'b': 5 } }?a?b", "integer:5" },
+
+    /* op:same-key (F&O 3.1, 17.1.1): numbers by exact value, strings
+     * by codepoints, dates and times with a timezone only against one
+     * with a timezone, and no key of one group equals one of another */
+    { "map:contains(map { 1: 0 }, 1.0), map:contains(map { 1: 0 }, 1e0), "
+      "map:contains(map { 1: 0 }, xs:float('1')), "
+      "map:contains(map { 1.5: 0 }, xs:float('1.5')), "
+      "map:contains(map { 0.1: 0 }, 0.1e0), "
+      "map:contains(map { 0.1e0: 0 }, xs:float('0.1'))",
+      "boolean:true boolean:true boolean:true boolean:true boolean:false "
+      "boolean:false" },
+    { "map:contains(map { xs:decimal('0.1000000000000000055511151231257827"
+      "021181583404541015625'): 0 }, 0.1e0), "
+      "map:contains(map { 1.0000000000000000000000000001: 0 }, 1e0), "
+      "map:contains(map { 9007199254740993: 0 }, 9007199254740992e0), "
+      "map:contains(map { 9007199254740992: 0 }, 9007199254740992e0), "
+      "map:contains(map { 1e20: 0 }, 100000000000000000000)",
+      "boolean:true boolean:false boolean:false boolean:true boolean:true" },
+    { "map:contains(map { 0: 0 }, -0.0e0), "
+      "map:contains(map { xs:float('-0'): 0 }, 0), "
+      "map:contains(map { xs:double('INF'): 0 }, xs:float('INF')), "
+      "map:contains(map { xs:double('INF'): 0 }, xs:double('-INF')), "
+      "map:contains(map { xs:double('NaN'): 0 }, xs:float('NaN'))",
+      "boolean:true boolean:true boolean:true boolean:false boolean:true" },
+    { "map:contains(map { 'a': 0 }, xs:anyURI('a')), "
+      "map:contains(map { xs:anyURI('a'): 0 }, xs:untypedAtomic('a')), "
+      "map:contains(map { 'a': 0 }, xs:NCName('a')), "
+      "map:contains(map { 'a': 0 }, 'A'), "
+      "map:contains(map { '1': 0 }, 1), "
+      "map:contains(map { true(): 0 }, 1), "
+      "map:contains(map { QName('', 'b'): 0 }, 'b')",
+      "boolean:true boolean:true boolean:true boolean:false boolean:false "
+      "boolean:false boolean:false" },
+    { "map:contains(map { xs:date('2020-01-01'): 0 }, "
+      "xs:date('2020-01-01Z')), "
+      "map:contains(map { xs:date('2020-01-01Z'): 0 }, "
+      "xs:date('2020-01-01+00:00')), "
+      "map:contains(map { xs:dateTime('2020-01-01T12:00:00Z'): 0 }, "
+      "xs:dateTime('2020-01-02T02:00:00+14:00')), "
+      "map:contains(map { xs:date('2020-01-01'): 0 }, "
+      "xs:dateTime('2020-01-01T00:00:00')), "
+      "map:contains(map { xs:time('24:00:00'): 0 }, xs:time('00:00:00')), "
+      "map:contains(map { xs:time('05:00:00+05:00'): 0 }, "
+      "xs:time('00:00:00Z'))",
+      "boolean:false boolean:true boolean:true boolean:false boolean:true "
+      "boolean:true" },
+    { "map:contains(map { xs:duration('P1D'): 0 }, "
+      "xs:dayTimeDuration('PT24H')), "
+      "map:contains(map { xs:duration('P1M'): 0 }, "
+      "xs:dayTimeDuration('P30D')), "
+      "map:contains(map { xs:duration('P1Y'): 0 }, "
+      "xs:yearMonthDuration('P12M')), "
+      "map:contains(map { xs:hexBinary('41'): 0 }, "
+      "xs:base64Binary('QQ==')), "
+      "map:contains(map { xs:hexBinary('4a'): 0 }, xs:hexBinary('4A')), "
+      "map:contains(map { QName('urn:x', 'a:b'): 0 }, "
+      "QName('urn:x', 'c:b'))",
+      "boolean:true boolean:false boolean:true boolean:false boolean:true "
+      "boolean:true" },
+    /* The spec over Saxon: with different timezones, the instants of
+     * dates, gYears, gDays and times differ, and xs:time isn't reduced
+     * modulo 24 hours (F&O 3.1, 9.4.4, 9.4.7, 9.4.11 and 9.4.14) */
+    { "map:size(map:merge((map { xs:date('2020-01-01-01:00'): 1 }, "
+      "map { xs:date('2020-01-01Z'): 2 })))", "integer:2" },
+    { "map:contains(map { xs:gYear('2020-12:00'): 0 }, "
+      "xs:gYear('2020+12:00')), "
+      "map:contains(map { xs:gDay('---01-01:00'): 0 }, xs:gDay('---01Z')), "
+      "map:contains(map { xs:time('08:00:00+09:00'): 0 }, "
+      "xs:time('17:00:00-06:00')), "
+      "map:size(map { xs:time('23:00:00-01:00'): 1, "
+      "xs:time('00:00:00Z'): 2 })",
+      "boolean:false boolean:false boolean:false integer:2" },
+    /* Keys equal across types hash equal */
+    { "let $m := map:merge(for $i in 1 to 2000 return map { $i: $i }) "
+      "return every $i in 1 to 2000 satisfies "
+      "$m(xs:double($i)) = $i and $m(xs:float($i)) = $i and "
+      "$m(xs:decimal($i)) = $i and $m(xs:unsignedShort($i)) = $i",
+      "boolean:true" },
+    { "let $m := map:merge(for $i in 1 to 500 return map { $i div 4: $i }) "
+      "return every $i in 1 to 500 satisfies "
+      "$m(xs:double($i) div 4) = $i and $m(xs:float($i) div 4) = $i",
+      "boolean:true" },
+    { "let $m := map:merge(for $i in 1 to 500 return "
+      "map { xs:dateTime('2020-01-01T00:00:00Z') + "
+      "xs:dayTimeDuration('PT1H') * $i: $i }) "
+      "return every $i in 1 to 500 satisfies "
+      "$m(adjust-dateTime-to-timezone(xs:dateTime('2020-01-01T00:00:00Z') "
+      "+ xs:dayTimeDuration('PT1H') * $i, xs:dayTimeDuration('PT5H'))) "
+      "= $i", "boolean:true" },
+    { "let $m := map:merge(for $i in 1 to 500 return "
+      "map { string($i): $i }) "
+      "return every $i in 1 to 500 satisfies "
+      "$m(xs:anyURI(string($i))) = $i and "
+      "$m(xs:untypedAtomic(string($i))) = $i and empty($m($i))",
+      "boolean:true" },
+    { "map { xs:duration('P1Y1D'): 1 }(xs:duration('P12MT24H')), "
+      "map { 1e400: 2 }(xs:float('INF'))", "integer:1 integer:2" },
+    /* The order of keys is fixed, the same for map:keys, ?* and
+     * map:for-each */
+    { "map:keys(map { 'c': 1, 'a': 2, 'b': 3 })",
+      "string:c string:a string:b" },
+    { "map { 'c': 1, 'a': 2, 'b': 3 }?*", "integer:1 integer:2 integer:3" },
+    { "map:for-each(map { 'c': 1, 'a': 2, 'b': 3 }, "
+      "function($k, $v) { $k })", "string:c string:a string:b" },
+    { "map:keys(map { 1.0: 0, 1.5e0: 1, xs:float('2.5'): 2, 3: 3, "
+      "'x': 4 })",
+      "string:x integer:3 decimal:1 double:1.5 float:2.5" },
+
+    /* A map called as a function (3.11.1.2): the argument is converted
+     * to one atomic value, and xs:untypedAtomic stays untyped */
+    { "map { 1: 2 }(1), map { 1: 2 }(1.0e0), map { 1: 2 }(2)",
+      "integer:2 integer:2" },
+    { "map { '1': 2 }(@a), map { 1: 2 }(@a)", "integer:2" },
+    { "map { 1: 2 }(())", "error:XPTY0004" },
+    { "map { 1: 2 }((1, 2))", "error:XPTY0004" },
+    { "map { 1: 2 }(map {})", "error:FOTY0013" },
+    { "map { 1: 2 }(1, 2)", "error:XPTY0004" },
+    { "let $m := map { 1: 2 } return $m(?)(1)", "integer:2" },
+    /* The spec over Saxon: a partial application of a map is a
+     * function item, not a map (3.1.5.1) */
+    { "map { 1: 2 }(?) instance of map(*), "
+      "map { 1: 2 }(?) instance of function(xs:anyAtomicType) as item()*",
+      "boolean:false boolean:true" },
+    { "function-name(map {}), function-arity(map {}), "
+      "function-arity(map { 1: 2 }(?))", "integer:1 integer:1" },
+
+    /* Lookups (3.11.3): in the order of the maps, then of the keys */
+    { "map { 'a': 1 }?a, map { 1: 'x' }?1, map { '1': 'x' }?1, "
+      "map { 1.0: 'y' }?1", "integer:1 string:x string:y" },
+    { "map { 'a': 1 }?b", "" },
+    { "(map { 'a': 1, 'b': 2 }, map { 'a': 3 })?a", "integer:1 integer:3" },
+    { "(map { 1: 'a', 2: 'b' }, map { 1: 'c' })?(2, 1)",
+      "string:b string:a string:c" },
+    { "sort(map { 1: (1, 2), 2: 3 }?*)", "integer:1 integer:2 integer:3" },
+    { "(map { 1: 2 }, map { 3: 4 })?*", "integer:2 integer:4" },
+    { "map { 1: 2 }?99999999999999999999", "" },
+    { "map { 1: 2 }?(@a), map { '1': 3 }?(@a)", "integer:3" },
+    { "map { 1: 2 }?(map {})", "error:FOTY0013" },
+    { "(1)?*", "error:XPTY0004" },
+    { "(1)?a", "error:XPTY0004" },
+    { "(map { 1: 2 }, 1)?1", "error:XPTY0004" },
+    { "(upper-case#1)?1", "error:XPTY0004" },
+    /* The key expression is evaluated once, and only for a map */
+    { "()?a, ()?(error())", "" },
+    { "map { 1: 2 }?(error())", "error:FOER0000" },
+    { "(map { 1: 2 }, map { 1: 3 })?(1, 1)",
+      "integer:2 integer:2 integer:3 integer:3" },
+    /* Unary lookups apply to the context item */
+    { "map { 'a': 1, 'b': 2 }[?a = 1] ! ?b", "integer:2" },
+    { "(map { 'a': 1 }, map { 'a': 2 })[?a = 2]?a", "integer:2" },
+    { "(map { 1: 'a', 2: 'b' }) ! ?*", "string:b string:a" },
+    { "?a", "error:XPTY0004" },
+    { "function() { ?a }()", "error:XPDY0002" },
+
+    /* Map tests (2.5.5.8): matching, never conversion */
+    { "map {} instance of map(*), "
+      "map {} instance of map(xs:integer, xs:string), "
+      "map { 1: 'a' } instance of map(xs:integer, xs:string), "
+      "map { 1: 'a' } instance of map(xs:string, item()*)",
+      "boolean:true boolean:true boolean:true boolean:false" },
+    { "map { 1: (1, 2) } instance of map(xs:integer, xs:integer), "
+      "map { 1: (1, 2) } instance of map(xs:integer, xs:integer+), "
+      "map { 1: @a } instance of map(xs:integer, xs:integer), "
+      "map { 1: @a } instance of map(xs:integer, attribute())",
+      "boolean:false boolean:true boolean:false boolean:true" },
+    { "map { 1: map { 2: 3 } } instance of "
+      "map(xs:integer, map(xs:integer, xs:integer)), "
+      "map { 1: map { 2: 'x' } } instance of "
+      "map(xs:integer, map(xs:integer, xs:integer))",
+      "boolean:true boolean:false" },
+    { "map {} instance of function(*), map {} instance of item(), "
+      "upper-case#1 instance of map(*), 1 instance of map(*)",
+      "boolean:true boolean:true boolean:false boolean:false" },
+    { "function($m as map(xs:integer, xs:integer)) { 1 }(map { 1: @a })",
+      "error:XPTY0004" },
+    { "function() as map(*) { map { 1: 2 } }()", "map:1" },
+    { "map { 1: 2 } treat as map(xs:string, item()*)", "error:XPDY0050" },
+    { "map { 1: 2 } treat as map(xs:integer, item()*)", "map:1" },
+    { "map {} instance of map(node(), item())", "error:XPST0003" },
+    { "map {} instance of map(xs:anyType, item())", "error:XPST0051" },
+    /* Against a typed function test (2.5.5.7): arity 1, a parameter of
+     * exactly one atomic value, a result that allows () */
+    { "map { 1: 'a' } instance of function(xs:anyAtomicType) as item()*, "
+      "map { 1: 'a' } instance of function(xs:integer) as xs:string?, "
+      "map { 1: 'a' } instance of function(xs:integer) as xs:string, "
+      "map { 1: 'a' } instance of function(xs:integer?) as item()*",
+      "boolean:true boolean:true boolean:false boolean:false" },
+    { "map { 1: 'a' } instance of function(item()) as item()*, "
+      "map { 1: 'a' } instance of "
+      "function(xs:integer, xs:integer) as item()*, "
+      "map { 1: 'a' } instance of function(xs:integer) as xs:integer?, "
+      "map {} instance of function(xs:string) as empty-sequence()",
+      "boolean:false boolean:false boolean:false boolean:true" },
+    /* Function coercion (3.1.5.3) wraps the map, which is then no
+     * longer a map */
+    { "function($f as function(xs:anyAtomicType) as item()*) "
+      "{ $f instance of map(*) }(map { 1: 'a' })", "boolean:false" },
+    { "function($f as function(xs:integer) as xs:string?) "
+      "{ $f(1), $f(2) }(map { 1: 'a' })", "string:a" },
+    { "function($f as function(xs:integer) as xs:integer?) "
+      "{ $f(1) }(map { 1: 'a' })", "error:XPTY0004" },
+    { "function($m as map(*)) { $m?1 }(map { 1: 'a' })", "string:a" },
+
+    /* Maps in the higher-order functions */
+    { "for-each((1, 2, 3), map { 1: 'a', 2: 'b' })", "string:a string:b" },
+    { "filter((1, 2, 3), map { 1: true(), 2: false(), 3: true() })",
+      "integer:1 integer:3" },
+    { "sort((1, 2, 3), (), map { 1: 3, 2: 1, 3: 2 })",
+      "integer:2 integer:3 integer:1" },
+    { "fold-left((1, 2), 0, map {})", "error:XPTY0004" },
+    { "for-each-pair(1, 2, map {})", "error:XPTY0004" },
+    { "map:for-each(map {}, map {})", "error:XPTY0004" },
+    { "map:for-each(map {}, function($k) { $k })", "error:XPTY0004" },
+    { "map:for-each(map {}, function($k, $v) { $k })", "" },
+    { "sort(map:for-each(map { 1: 2, 3: 4 }, function($k, $v) "
+      "{ $k + $v }))", "integer:3 integer:7" },
+
+    /* The map functions (F&O 3.1, 17.1) */
+    { "map:size(map {}), map:size(map { 1: 2, 'a': (3, 4) })",
+      "integer:0 integer:2" },
+    { "map:keys(map {})", "" },
+    { "map:get(map { 1: 'a' }, 1.0e0), map:get(map { 1: 'a' }, 2), "
+      "map:contains(map { 1: () }, 1), map:contains(map { 1: () }, 2)",
+      "string:a boolean:true boolean:false" },
+    { "map:get((), 1)", "error:XPTY0004" },
+    { "map:get(map {}, ())", "error:XPTY0004" },
+    { "map:get(1, 1)", "error:XPTY0004" },
+    { "map:put(map { 1: 'a' }, 1.0, 'b') ! (map:keys(.), ?1)",
+      "decimal:1 string:b" },
+    { "map:put(map { 1: 'a' }, 2, ('b', 'c'))?2", "string:b string:c" },
+    { "let $m := map { 1: 'a' }, $n := map:put($m, 2, 'b') "
+      "return (map:size($m), map:size($n), $m?2)", "integer:1 integer:2" },
+    { "map:entry('a', (1, 2))?a", "integer:1 integer:2" },
+    { "map:entry((), 1)", "error:XPTY0004" },
+    { "map:entry(map {}, 1)", "error:FOTY0013" },
+    { "map:size(map:remove(map { 1: 'a', 2: 'b' }, "
+      "(1.0e0, 'x', xs:float('2'))))", "integer:0" },
+    { "map:keys(map:remove(map { 1: 2, 3: 4 }, (@a, 3)))", "integer:1" },
+    { "let $m := map { 1: 2 } "
+      "return (map:size(map:remove($m, 1)), map:size($m))",
+      "integer:0 integer:1" },
+    { "map:size(map:remove(map { 1: 2 }, ()))", "integer:1" },
+    { "map:find(map {}, 1)", "error:UNSUPPORTED" },
+    /* map:merge (17.1.2) and its duplicates option (1.5) */
+    { "map:merge(()), map:merge((map { 1: 'a' }, map { 2: 'b' }))",
+      "map:0 map:2" },
+    { "map:merge((map { 1: 'a' }, map { 1.0: 'b' })) "
+      "! (map:keys(.) instance of xs:integer, ?1)",
+      "boolean:true string:a" },
+    { "map:merge((map { 1: 'a' }, map { 1.0: 'b' }), "
+      "map { 'duplicates': 'use-first' }) "
+      "! (map:keys(.) instance of xs:integer, ?1)",
+      "boolean:true string:a" },
+    { "map:merge((map { 1: 'a' }, map { 1.0: 'b' }, map { 1e0: 'c' }), "
+      "map { 'duplicates': 'use-any' }) "
+      "! (map:keys(.) instance of xs:integer, ?1)",
+      "boolean:true string:a" },
+    { "map:merge((map { 1: 'a' }, map { 1.0: 'b' }), "
+      "map { 'duplicates': 'use-last' }) "
+      "! (map:keys(.) instance of xs:decimal, ?1)",
+      "boolean:true string:b" },
+    { "map:merge((map { 1: 'a' }, map { 1.0: 'b' }), "
+      "map { 'duplicates': 'combine' }) "
+      "! (map:keys(.) instance of xs:decimal, ?1)",
+      "boolean:true string:a string:b" },
+    { "map:merge((map { 1: (1, 2) }, map { 1: () }, map { 1: 3 }, "
+      "map { 2: 4 }), map { 'duplicates': 'combine' }) ! (?1, ?2)",
+      "integer:1 integer:2 integer:3 integer:4" },
+    { "map:merge((map { 1: 'a' }, map { 2: 'b' }), "
+      "map { 'duplicates': 'reject' }) => map:size()", "integer:2" },
+    { "map:merge((map { 1: 'a' }, map { 1: 'b' }), "
+      "map { 'duplicates': 'reject' })", "error:FOJS0003" },
+    { "map:merge((map { 1: 'a' }, map { 1: 'b' }), "
+      "map { 'duplicates': xs:untypedAtomic('use-last') })?1, "
+      "map:merge((map { 1: 'a' }, map { 1: 'b' }), "
+      "map { 'duplicates': xs:anyURI('use-last') })?1, "
+      "map:merge((map { 1: 'a' }, map { 1: 'b' }), "
+      "map { 'duplicates': xs:token('use-last') })?1, "
+      "map:merge((map { 1: 'a' }, map { 1: 'b' }), "
+      "map { xs:untypedAtomic('duplicates'): 'use-last' })?1",
+      "string:b string:b string:b string:b" },
+    { "map:merge((map { 1: 'a' }, map { 1: 'b' }), "
+      "map { 'foo': 'bar', QName('urn:x', 'duplicates'): 'reject' })?1",
+      "string:a" },
+    { "map:merge((), map { 'duplicates': 'bogus' })", "error:FOJS0005" },
+    { "map:merge((map { 1: 'a' }, map { 1: 'b' }), "
+      "map { 'duplicates': 'USE-LAST' })", "error:FOJS0005" },
+    { "map:merge((map { 1: 'a' }, map { 1: 'b' }), "
+      "map { 'duplicates': ' use-last ' })", "error:FOJS0005" },
+    { "map:merge((), map { 'duplicates': 1 })", "error:XPTY0004" },
+    { "map:merge((), map { 'duplicates': () })", "error:XPTY0004" },
+    { "map:merge((), map { 'duplicates': ('use-first', 'use-last') })",
+      "error:XPTY0004" },
+    { "map:merge((map {}, 1))", "error:XPTY0004" },
+    { "map:merge(map { 1: 2 }, ())", "error:XPTY0004" },
+    { "map:merge(map { 1: 2 }, map {}) instance of "
+      "map(xs:integer, xs:integer)", "boolean:true" },
+
+    /* deep-equal (F&O 3.1, 14.2.3): keys by op:same-key, values under
+     * the collation */
+    { "deep-equal(map {}, map {}), "
+      "deep-equal(map { 1: 'a' }, map { 1.0e0: 'a' }), "
+      "deep-equal(map { 1: 'a' }, map { 1: 'A' }), "
+      "deep-equal(map { 1: 'a' }, map { '1': 'a' }), "
+      "deep-equal(map { 1: 2 }, map { 1: 2, 3: 4 })",
+      "boolean:true boolean:true boolean:false boolean:false "
+      "boolean:false" },
+    { "deep-equal(map { 1: 'a' }, map { 1: 'A' }, " HTML_ASCII "), "
+      "deep-equal(map { 'a': 1 }, map { 'A': 1 }, " HTML_ASCII ")",
+      "boolean:true boolean:false" },
+    { "deep-equal(map { 1: (1, 2) }, map { 1: (2, 1) }), "
+      "deep-equal(map { 1: x[1] }, map { 1: x[1] }), "
+      "deep-equal((map {}, 1), (map {}, 2)), deep-equal(map {}, 1), "
+      "deep-equal(map { 1: map { 2: 3 } }, map { 1: map { 2: 3 } })",
+      "boolean:false boolean:true boolean:false boolean:false "
+      "boolean:true" },
+    /* The spec over Saxon: a function item that is not a map is
+     * FOTY0015, also against a map, but only once it is compared */
+    { "deep-equal(map {}, upper-case#1)", "error:FOTY0015" },
+    { "deep-equal(upper-case#1, map {})", "error:FOTY0015" },
+    { "deep-equal(map { 1: upper-case#1 }, map { 2: 1 })",
+      "boolean:false" },
+    { "deep-equal(map { 1: upper-case#1 }, map { 1: 1 })",
+      "error:FOTY0015" },
+
+    /* Operations that reject a map */
+    { "data(map {})", "error:FOTY0013" },
+    { "map {} + 1", "error:FOTY0013" },
+    { "map {} = 1", "error:FOTY0013" },
+    { "map { 1: 2 } eq map { 1: 2 }", "error:FOTY0013" },
+    { "string(map {})", "error:FOTY0014" },
+    { "boolean(map {})", "error:FORG0006" },
+    { "if (map {}) then 1 else 2", "error:FORG0006" },
+    { "boolean((x[1], map {}))", "boolean:true" },
+    { "map {} is x[1]", "error:XPTY0004" },
+    { "map {} | x", "error:XPTY0004" },
+    { "map {}/x", "error:XPTY0019" },
+    { "x[1]/map { 1: 2 }", "map:1" },
+    { "not(map {})", "error:FORG0006" },
+    { "map {} || 'a'", "error:FOTY0013" },
+    { "xs:string(map {})", "error:FOTY0013" },
+    { "distinct-values(map {})", "error:FOTY0013" },
+    { "sort(map {})", "error:FOTY0013" },
+    { "index-of(map {}, 1)", "error:FOTY0013" },
+    { "sum(map {})", "error:FOTY0013" },
+    { "string-join(map {})", "error:FOTY0013" },
+    { "map:remove(map { 1: 2 }, map {})", "error:FOTY0013" },
+    { "count((map {}, map {}))", "integer:2" },
+
+    /* More rows of the research tables */
+    { "filter((1, 2, 3), map { 1: true(), 3: true() })", "error:XPTY0004" },
+    { "filter((1, 2), map { 1: 'true', 2: true() })", "error:XPTY0004" },
+    { "map:for-each(map { 1: 2 }, function($k as xs:string, $v) { $k })",
+      "error:XPTY0004" },
+    { "map:for-each(map { 1: 2 }, function($k, $v as xs:string) { $k })",
+      "error:XPTY0004" },
+    { "map:for-each(map { 1: 2 }, ())", "error:XPTY0004" },
+    { "map:size(()), map:size((map {}, map {}))", "error:XPTY0004" },
+    { "map:keys(())", "error:XPTY0004" },
+    { "map:put(map {}, (), 1)", "error:XPTY0004" },
+    { "map:put((), 1, 1)", "error:XPTY0004" },
+    { "map:contains(map { 1: 2 }, (1, 2))", "error:XPTY0004" },
+    { "function($f as function(xs:integer) as xs:string) "
+      "{ function-name($f), function-arity($f) }(map { 1: 'a' })",
+      "integer:1" },
+    { "function($f as function(xs:integer) as xs:string) "
+      "{ $f(2) }(map { 1: 'a' })", "error:XPTY0004" },
+    { "function($f as function(xs:integer) as xs:string) "
+      "{ $f('x') }(map { 1: 'a' })", "error:XPTY0004" },
+    { "function($f as function(xs:integer, xs:integer) as xs:string) "
+      "{ 1 }(map { 1: 'a' })", "error:XPTY0004" },
+    { "function($m as map(xs:integer, xs:string)) { $m }(map { 1: 2 })",
+      "error:XPTY0004" },
+    { "map { xs:int(1): 'a' } instance of map(xs:integer, xs:string), "
+      "map { 1: 'a' } instance of map(xs:int, xs:string), "
+      "map { 1: 'a', 1.5: 'b' } instance of map(xs:numeric, xs:string), "
+      "map {} instance of map(xs:error, item()*), "
+      "map { 1: 'a' } instance of map(xs:error, item()*)",
+      "boolean:true boolean:false boolean:true boolean:true boolean:false" },
+    { "map { 1: 'a' } instance of map(xs:untypedAtomic, item()*), "
+      "map { xs:untypedAtomic('a'): 1 } instance of "
+      "map(xs:string, xs:integer), "
+      "map { 1: 'a' } instance of map(xs:QName, item()*), "
+      "map {} instance of array(*), "
+      "map {} instance of function(xs:integer) as item()*",
+      "boolean:false boolean:false boolean:false boolean:false "
+      "boolean:true" },
+    { "map {} instance of map(xs:NMTOKENS, item()*)", "error:XPST0051" },
+    { "map {} instance of map(xs:anySimpleType, item()*)",
+      "error:XPST0051" },
+    { "1 treat as map(*)", "error:XPDY0050" },
+    { "map {} treat as map(xs:string, xs:integer)", "map:0" },
+    { "deep-equal(map { xs:double('NaN'): 1 }, map { xs:float('NaN'): 1 }), "
+      "deep-equal(map { 1: xs:double('NaN') }, map { 1: xs:double('NaN') }), "
+      "deep-equal(map { xs:date('2020-01-01'): 1 }, "
+      "map { xs:date('2020-01-01Z'): 1 })",
+      "boolean:true boolean:true boolean:false" },
+
     /* Not implemented yet */
     { "analyze-string('a', 'b')", "error:UNSUPPORTED" },
     { "'a' => analyze-string('b')", "error:UNSUPPORTED" },
     { "apply(concat#2, ['a', 'b'])", "error:UNSUPPORTED" },
-    { "map { 1: 2 }", "error:UNSUPPORTED" },
-    { "(1)?*", "error:UNSUPPORTED" },
 };
 
 static xmlDocPtr
@@ -4141,6 +4566,28 @@ testSortKeySteps(void) {
     checkEval(NULL, ctx, "count(sort(1 to 100, (), "
               "function($x) { 1 to 100000 }))", "error:XPDY0130");
     xp3FreeDynamicContext(ctx);
+}
+
+/*
+ * Nested maps: a chain a million maps deep frees without recursion,
+ * and recursion through one in fn:deep-equal and in type matching
+ * ends at the depth limit
+ */
+static void
+testMapChains(void) {
+    checkEval(NULL, NULL, "fold-left(1 to 1000000, map {}, "
+              "function($m, $i) { map { 1: $m } }) instance of map(*)",
+              "boolean:true");
+    checkEval(NULL, NULL, "let $a := fold-left(1 to 100, map {}, "
+              "function($m, $i) { map { 1: $m } }), "
+              "$b := fold-left(1 to 100, map {}, "
+              "function($m, $i) { map { 1: $m } }) "
+              "return deep-equal($a, $b)", "boolean:true");
+    checkEval(NULL, NULL, "let $a := fold-left(1 to 3000, map {}, "
+              "function($m, $i) { map { 1: $m } }), "
+              "$b := fold-left(1 to 3000, map {}, "
+              "function($m, $i) { map { 1: $m } }) "
+              "return deep-equal($a, $b)", "error:XPDY0130");
 }
 
 /*
@@ -7046,6 +7493,45 @@ static const char *const xp3AllocHigherOrderExpected =
     "integer:3 integer:8 integer:1 integer:2 integer:3 integer:4 "
     "integer:5 string:x2 string:x1 string:A string:a string:b";
 
+/* Map constructors, lookups, calls, map tests and coercion; the merge
+ * has enough keys to split nodes */
+static const char *const xp3AllocMaps =
+    "let $m := map { 'a': 1, 2: (x[1], 3), @a: map { 4: 5 } }, "
+    "$n := map:merge(for $i in 1 to 40 return map { $i: $i * $i }), "
+    "$f := function($g as function(xs:integer) as xs:integer?) "
+    "{ $g(6) } "
+    "return ($m?a, $m?2, $m(@a)?4, ($m, $n)?(2, 7), map:size($n), "
+    "$m instance of map(xs:anyAtomicType, item()*), "
+    "$n instance of map(xs:integer, xs:integer), "
+    "$n instance of function(xs:integer) as xs:integer?, "
+    "$f($n), $n(?)(3), for-each((1, 2), $n), "
+    "deep-equal($n, map:merge(for $i in reverse(1 to 40) "
+    "return map { $i: $i * $i })), map { 1: 2 }?*)";
+
+static const char *const xp3AllocMapsExpected =
+    "integer:1 e:x#x1 integer:3 integer:5 e:x#x1 integer:3 integer:4 "
+    "integer:49 integer:40 boolean:true boolean:true boolean:true "
+    "integer:36 integer:9 integer:1 integer:4 boolean:true integer:2";
+
+/* The map functions, each duplicates mode of map:merge among them */
+static const char *const xp3AllocMapFunctions =
+    "let $m := map { 1: 'a', 2: 'b', 3: 'c' } "
+    "return (map:keys(map:put($m, 1.0, 'z')) = 1.0, "
+    "map:size(map:remove($m, (2, 5))), map:contains($m, 3), "
+    "map:get($m, 3e0), map:entry('k', 'v')?k, "
+    "sort(map:for-each($m, function($k, $v) { $v || $k })), "
+    "map:merge(($m, map { 1: 'd' }), map { 'duplicates': 'use-last' })?1, "
+    "map:merge(($m, map { 1: 'd' }, map { 1: 'e' }), "
+    "map { 'duplicates': 'combine' })?1, "
+    "map:merge(($m, map { 1: 'd' }), map { 'duplicates': 'use-any' })?1, "
+    "map:size(map:merge(($m, map { 4: 'd' }), "
+    "map { 'duplicates': 'reject' })))";
+
+static const char *const xp3AllocMapFunctionsExpected =
+    "boolean:true integer:2 boolean:true string:c string:v string:a1 "
+    "string:b2 string:c3 string:d string:a string:d string:e string:a "
+    "integer:4";
+
 static xp3Sequence *
 allocatingWork(xmlDocPtr doc, const char *text, char *code, size_t size) {
     xp3StaticContext *sctx = xp3NewStaticContext();
@@ -7204,6 +7690,16 @@ testAllocationFailures(void) {
                             "error:XPTY0004");
     checkAllocationFailures(xp3AllocHigherOrder,
                             xp3AllocHigherOrderExpected);
+    checkAllocationFailures(xp3AllocMaps, xp3AllocMapsExpected);
+    checkAllocationFailures(xp3AllocMapFunctions,
+                            xp3AllocMapFunctionsExpected);
+    /* A map built in part frees what it holds */
+    checkAllocationFailures("map { 1: 2, 3: 4, 1.0: 5 }", "error:XQDY0137");
+    checkAllocationFailures("map:merge((map { 1: 2 }, map { 1: 3 }), "
+                            "map { 'duplicates': 'reject' })",
+                            "error:FOJS0003");
+    checkAllocationFailures("deep-equal(map { 1: 2 }, upper-case#1)",
+                            "error:FOTY0015");
     /* A sort stopped by a comparison or a key frees what it built */
     checkAllocationFailures("sort((3, 1, 'a', 2))", "error:XPTY0004");
     checkAllocationFailures("sort((3, 1, 2), (), function($x) { "
@@ -8165,6 +8661,289 @@ done:
 }
 
 /*
+ * Maps in the API
+ */
+
+/* ex:map($k, $v): a map of one entry, made from the arguments */
+static xp3Sequence *
+extMap(xp3FunctionCall *call, xp3Sequence **args, int count,
+       void *userData) {
+    xp3Error *err = NULL;
+    xp3Sequence *map;
+
+    (void) count;
+    (void) userData;
+    map = xp3NewMapSequence(&args[0], &args[1], 1, &err);
+    if (err != NULL)
+        xp3FunctionError(call, xp3ErrorNamespace(err), xp3ErrorCode(err),
+                         xp3ErrorMessage(err));
+    xp3ErrorFree(err);
+    return(map);
+}
+
+/* The value of a key in the first item of seq, described */
+static void
+checkMapGet(const xp3Sequence *seq, const xp3Sequence *key,
+            const char *expected, const char *what) {
+    xp3Sequence *value = xp3SequenceMapGet(seq, 0, key);
+    char actual[256];
+
+    if (value == NULL) {
+        check(0, what);
+        return;
+    }
+    describe(value, actual, sizeof(actual));
+    check(strcmp(actual, expected) == 0, what);
+    xp3FreeSequence(value);
+}
+
+/* Build a map with xp3NewMapSequence(), and describe the error */
+static void
+checkNewMapError(xp3Sequence **keys, xp3Sequence **values, size_t count,
+                 const char *expected, const char *what) {
+    xp3Error *err = NULL;
+    xp3Sequence *map = xp3NewMapSequence(keys, values, count, &err);
+
+    check((map == NULL) && (err != NULL) &&
+          (strcmp((const char *) xp3ErrorCode(err), expected) == 0), what);
+    xp3FreeSequence(map);
+    xp3ErrorFree(err);
+}
+
+/*
+ * A map result read through the API, and a map built with
+ * xp3NewMapSequence() bound to a variable
+ */
+static void
+testMapApi(void) {
+    const int64_t ints[] = { 1, 2 };
+    const double one = 1.0;
+    const double two = 2.0;
+    const xmlChar *strs[] = { BAD_CAST "a", BAD_CAST "b" };
+    xp3DynamicContext *ctx = xp3NewDynamicContext();
+    xp3StaticContext *sctx = xp3NewStaticContext();
+    xp3Sequence *result = NULL;
+    xp3Sequence *keys[3] = { NULL, NULL, NULL };
+    xp3Sequence *values[3] = { NULL, NULL, NULL };
+    xp3Sequence *same[2];
+    xp3Sequence *made = NULL;
+    xp3Sequence *seq = NULL;
+    xp3Sequence *found = NULL;
+    xp3Error *err = NULL;
+    char actual[256];
+    size_t size = 7;
+
+    keys[0] = xp3NewStringSequence(strs, 1);
+    keys[1] = xp3NewIntegerSequence(ints, 1);
+    keys[2] = xp3NewDoubleSequence(&two, 1);
+    values[0] = xp3NewIntegerSequence(ints, 2);
+    values[1] = xp3NewStringSequence(strs + 1, 1);
+    values[2] = xp3NewStringSequence(strs, 2);
+    if ((ctx == NULL) || (sctx == NULL) || (keys[0] == NULL) ||
+        (keys[1] == NULL) || (keys[2] == NULL) || (values[0] == NULL) ||
+        (values[1] == NULL) || (values[2] == NULL) ||
+        (xp3DeclareVariable(sctx, NULL, BAD_CAST "m") < 0)) {
+        check(0, "map API test set up");
+        goto done;
+    }
+
+    /* Reading a result */
+    result = evaluate(NULL, "map { 'a': 1, 2: (3, 4) }, 5");
+    check((xp3SequenceMapSize(result, 0, &size) == 0) && (size == 2),
+          "the size of a map");
+    size = 7;
+    check((xp3SequenceMapSize(result, 1, &size) < 0) && (size == 7) &&
+          (xp3SequenceMapSize(result, 2, &size) < 0) &&
+          (xp3SequenceMapSize(result, 0, NULL) < 0),
+          "no size for an integer, a missing item or no output");
+    seq = xp3SequenceMapKeys(result, 0);
+    describe(seq, actual, sizeof(actual));
+    check((seq != NULL) && (strcmp(actual, "integer:2 string:a") == 0),
+          "the keys of a map, in map:keys order");
+    check(xp3SequenceMapKeys(result, 1) == NULL, "no keys for an integer");
+    checkMapGet(result, keys[2], "integer:3 integer:4",
+                "a key by op:same-key");
+    checkMapGet(result, keys[1], "", "an absent key");
+    check((xp3SequenceMapGet(result, 0, values[0]) == NULL) &&
+          (xp3SequenceMapGet(result, 0, NULL) == NULL) &&
+          (xp3SequenceMapGet(result, 0, result) == NULL) &&
+          (xp3SequenceMapGet(result, 1, keys[1]) == NULL),
+          "no value for a key that isn't one atomic value, nor from "
+          "an integer");
+
+    /* Building one, and binding it */
+    made = xp3NewMapSequence(keys, values, 2, &err);
+    check((made != NULL) && (err == NULL), "a map made in the API");
+    if (made != NULL) {
+        xp3Expr *expr = xp3Compile(sctx, BAD_CAST "$m?a, $m(1.0), "
+                                   "map:size($m), $m instance of "
+                                   "map(xs:anyAtomicType, item()*)",
+                                   NULL);
+
+        if ((expr != NULL) &&
+            (xp3BindVariable(ctx, NULL, BAD_CAST "m", made) == 0))
+            found = xp3Evaluate(expr, ctx, NULL);
+        describe(found, actual, sizeof(actual));
+        check((found != NULL) &&
+              (strcmp(actual, "integer:1 integer:2 string:b integer:2 "
+                      "boolean:true") == 0),
+              "a map bound to a variable");
+        xp3FreeExpr(expr);
+    }
+    xp3FreeSequence(found);
+    found = xp3NewMapSequence(NULL, NULL, 0, &err);
+    check((xp3SequenceMapSize(found, 0, &size) == 0) && (size == 0) &&
+          (err == NULL), "an empty map");
+    check((xp3NewMapSequence(NULL, values, 1, NULL) == NULL) &&
+          (xp3NewMapSequence(keys, values, (size_t) -1, &err) == NULL) &&
+          (err == NULL), "missing pairs or too many");
+
+    /* Errors */
+    same[0] = keys[1];
+    same[1] = xp3NewDoubleSequence(&one, 1);
+    checkNewMapError(same, values, 2, "XQDY0137",
+                     "1 and 1.0e0 are the same key");
+    xp3FreeSequence(same[1]);
+    checkNewMapError(values, values, 1, "XPTY0004",
+                     "a key of two items");
+    checkNewMapError(&result, values, 1, "XPTY0004",
+                     "a key that is a map");
+
+done:
+    xp3FreeSequence(found);
+    xp3FreeSequence(made);
+    xp3FreeSequence(seq);
+    xp3FreeSequence(result);
+    xp3FreeSequence(keys[0]);
+    xp3FreeSequence(keys[1]);
+    xp3FreeSequence(keys[2]);
+    xp3FreeSequence(values[0]);
+    xp3FreeSequence(values[1]);
+    xp3FreeSequence(values[2]);
+    xp3FreeStaticContext(sctx);
+    xp3FreeDynamicContext(ctx);
+}
+
+/*
+ * An extension function may make a map of its arguments, constants of
+ * its expression: the map gets copies, so it outlives the expression
+ */
+static void
+testExtensionMakesMap(void) {
+    xp3StaticContext *sctx = xp3NewStaticContext();
+    xp3Expr *expr = NULL;
+    xp3Sequence *map = NULL;
+    xp3Sequence *key = NULL;
+    const xmlChar *k = BAD_CAST "k";
+
+    key = xp3NewStringSequence(&k, 1);
+    if ((sctx == NULL) || (key == NULL) ||
+        (xp3DeclareNamespace(sctx, BAD_CAST "ex", BAD_CAST EXT_NS) < 0) ||
+        (xp3RegisterFunction(sctx, BAD_CAST "ex:map($k, $v)", 0, extMap,
+                             NULL, NULL) < 0)) {
+        check(0, "extension map test set up");
+        goto done;
+    }
+    expr = xp3Compile(sctx, BAD_CAST "ex:map('k', concat('con', 'stant'))",
+                      NULL);
+    check((expr != NULL) && (expr->constantCount > 0),
+          "the arguments are constants");
+    if (expr != NULL)
+        map = xp3Evaluate(expr, NULL, NULL);
+    xp3FreeExpr(expr);
+    expr = NULL;
+    check(map != NULL, "the extension returns the map");
+    if (map != NULL)
+        checkMapGet(map, key, "string:constant",
+                    "the map outlives the expression");
+    xp3FreeSequence(map);
+    map = NULL;
+    expr = xp3Compile(sctx, BAD_CAST "ex:map((1, 2), 3)", NULL);
+    if (expr != NULL) {
+        xp3Error *err = NULL;
+
+        map = xp3Evaluate(expr, NULL, &err);
+        check((map == NULL) && (err != NULL) &&
+              (strcmp((const char *) xp3ErrorCode(err), "XPTY0004") == 0),
+              "the extension's error");
+        xp3ErrorFree(err);
+    }
+
+done:
+    xp3FreeSequence(map);
+    xp3FreeSequence(key);
+    xp3FreeExpr(expr);
+    xp3FreeStaticContext(sctx);
+}
+
+/* The map API with each allocation failing in turn */
+static void
+testMapApiAllocationFailures(void) {
+    const int64_t ints[] = { 1, 2, 3 };
+    xp3Sequence *keys[3] = { NULL, NULL, NULL };
+    xp3Sequence *values = xp3NewIntegerSequence(ints, 3);
+    xp3Sequence *vals[3];
+    size_t n;
+    int i;
+
+    for (n = 0; n < 3; n++) {
+        keys[n] = xp3NewIntegerSequence(ints + n, 1);
+        vals[n] = values;
+    }
+    if ((values == NULL) || (keys[0] == NULL) || (keys[1] == NULL) ||
+        (keys[2] == NULL)) {
+        check(0, "map API allocation test set up");
+        goto done;
+    }
+    if (!xp3TestAllocInstall()) {
+        xp3TestSkip("this libxml2 ignores xmlMemSetup()");
+        xp3TestAllocRestore();
+        goto done;
+    }
+    for (i = 0; i < 1000; i++) {
+        xp3Error *err = NULL;
+        xp3Sequence *map;
+        xp3Sequence *got = NULL;
+        xp3Sequence *mapKeys = NULL;
+        int injected;
+
+        xp3TestAllocFailAt(i);
+        map = xp3NewMapSequence(keys, vals, 3, &err);
+        if (map != NULL) {
+            got = xp3SequenceMapGet(map, 0, keys[1]);
+            mapKeys = xp3SequenceMapKeys(map, 0);
+        }
+        injected = xp3TestAllocFailed();
+        xp3TestAllocFailAt(-1);
+
+        if (!injected) {
+            check((map != NULL) && (xp3SequenceLength(got) == 3) &&
+                  (xp3SequenceLength(mapKeys) == 3),
+                  "map API complete after allocation failures");
+        } else {
+            check((map != NULL) ||
+                  ((err != NULL) && (strcmp((const char *) xp3ErrorCode(err),
+                                            "NO_MEMORY") == 0)),
+                  "a failed allocation in xp3NewMapSequence is NO_MEMORY");
+        }
+        xp3FreeSequence(mapKeys);
+        xp3FreeSequence(got);
+        xp3FreeSequence(map);
+        xp3ErrorFree(err);
+        if (!injected)
+            break;
+    }
+    check(i > 0 && i < 1000, "map API allocation failure points exercised");
+    xp3TestAllocRestore();
+
+done:
+    xp3FreeSequence(keys[0]);
+    xp3FreeSequence(keys[1]);
+    xp3FreeSequence(keys[2]);
+    xp3FreeSequence(values);
+}
+
+/*
  * Extension functions that call function items back within the
  * evaluation, with xp3FunctionCallItem()
  */
@@ -8538,6 +9317,7 @@ main(void) {
     XP3_TEST_RUN(testNamespaceSteps);
     XP3_TEST_RUN(testBaseUriSteps);
     XP3_TEST_RUN(testSortKeySteps);
+    XP3_TEST_RUN(testMapChains);
     XP3_TEST_RUN(testUserErrors);
     XP3_TEST_RUN(testTreeChange);
     XP3_TEST_RUN(testInvalidUtf8);
@@ -8575,6 +9355,9 @@ main(void) {
     XP3_TEST_RUN(testExtensionKeep);
     XP3_TEST_RUN(testExtensionCallsItem);
     XP3_TEST_RUN(testExtensionBindsArgument);
+    XP3_TEST_RUN(testMapApi);
+    XP3_TEST_RUN(testExtensionMakesMap);
+    XP3_TEST_RUN(testMapApiAllocationFailures);
     XP3_TEST_RUN(testExtensionCallsBack);
     XP3_TEST_RUN(testSequenceRefAllocationFailures);
     XP3_TEST_RUN(testExtensionAllocationFailures);

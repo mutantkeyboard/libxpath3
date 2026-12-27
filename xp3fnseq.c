@@ -41,6 +41,8 @@
 #include "private/xp3double.h"
 #include "private/xp3eval.h"
 #include "private/xp3func.h"
+#include "private/xp3funcitem.h"
+#include "private/xp3map.h"
 #include "private/xp3nodes.h"
 #include "private/xp3ops.h"
 #include "private/xp3value.h"
@@ -248,6 +250,10 @@ xp3FnString(xp3FuncCall *call, xp3Value **args, int count) {
                 xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
             else
                 length = strlen((const char *) str);
+            break;
+        case XP3_ITEM_MAP:
+            xp3FuncError(call, XP3_ERR_FOTY0014, "a map has no string "
+                         "value");
             break;
         default:
             xp3FuncError(call, XP3_ERR_FOTY0014, "a function item has no "
@@ -1727,21 +1733,130 @@ nodesDeepEqual(xp3FuncCall *call, xmlNodePtr top1, xmlNodePtr top2,
     }
 }
 
-/* Whether items of a kind are maps or arrays, which fn:deep-equal
- * doesn't compare yet */
 static int
-isMapOrArray(xp3ItemKind kind) {
-    return((kind == XP3_ITEM_MAP) || (kind == XP3_ITEM_ARRAY));
+valuesDeepEqual(xp3FuncCall *call, const xp3Value *value1,
+                const xp3Value *value2, xp3Collation collation);
+
+/*
+ * Whether two maps are deep-equal (F&O 3.1, 14.2.3): of the same size,
+ * and every key of the first is the same key (17.1.1) as one of the
+ * second, never compared under the collation, with a deep-equal value.
+ * Each level of maps in the values of maps counts a level of the
+ * evaluation's depth (D88). Returns 1 or 0, or -1 after recording an
+ * error.
+ */
+static int
+mapsDeepEqual(xp3FuncCall *call, const xp3Map *map1, const xp3Map *map2,
+              xp3Collation collation) {
+    xp3MapIter iter;
+    xp3Atomic *key;
+    xp3Value *value1;
+    int equal = 1;
+
+    if (map1->size != map2->size)
+        return(0);
+    if (xp3FuncEnter(call) < 0)
+        return(-1);
+    xp3MapIterInit(&iter, map1);
+    while ((equal > 0) && (xp3MapIterNext(&iter, &key, &value1) > 0)) {
+        xp3MapWork work = { 0, 0 };
+        xp3Value *value2;
+        int found = xp3MapGet(map2, key, &value2, &work);
+
+        if (found < 0) {
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            equal = -1;
+        } else if (xp3FuncMapWork(call, &work) < 0) {
+            equal = -1;
+        } else if (found == 0) {
+            equal = 0;
+        } else {
+            equal = valuesDeepEqual(call, value1, value2, collation);
+        }
+        xp3ValueUnref(value2);
+    }
+    xp3FuncLeave(call);
+    return(equal);
+}
+
+/*
+ * Whether two items are deep-equal (14.2.3): atomic values that are
+ * equal, NaN equal to NaN, nodes as nodesDeepEqual() compares them, and
+ * maps as mapsDeepEqual() does. Items of different kinds are not
+ * equal, but a function item that isn't a map is the type error
+ * FOTY0015 against any item. Returns 1 or 0, or -1 after recording an
+ * error.
+ */
+static int
+itemsDeepEqual(xp3FuncCall *call, xp3Item item1, xp3Item item2,
+               xp3Collation collation) {
+    if ((item1.kind == XP3_ITEM_FUNCTION) ||
+        (item2.kind == XP3_ITEM_FUNCTION)) {
+        xp3FuncError(call, XP3_ERR_FOTY0015, "fn:deep-equal can't compare "
+                     "function items that are not maps");
+        return(-1);
+    }
+    if ((item1.kind == XP3_ITEM_ARRAY) || (item2.kind == XP3_ITEM_ARRAY)) {
+        xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:deep-equal of arrays "
+                     "is not implemented yet");
+        return(-1);
+    }
+    if (item1.kind != item2.kind)
+        return(0);
+    switch (item1.kind) {
+        case XP3_ITEM_ATOMIC:
+            return(atomicsEqual(call, item1.u.atomic, item2.u.atomic,
+                                collation, XP3_NAN_EQUAL));
+        case XP3_ITEM_MAP:
+            return(mapsDeepEqual(call, item1.u.map, item2.u.map,
+                                 collation));
+        default:
+            return(nodesDeepEqual(call, item1.u.node, item2.u.node,
+                                  collation));
+    }
+}
+
+/* Whether two sequences are deep-equal: of the same length, with
+ * deep-equal items at each position. Returns 1 or 0, or -1 after
+ * recording an error. */
+static int
+valuesDeepEqual(xp3FuncCall *call, const xp3Value *value1,
+                const xp3Value *value2, xp3Collation collation) {
+    uint64_t length = xp3ValueCount(value1);
+    uint64_t i;
+    int equal = 1;
+
+    if (length != xp3ValueCount(value2))
+        return(0);
+    if (xp3FuncSteps(call, length) < 0)
+        return(-1);
+    for (i = 0; (equal > 0) && (i < length); i++) {
+        xp3Item item1;
+        xp3Item item2;
+
+        if (xp3ValueItemAt(value1, i, &item1) <= 0) {
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            return(-1);
+        }
+        if (xp3ValueItemAt(value2, i, &item2) <= 0) {
+            xp3ItemUnref(item1);
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            return(-1);
+        }
+        equal = itemsDeepEqual(call, item1, item2, collation);
+        xp3ItemUnref(item1);
+        xp3ItemUnref(item2);
+    }
+    return(equal);
 }
 
 /**
  * fn:deep-equal#2 and #3 (F&O 3.1, 14.2.3): whether two sequences have
- * the same length and deep-equal items at each position: atomic values
- * that are equal, NaN equal to NaN, and nodes as nodesDeepEqual()
- * compares them. An atomic value is never equal to a node. Comparing a
- * function item with any item is the type error FOTY0015. Maps and
- * arrays come with Part 12; until then comparing one raises
- * UNSUPPORTED.
+ * the same length and deep-equal items at each position
+ * (itemsDeepEqual()). Comparing a function item that isn't a map with
+ * any item is the type error FOTY0015, also against a map, and also in
+ * the value of a map, once that value is compared. Arrays are not
+ * implemented yet.
  *
  * @param call   the call
  * @param args   the two sequences (item()*) and the collation
@@ -1751,51 +1866,12 @@ isMapOrArray(xp3ItemKind kind) {
  */
 xp3Value *
 xp3FnDeepEqual(xp3FuncCall *call, xp3Value **args, int count) {
-    uint64_t length = xp3ValueCount(args[0]);
     xp3Collation collation;
-    uint64_t i;
-    int equal = 1;
+    int equal;
 
     if (callCollation(call, args, count, 2, &collation) < 0)
         return(NULL);
-    if (length != xp3ValueCount(args[1]))
-        return(xp3FuncAtomic(call, xp3AtomicNewBoolean(0)));
-    if (xp3FuncSteps(call, length) < 0)
-        return(NULL);
-    for (i = 0; (equal > 0) && (i < length); i++) {
-        xp3Item item1;
-        xp3Item item2;
-
-        if (xp3ValueItemAt(args[0], i, &item1) <= 0) {
-            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
-            return(NULL);
-        }
-        if (xp3ValueItemAt(args[1], i, &item2) <= 0) {
-            xp3ItemUnref(item1);
-            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
-            return(NULL);
-        }
-        if ((item1.kind == XP3_ITEM_FUNCTION) ||
-            (item2.kind == XP3_ITEM_FUNCTION)) {
-            xp3FuncError(call, XP3_ERR_FOTY0015, "fn:deep-equal can't "
-                         "compare function items");
-            equal = -1;
-        } else if (isMapOrArray(item1.kind) || isMapOrArray(item2.kind)) {
-            xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:deep-equal of maps "
-                         "and arrays is not implemented yet");
-            equal = -1;
-        } else if (item1.kind != item2.kind) {
-            equal = 0;
-        } else if (item1.kind == XP3_ITEM_ATOMIC) {
-            equal = atomicsEqual(call, item1.u.atomic, item2.u.atomic,
-                                 collation, XP3_NAN_EQUAL);
-        } else {
-            equal = nodesDeepEqual(call, item1.u.node, item2.u.node,
-                                   collation);
-        }
-        xp3ItemUnref(item1);
-        xp3ItemUnref(item2);
-    }
+    equal = valuesDeepEqual(call, args[0], args[1], collation);
     if (equal < 0)
         return(NULL);
     return(xp3FuncAtomic(call, xp3AtomicNewBoolean(equal)));
@@ -2662,6 +2738,51 @@ sortPositions(xp3FuncCall *call, const xp3Value *input, xp3FuncItem *func,
     return(0);
 }
 
+/* The items of a sequence in the order fn:sort gives them, by their
+ * keys, the result of func or the atomized items, under a collation */
+static xp3Value *
+sortValue(xp3FuncCall *call, xp3Value *seq, xp3FuncItem *func,
+          xp3Collation collation) {
+    xp3SeqBuilder builder;
+    size_t *order;
+    size_t length;
+    size_t i;
+
+    if (xp3ValueCount(seq) == 0)
+        return(xp3ValueRef(seq));
+    if ((func == NULL) && (seq->shape == XP3_SEQ_RANGE))
+        return(xp3ValueRef(seq));
+
+    xp3FuncBuilderInit(call, &builder);
+    if (sortPositions(call, seq, func, collation, builder.max, &order) < 0)
+        return(NULL);
+    /* Within the limit, so a size_t */
+    length = (size_t) xp3ValueCount(seq);
+    if (length <= 1) {
+        xmlFree(order);
+        return(xp3ValueRef(seq));
+    }
+    if (xp3FuncSteps(call, length) < 0)
+        goto error;
+    for (i = 0; i < length; i++) {
+        xp3Item item;
+
+        if (xp3ValueItemAt(seq, order[i], &item) <= 0) {
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            goto error;
+        }
+        if (xp3FuncBuilderAdd(call, &builder, item) < 0)
+            goto error;
+    }
+    xmlFree(order);
+    return(xp3FuncBuilderFinish(call, &builder));
+
+error:
+    xmlFree(order);
+    xp3SeqBuilderClear(&builder);
+    return(NULL);
+}
+
 /**
  * fn:sort#1, #2 and #3 (F&O 3.1, 16.2.6): the items in the order of
  * their sort keys, which are the values of $key, or the items
@@ -2685,10 +2806,7 @@ xp3FnSort(xp3FuncCall *call, xp3Value **args, int count) {
     const xp3Value *uri = NULL;
     xp3FuncItem *func = NULL;
     xp3Collation collation;
-    xp3SeqBuilder builder;
-    size_t *order;
-    size_t length;
-    size_t i;
+    xp3Value *result;
 
     if ((count > 1) && (xp3ValueCount(args[1]) > 0))
         uri = args[1];
@@ -2700,40 +2818,9 @@ xp3FnSort(xp3FuncCall *call, xp3Value **args, int count) {
         if (func == NULL)
             return(NULL);
     }
-    if (xp3ValueCount(args[0]) == 0)
-        return(xp3ValueRef(args[0]));
-    if ((func == NULL) && (args[0]->shape == XP3_SEQ_RANGE))
-        return(xp3ValueRef(args[0]));
-
-    xp3FuncBuilderInit(call, &builder);
-    if (sortPositions(call, args[0], func, collation, builder.max,
-                      &order) < 0)
-        return(NULL);
-    /* Within the limit, so a size_t */
-    length = (size_t) xp3ValueCount(args[0]);
-    if (length <= 1) {
-        xmlFree(order);
-        return(xp3ValueRef(args[0]));
-    }
-    if (xp3FuncSteps(call, length) < 0)
-        goto error;
-    for (i = 0; i < length; i++) {
-        xp3Item item;
-
-        if (xp3ValueItemAt(args[0], order[i], &item) <= 0) {
-            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
-            goto error;
-        }
-        if (xp3FuncBuilderAdd(call, &builder, item) < 0)
-            goto error;
-    }
-    xmlFree(order);
-    return(xp3FuncBuilderFinish(call, &builder));
-
-error:
-    xmlFree(order);
-    xp3SeqBuilderClear(&builder);
-    return(NULL);
+    result = sortValue(call, args[0], func, collation);
+    xp3FuncItemUnref(func);
+    return(result);
 }
 
 /*

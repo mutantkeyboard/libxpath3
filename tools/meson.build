@@ -45,6 +45,7 @@ tool_cases = [
     'false-result',
     'help',
     'level-20',
+    'maps',
     'mixed-sequence',
     'namespace',
     'node-kinds',

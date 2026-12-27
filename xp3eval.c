@@ -44,6 +44,7 @@
 #include "private/xp3eval.h"
 #include "private/xp3func.h"
 #include "private/xp3funcitem.h"
+#include "private/xp3map.h"
 #include "private/xp3nodes.h"
 #include "private/xp3ops.h"
 #include "private/xp3static.h"
@@ -552,6 +553,41 @@ builderFinish(xp3Eval *ev, xp3SeqBuilder *builder) {
         return(NULL);
     }
     return(value);
+}
+
+/* Start building a map within the limits of the evaluation: as many
+ * entries as a sequence may have items, and while folding the bytes
+ * of a value (D88) */
+static void
+mapBuilderInit(const xp3Eval *ev, xp3MapBuilder *builder) {
+    xp3MapBuilderInit(builder, ev->maxItems, ev->maxBytes);
+}
+
+/* Record the failure of a map builder: memory or the limit */
+static void
+evalMapError(xp3Eval *ev, xp3ErrCode code, const xp3AstNode *node) {
+    if ((code == XP3_ERR_LIMIT) && (ev->maxBytes > 0))
+        evalError(ev, XP3_ERR_LIMIT, node,
+                  "a map would have more than %lu entries or %lu bytes",
+                  (unsigned long) ev->maxItems,
+                  (unsigned long) ev->maxBytes);
+    else if (code == XP3_ERR_LIMIT)
+        evalError(ev, XP3_ERR_LIMIT, node,
+                  "a map would have more than %lu entries",
+                  (unsigned long) ev->maxItems);
+    else
+        evalNoMemory(ev);
+}
+
+/* Count the steps of a map operation: one, and its work (D88), which
+ * starts again from zero. Returns 0 or -1. */
+static int
+evalMapWork(xp3Eval *ev, const xp3AstNode *node, xp3MapWork *work) {
+    uint64_t steps = 1 + work->steps + work->bytes / XP3_BYTES_PER_STEP;
+
+    work->steps = 0;
+    work->bytes = 0;
+    return(evalSteps(ev, node, steps));
 }
 
 /* A sequence of one item, taking over its reference */
@@ -1275,12 +1311,332 @@ filterValue(xp3Eval *ev, xp3Value *value, const xp3AstNode **pred) {
     return(builderFinish(ev, &builder));
 }
 
+/*
+ * Maps (XPath 3.1, 3.11.1) and the lookup operator (3.11.3)
+ */
+
+static xp3Value *
+atomize(xp3Eval *ev, xp3Value *value, const xp3AstNode *node);
+
+/* Add the items of a value to a sequence being built. Returns 0, or -1
+ * after recording an error. */
+static int
+addValueItems(xp3Eval *ev, xp3SeqBuilder *builder, const xp3Value *value,
+              const xp3AstNode *node) {
+    xp3ErrCode err = xp3SeqBuilderAddValue(builder, value);
+
+    if (err != XP3_ERR_OK) {
+        evalBuildError(ev, err, node);
+        return(-1);
+    }
+    return(0);
+}
+
+/* map:get (F&O 3.1, 17.1.6): the value of a key of a map, or the empty
+ * sequence if the map doesn't have it. Returns NULL after recording an
+ * error. */
+static xp3Value *
+evalMapGet(xp3Eval *ev, const xp3Map *map, const xp3Atomic *key,
+           const xp3AstNode *node) {
+    xp3MapWork work = { 0, 0 };
+    xp3Value *value;
+    int found;
+
+    found = xp3MapGet(map, key, &value, &work);
+    if (found < 0) {
+        evalNoMemory(ev);
+        return(NULL);
+    }
+    if (evalMapWork(ev, node, &work) < 0) {
+        xp3ValueUnref(value);
+        return(NULL);
+    }
+    if (found == 0)
+        return(xp3ValueEmpty());
+    return(value);
+}
+
+/* Add the value of a key of a map to a sequence being built. Returns
+ * 0, or -1 after recording an error. */
+static int
+addMapValue(xp3Eval *ev, xp3SeqBuilder *builder, const xp3Map *map,
+            const xp3Atomic *key, const xp3AstNode *node) {
+    xp3Value *value = evalMapGet(ev, map, key, node);
+    int ret;
+
+    if (value == NULL)
+        return(-1);
+    ret = addValueItems(ev, builder, value, node);
+    xp3ValueUnref(value);
+    return(ret);
+}
+
+/*
+ * The key of a map constructor entry (3.11.1.1): atomized, which a
+ * function item or map as key fails with FOTY0013, and exactly one
+ * atomic value. Returns the key with a reference, or NULL after
+ * recording an error.
+ */
+static xp3Atomic *
+evalMapKey(xp3Eval *ev, const xp3AstNode *expr) {
+    xp3Value *value = evalExpr(ev, expr);
+    xp3Item item;
+
+    if (value != NULL)
+        value = atomize(ev, value, expr);
+    if (value == NULL)
+        return(NULL);
+    if (xp3ValueCount(value) != 1) {
+        const char *problem = "a sequence of more than one item";
+
+        if (xp3ValueCount(value) == 0)
+            problem = "the empty sequence";
+        evalError(ev, XP3_ERR_XPTY0004, expr, "the key of a map entry is "
+                  "%s, not one atomic value", problem);
+        xp3ValueUnref(value);
+        return(NULL);
+    }
+    if (xp3ValueItemAt(value, 0, &item) <= 0) {
+        evalNoMemory(ev);
+        xp3ValueUnref(value);
+        return(NULL);
+    }
+    xp3ValueUnref(value);
+    return(item.u.atomic);
+}
+
+/*
+ * map { K: V, ... } (XPath 3.1, 3.11.1.1). Each key is evaluated, then
+ * its value, from left to right, and a key that is there already is
+ * XQDY0137 when it is put in, so map{1: 2, 1: 1 div 0} raises
+ * FOAR0001 (D87).
+ */
+static XP3_NOINLINE xp3Value *
+evalMap(xp3Eval *ev, const xp3AstNode *node) {
+    const xp3AstNode *entry;
+    xp3MapBuilder builder;
+    xp3MapWork work = { 0, 0 };
+    xp3Map *map;
+
+    mapBuilderInit(ev, &builder);
+    for (entry = node->first; entry != NULL; entry = entry->next) {
+        xp3Atomic *key = evalMapKey(ev, entry->first);
+        xp3Value *value;
+        xp3ErrCode err;
+        int found;
+
+        if (key == NULL)
+            goto error;
+        value = evalExpr(ev, entry->last);
+        if (value == NULL) {
+            xp3AtomicUnref(key);
+            goto error;
+        }
+        err = xp3MapBuilderPut(&builder, key, value, XP3_MAP_KEEP, &found,
+                               &work);
+        if (err != XP3_ERR_OK) {
+            evalMapError(ev, err, entry);
+            goto error;
+        }
+        if (evalMapWork(ev, entry, &work) < 0)
+            goto error;
+        if (found) {
+            evalError(ev, XP3_ERR_XQDY0137, entry->first, "two entries "
+                      "of the map have the same key");
+            goto error;
+        }
+    }
+    map = xp3MapBuilderFinish(&builder);
+    if (map == NULL) {
+        evalNoMemory(ev);
+        return(NULL);
+    }
+    return(evalSingle(ev, xp3ItemFromMap(map)));
+
+error:
+    xp3MapBuilderClear(&builder);
+    return(NULL);
+}
+
+/*
+ * The keys of a lookup that has some (3.11.3.1): the xs:string of an
+ * NCName, the xs:integer of an IntegerLiteral, or fn:data(S) for a
+ * ParenthesizedExpr, evaluated with the focus of the lookup. Returns
+ * NULL after recording an error.
+ */
+static xp3Value *
+lookupKeys(xp3Eval *ev, const xp3AstNode *lookup) {
+    size_t len;
+    xp3Atomic *atomic;
+    xp3Decimal *dec;
+    xp3Value *value;
+    xp3ErrCode err;
+
+    if (lookup->op == XP3_LOOKUP_EXPR) {
+        value = evalExpr(ev, lookup->first);
+        if (value == NULL)
+            return(NULL);
+        return(atomize(ev, value, lookup->first));
+    }
+    len = strlen((const char *) lookup->text);
+    if (lookup->op == XP3_LOOKUP_INTEGER) {
+        err = xp3DecimalParse(lookup->text, len, 1, &dec);
+        if (err == XP3_ERR_LIMIT) {
+            evalError(ev, err, lookup, "the number %.40s... has too many "
+                      "digits", (const char *) lookup->text);
+            return(NULL);
+        }
+        atomic = NULL;
+        if (err == XP3_ERR_OK)
+            atomic = xp3AtomicNewDecimal(XP3_TYPE_INTEGER, dec);
+    } else {
+        atomic = xp3AtomicNewString(XP3_TYPE_STRING, lookup->text, len);
+    }
+    if (atomic == NULL) {
+        evalNoMemory(ev);
+        return(NULL);
+    }
+    return(evalSingle(ev, xp3ItemFromAtomic(atomic)));
+}
+
+/* Add the values of a map to a sequence being built, in the order of
+ * map:keys, for ?* (D86). Returns 0, or -1 after recording an
+ * error. */
+static int
+addMapValues(xp3Eval *ev, xp3SeqBuilder *builder, const xp3Map *map,
+             const xp3AstNode *node) {
+    xp3MapIter iter;
+    xp3Atomic *key;
+    xp3Value *value;
+
+    xp3MapIterInit(&iter, map);
+    while (xp3MapIterNext(&iter, &key, &value) > 0) {
+        if ((evalCount(ev, node) < 0) ||
+            (addValueItems(ev, builder, value, node) < 0))
+            return(-1);
+    }
+    return(0);
+}
+
+/* Add the values of keys of a map to a sequence being built, in the
+ * order of the keys, which are atomic values. Returns 0, or -1 after
+ * recording an error. */
+static int
+addMapValuesOf(xp3Eval *ev, xp3SeqBuilder *builder, const xp3Map *map,
+               const xp3Value *keys, const xp3AstNode *node) {
+    xp3Iter iter;
+    xp3Item key;
+    int found;
+
+    xp3IterInit(&iter, keys);
+    while ((found = xp3IterNext(&iter, &key)) > 0) {
+        int ret = addMapValue(ev, builder, map, key.u.atomic, node);
+
+        xp3ItemUnref(key);
+        if (ret < 0)
+            return(-1);
+    }
+    if (found < 0) {
+        evalNoMemory(ev);
+        return(-1);
+    }
+    return(0);
+}
+
+/* What an item that isn't a map or an array is, for messages */
+static const char *
+lookupProblem(xp3Item item) {
+    if (item.kind == XP3_ITEM_NODE)
+        return("a node");
+    if (item.kind == XP3_ITEM_ATOMIC)
+        return("an atomic value");
+    return("a function item");
+}
+
+/*
+ * Apply a lookup to the items of a value (3.11.3): E?S for postfix
+ * lookups, and ?S on the context item. Each item must be a map
+ * [err:XPTY0004]; arrays are not implemented yet. The result has the
+ * values for each item in turn, for each key in turn: for ?(S), S is
+ * evaluated once, and only if E isn't empty, as `for $e in E, $s in
+ * fn:data(S) return $e($s)` gives (D87). Takes over the reference to
+ * input.
+ */
+static XP3_NOINLINE xp3Value *
+lookupValue(xp3Eval *ev, xp3Value *input, const xp3AstNode *lookup) {
+    xp3Value *keys = NULL;
+    xp3SeqBuilder builder;
+    xp3Iter iter;
+    xp3Item item;
+    int found;
+
+    if (xp3ValueCount(input) == 0)
+        return(input);
+    if (lookup->op != XP3_LOOKUP_WILDCARD) {
+        keys = lookupKeys(ev, lookup);
+        if (keys == NULL) {
+            xp3ValueUnref(input);
+            return(NULL);
+        }
+    }
+    builderInit(ev, &builder);
+    xp3IterInit(&iter, input);
+    while ((found = xp3IterNext(&iter, &item)) > 0) {
+        int ret = -1;
+
+        if (item.kind == XP3_ITEM_ARRAY)
+            evalError(ev, XP3_ERR_UNSUPPORTED, lookup, "lookups in arrays "
+                      "are not implemented yet");
+        else if (item.kind != XP3_ITEM_MAP)
+            evalError(ev, XP3_ERR_XPTY0004, lookup, "the lookup operator "
+                      "is applied to %s, not to a map or an array",
+                      lookupProblem(item));
+        else if (keys == NULL)
+            ret = addMapValues(ev, &builder, item.u.map, lookup);
+        else
+            ret = addMapValuesOf(ev, &builder, item.u.map, keys, lookup);
+        xp3ItemUnref(item);
+        if (ret < 0)
+            goto error;
+    }
+    if (found < 0) {
+        evalNoMemory(ev);
+        goto error;
+    }
+    xp3ValueUnref(keys);
+    xp3ValueUnref(input);
+    return(builderFinish(ev, &builder));
+
+error:
+    xp3SeqBuilderClear(&builder);
+    xp3ValueUnref(keys);
+    xp3ValueUnref(input);
+    return(NULL);
+}
+
+/* ?S without a left side (3.11.3.1): a lookup on the context item */
+static XP3_NOINLINE xp3Value *
+evalUnaryLookup(xp3Eval *ev, const xp3AstNode *node) {
+    xp3Value *input;
+
+    if (!ev->focus.present) {
+        evalError(ev, XP3_ERR_XPDY0002, node, "the context item of the "
+                  "lookup is absent");
+        return(NULL);
+    }
+    input = evalSingle(ev, xp3ItemRef(ev->focus.item));
+    if (input == NULL)
+        return(NULL);
+    return(lookupValue(ev, input, node));
+}
+
 static xp3Value *
 callTargetWith(xp3Eval *ev, xp3Value *target, const xp3AstNode *left,
                const xp3AstNode *first, int count, const xp3AstNode *node);
 
-/* A primary expression with postfixes: predicates (XPath 3.1, 3.2.1)
- * and dynamic function calls (3.2.2), applied in order */
+/* A primary expression with postfixes: predicates (XPath 3.1, 3.2.1),
+ * dynamic function calls (3.2.2) and lookups (3.11.3.2), applied in
+ * order */
 static XP3_NOINLINE xp3Value *
 evalFilter(xp3Eval *ev, const xp3AstNode *node) {
     const xp3AstNode *child = node->first;
@@ -1296,10 +1652,7 @@ evalFilter(xp3Eval *ev, const xp3AstNode *node) {
             value = callTargetWith(ev, value, NULL, child->first,
                                    (int) xp3AstChildCount(child), child);
         } else {
-            evalError(ev, XP3_ERR_UNSUPPORTED, child, "the lookup operator "
-                      "is not implemented yet");
-            xp3ValueUnref(value);
-            value = NULL;
+            value = lookupValue(ev, value, child);
         }
     }
     return(value);
@@ -1679,8 +2032,13 @@ atomize(xp3Eval *ev, xp3Value *value, const xp3AstNode *node) {
             evalError(ev, XP3_ERR_UNSUPPORTED, node, "atomizing arrays is "
                       "not implemented yet");
             goto error;
+        } else if (item.kind == XP3_ITEM_MAP) {
+            xp3ItemUnref(item);
+            evalError(ev, XP3_ERR_FOTY0013, node, "a map can't be "
+                      "atomized");
+            goto error;
         } else {
-            /* Functions and maps have no typed value */
+            /* Functions have no typed value */
             xp3ItemUnref(item);
             evalError(ev, XP3_ERR_FOTY0013, node, "a function item can't "
                       "be atomized");
@@ -2762,9 +3120,93 @@ functionMatches(const xp3FuncItem *func, const xp3AstNode *test) {
     return(sigSubtype(&actual, &expected));
 }
 
-/* Whether an item matches an item type (XPath 3.1, 2.5.5.2) */
 static int
-itemMatches(xp3Item item, const xp3AstNode *type) {
+sequenceMatches(xp3Eval *ev, const xp3Value *value,
+                const xp3AstNode *seqType, const xp3AstNode *node);
+
+static int
+enterCall(xp3Eval *ev, const xp3AstNode *node);
+
+/*
+ * Whether every value of a map matches a sequence type, and with keys
+ * if keyType isn't negative, every key the atomic type keyType names.
+ * Each entry counts a step, and the map a level of the depth, as type
+ * matching recurses through nested maps (D88). Returns 0 or 1, or -1
+ * on error.
+ */
+static int
+mapEntriesMatch(xp3Eval *ev, const xp3Map *map, int keyType,
+                const xp3AstNode *valueType, const xp3AstNode *node) {
+    xp3MapIter iter;
+    xp3Atomic *key;
+    xp3Value *value;
+    int ret = 1;
+
+    if (enterCall(ev, node) < 0)
+        return(-1);
+    xp3MapIterInit(&iter, map);
+    while ((ret == 1) && (xp3MapIterNext(&iter, &key, &value) > 0)) {
+        if (evalCount(ev, node) < 0)
+            ret = -1;
+        else if ((keyType >= 0) && !atomicMatches(key, keyType))
+            ret = 0;
+        else
+            ret = sequenceMatches(ev, value, valueType, node);
+    }
+    ev->depth--;
+    return(ret);
+}
+
+/*
+ * Whether a map matches a map test (XPath 3.1, 2.5.5.8): map(*) every
+ * map, map(K, V) one whose keys are all instances of K and whose
+ * values are all instances of V, so the empty map matches every map
+ * test. Values are matched, never converted. Returns 0 or 1, or -1 on
+ * error.
+ */
+static int
+mapMatches(xp3Eval *ev, const xp3Map *map, const xp3AstNode *test,
+           const xp3AstNode *node) {
+    if (test->op == 0)
+        return(1);
+    return(mapEntriesMatch(ev, map, test->first->op, test->last, node));
+}
+
+/*
+ * Whether a map matches a typed function test (2.5.5.7). As a
+ * function, a map has the signature function(xs:anyAtomicType) as V?
+ * for the type V of its values (2.5.5.8), so it matches one of arity
+ * 1 whose parameter type is a subtype of xs:anyAtomicType, and whose
+ * result type allows the empty sequence and has every value of the
+ * map as an instance. Returns 0 or 1, or -1 on error.
+ */
+static int
+mapMatchesFunction(xp3Eval *ev, const xp3Map *map, const xp3AstNode *test,
+                   const xp3AstNode *node) {
+    xp3SigType expected;
+    xp3SigType param;
+
+    if (xp3AstChildCount(test) != 2)
+        return(0);
+    param.type.kind = XP3_AST_ATOMIC_TYPE;
+    param.type.type = XP3_TYPE_ANY_ATOMIC;
+    param.type.occurrence = XP3_OCC_ONE;
+    param.node = NULL;
+    param.expr = NULL;
+    xp3SigTypeFromTree(test->first, &expected);
+    if (!sigSubtype(&expected, &param))
+        return(0);
+    xp3SigTypeFromTree(test->last, &expected);
+    if (!allowsEmpty(&expected))
+        return(0);
+    return(mapEntriesMatch(ev, map, -1, test->last, node));
+}
+
+/* Whether an item matches an item type (XPath 3.1, 2.5.5.2). Returns 0
+ * or 1, or -1 on error. */
+static int
+itemMatches(xp3Eval *ev, xp3Item item, const xp3AstNode *type,
+            const xp3AstNode *node) {
     switch (type->kind) {
         case XP3_AST_ANY_ITEM_TYPE:
             return(1);
@@ -2781,10 +3223,16 @@ itemMatches(xp3Item item, const xp3AstNode *type) {
                 return((item.kind == XP3_ITEM_FUNCTION) ||
                        (item.kind == XP3_ITEM_MAP) ||
                        (item.kind == XP3_ITEM_ARRAY));
+            if (item.kind == XP3_ITEM_MAP)
+                return(mapMatchesFunction(ev, item.u.map, type, node));
             return((item.kind == XP3_ITEM_FUNCTION) &&
                    functionMatches(item.u.function, type));
+        case XP3_AST_MAP_TEST:
+            if (item.kind != XP3_ITEM_MAP)
+                return(0);
+            return(mapMatches(ev, item.u.map, type, node));
         default:
-            /* map and array tests: no such items yet */
+            /* array tests: no such items yet */
             return(0);
     }
 }
@@ -2828,7 +3276,7 @@ sequenceMatches(xp3Eval *ev, const xp3Value *value,
             evalNoMemory(ev);
             return(-1);
         }
-        ret = itemMatches(item, seqType->first);
+        ret = itemMatches(ev, item, seqType->first, node);
         xp3ItemUnref(item);
         return(ret);
     }
@@ -2842,7 +3290,7 @@ sequenceMatches(xp3Eval *ev, const xp3Value *value,
             xp3ItemUnref(item);
             return(-1);
         }
-        ret = itemMatches(item, seqType->first);
+        ret = itemMatches(ev, item, seqType->first, node);
         xp3ItemUnref(item);
     }
     return(ret);
@@ -3359,18 +3807,22 @@ itemProblem(xp3Item item) {
         return("has a node of another kind");
     if (item.kind == XP3_ITEM_ATOMIC)
         return("has an atomic value");
+    if (item.kind == XP3_ITEM_MAP)
+        return("has a map");
     return("has a function item");
 }
 
-/* The name of a function item, for messages: "fn:substring#2", or
- * "anonymous function#2" */
+/* The name of a function item, for messages: "fn:substring#2",
+ * "anonymous function#2", or "a map" */
 static const char *
 funcItemName(const xp3FuncItem *func, char *buf, size_t size) {
     const xmlChar *uri;
     const xmlChar *localName;
     const xmlChar *prefix;
 
-    if (!xp3FuncItemName(func, &uri, &localName, &prefix))
+    if (func->kind == XP3_FUNC_ITEM_MAP)
+        snprintf(buf, size, "a map");
+    else if (!xp3FuncItemName(func, &uri, &localName, &prefix))
         snprintf(buf, size, "anonymous function#%d", func->arity);
     else if (prefix != NULL)
         snprintf(buf, size, "%s:%s#%d", (const char *) prefix,
@@ -3756,6 +4208,21 @@ newFuncItem(xp3Eval *ev, xp3FuncItemKind kind, const xp3Expr *owner,
     return(func);
 }
 
+/* The function item of a function item or a map, with a reference: a
+ * map is wrapped in a function item of its own (xp3FuncItemFromMap()).
+ * Returns NULL after recording an error. */
+static xp3FuncItem *
+itemFunction(xp3Eval *ev, xp3Item item) {
+    xp3FuncItem *func;
+
+    if (item.kind == XP3_ITEM_FUNCTION)
+        return(xp3FuncItemRef(item.u.function));
+    func = xp3FuncItemFromMap(item.u.map);
+    if (func == NULL)
+        evalNoMemory(ev);
+    return(func);
+}
+
 /*
  * Fix the current dateTime and implicit timezone of the evaluation,
  * reading the clock now if it wasn't read yet, so that a function item
@@ -3922,18 +4389,30 @@ checkItems(const xp3FuncCall *call, xp3Value *value, const xp3SigType *type,
             xp3ItemUnref(item);
             goto error;
         }
-        if (coerce && (item.kind == XP3_ITEM_FUNCTION)) {
-            xp3FuncItem *coerced = coerceFunction(call, item.u.function,
-                                                  type, index, arg);
+        if (coerce && ((item.kind == XP3_ITEM_FUNCTION) ||
+                       (item.kind == XP3_ITEM_MAP))) {
+            /* A coerced map is a function item, no longer a map */
+            xp3FuncItem *target = itemFunction(ev, item);
+            xp3FuncItem *coerced = NULL;
 
             xp3ItemUnref(item);
+            if (target != NULL) {
+                coerced = coerceFunction(call, target, type, index, arg);
+                xp3FuncItemUnref(target);
+            }
             if (coerced == NULL)
                 goto error;
             item = xp3ItemFromFunction(coerced);
-        } else if (!itemMatches(item, type->node)) {
-            argumentError(call, index, arg, itemProblem(item), &type->type);
-            xp3ItemUnref(item);
-            goto error;
+        } else {
+            int matches = itemMatches(ev, item, type->node, arg);
+
+            if (matches == 0)
+                argumentError(call, index, arg, itemProblem(item),
+                              &type->type);
+            if (matches <= 0) {
+                xp3ItemUnref(item);
+                goto error;
+            }
         }
         err = xp3SeqBuilderAdd(&builder, item);
         if (err != XP3_ERR_OK) {
@@ -4536,6 +5015,41 @@ callCoerced(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
     return(convertResult(ev, func, result, node));
 }
 
+/*
+ * Call a map, map:get (XPath 3.1, 3.11.1.2): the argument is converted
+ * to xs:anyAtomicType by the function conversion rules, so it is
+ * atomized and must be one atomic value, and an untyped value stays
+ * untyped. A key the map doesn't have gives the empty sequence.
+ */
+static XP3_NOINLINE xp3Value *
+callMap(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
+        const xp3AstNode *node) {
+    static const xp3FuncType keyType = {
+        XP3_AST_ATOMIC_TYPE, XP3_TYPE_ANY_ATOMIC, XP3_OCC_ONE
+    };
+    xp3FuncCall call;
+    xp3Value *key;
+    xp3Value *value;
+    xp3Item item;
+
+    call.ev = ev;
+    call.node = node;
+    call.func = func;
+    key = convertArgument(&call, args[0], &keyType, 1, node);
+    args[0] = NULL;
+    if (key == NULL)
+        return(NULL);
+    if (xp3ValueItemAt(key, 0, &item) <= 0) {
+        xp3ValueUnref(key);
+        evalNoMemory(ev);
+        return(NULL);
+    }
+    value = evalMapGet(ev, func->u.map, item.u.atomic, node);
+    xp3ItemUnref(item);
+    xp3ValueUnref(key);
+    return(value);
+}
+
 /* Call a function item by its kind, without counting a level, as
  * callItem() does */
 static xp3Value *
@@ -4548,6 +5062,8 @@ dispatchItem(xp3Eval *ev, xp3FuncItem *func, xp3Value **args,
             return(callInline(ev, func, args, node));
         case XP3_FUNC_ITEM_PARTIAL:
             return(callPartial(ev, func, args, node));
+        case XP3_FUNC_ITEM_MAP:
+            return(callMap(ev, func, args, node));
         default:
             return(callCoerced(ev, func, args, node));
     }
@@ -4627,12 +5143,13 @@ evalArgs(xp3Eval *ev, const xp3AstNode *left, const xp3AstNode *first,
  * The function a dynamic call or an arrow to a function expression
  * calls: value must be a single function item that takes count
  * arguments, placeholders included [err:XPTY0004] (XPath 3.1,
- * 3.1.5.1). Returns it, borrowed from value, or NULL after recording
- * the error.
+ * 3.1.5.1). A map is a function of one argument (3.11.1.2). Returns
+ * it with a reference, or NULL after recording the error.
  */
 static XP3_NOINLINE xp3FuncItem *
 callTarget(xp3Eval *ev, const xp3Value *value, int count,
            const xp3AstNode *node) {
+    xp3FuncItem *func;
     xp3Item item;
     int found;
 
@@ -4650,24 +5167,28 @@ callTarget(xp3Eval *ev, const xp3Value *value, int count,
     }
     /* value holds the item */
     xp3ItemUnref(item);
-    if ((item.kind == XP3_ITEM_MAP) || (item.kind == XP3_ITEM_ARRAY)) {
-        evalError(ev, XP3_ERR_UNSUPPORTED, node, "calling maps and arrays "
-                  "is not implemented yet");
+    if (item.kind == XP3_ITEM_ARRAY) {
+        evalError(ev, XP3_ERR_UNSUPPORTED, node, "calling arrays is not "
+                  "implemented yet");
         return(NULL);
     }
-    if (item.kind != XP3_ITEM_FUNCTION) {
+    if ((item.kind != XP3_ITEM_FUNCTION) && (item.kind != XP3_ITEM_MAP)) {
         evalError(ev, XP3_ERR_XPTY0004, node, "the function to call is %s, "
                   "not a function item", (item.kind == XP3_ITEM_NODE) ?
                   "a node" : "an atomic value");
         return(NULL);
     }
-    if (item.u.function->arity != count) {
+    func = itemFunction(ev, item);
+    if (func == NULL)
+        return(NULL);
+    if (func->arity != count) {
         evalError(ev, XP3_ERR_XPTY0004, node, "a function of arity %d is "
-                  "called with %d argument%s", item.u.function->arity,
+                  "called with %d argument%s", func->arity,
                   count, (count == 1) ? "" : "s");
+        xp3FuncItemUnref(func);
         return(NULL);
     }
-    return(item.u.function);
+    return(func);
 }
 
 /*
@@ -4694,6 +5215,7 @@ callTargetWith(xp3Eval *ev, xp3Value *target, const xp3AstNode *left,
         result = applyItem(ev, func, args, node);
     if (args != fixed)
         xmlFree(args);
+    xp3FuncItemUnref(func);
     xp3ValueUnref(target);
     return(result);
 }
@@ -5175,6 +5697,69 @@ xp3FuncBuilderFinish(xp3FuncCall *call, xp3SeqBuilder *builder) {
 }
 
 /**
+ * Start building a map with the limits of the evaluation: as many
+ * entries as a sequence may have items, and while folding the bytes of
+ * a value (D88).
+ *
+ * @param call     the call
+ * @param builder  the builder
+ */
+void
+xp3FuncMapBuilderInit(xp3FuncCall *call, xp3MapBuilder *builder) {
+    mapBuilderInit(call->ev, builder);
+}
+
+/**
+ * Record the failure of a map builder (xp3MapBuilderPut(),
+ * xp3MapBuilderRemove()).
+ *
+ * @param call  the call
+ * @param code  XP3_ERR_LIMIT or XP3_ERR_NO_MEMORY
+ */
+void
+xp3FuncMapError(xp3FuncCall *call, xp3ErrCode code) {
+    evalMapError(call->ev, code, call->node);
+}
+
+/**
+ * Count the steps of a map operation: one, and its work, which starts
+ * again from zero (D88).
+ *
+ * @param call  the call
+ * @param work  the work of the operation
+ * @returns 0, or -1 after recording LIMIT
+ */
+int
+xp3FuncMapWork(xp3FuncCall *call, xp3MapWork *work) {
+    return(evalMapWork(call->ev, call->node, work));
+}
+
+/**
+ * Enter a level of the evaluation's depth, for a function that recurses
+ * through nested values, such as fn:deep-equal through maps in maps,
+ * so that the recursion ends with XPDY0130 at the depth limit instead
+ * of overflowing the stack (D75, D88). Each successful call is paired
+ * with xp3FuncLeave().
+ *
+ * @param call  the call
+ * @returns 0, or -1 after recording LIMIT
+ */
+int
+xp3FuncEnter(xp3FuncCall *call) {
+    return(enterCall(call->ev, call->node));
+}
+
+/**
+ * Leave a level that xp3FuncEnter() entered.
+ *
+ * @param call  the call
+ */
+void
+xp3FuncLeave(xp3FuncCall *call) {
+    call->ev->depth--;
+}
+
+/**
  * Make a sequence of one new atomic value, as a result.
  *
  * @param call    the call
@@ -5290,13 +5875,15 @@ xp3FuncNamedItem(xp3FuncCall *call, const xp3FuncInfo *info, int arity,
  * @param arity     the number of arguments the item must take
  * @param expected  the typed function test, for messages, such as
  *                  "function(item()) as xs:boolean"
- * @returns the item, borrowed from value, or NULL after recording
- *          XPTY0004, or UNSUPPORTED for a map or an array
+ * @returns the item with a reference, the function item of a map
+ *          for a map (xp3FuncItemFromMap()), or NULL after recording
+ *          XPTY0004, or UNSUPPORTED for an array
  */
 xp3FuncItem *
 xp3FuncFunctionArg(xp3FuncCall *call, const xp3Value *value, int index,
                    int arity, const char *expected) {
     char name[XP3_NAME_BUF];
+    xp3FuncItem *func;
     xp3Item item;
 
     if (xp3ValueItemAt(value, 0, &item) <= 0) {
@@ -5305,19 +5892,23 @@ xp3FuncFunctionArg(xp3FuncCall *call, const xp3Value *value, int index,
     }
     /* The argument holds the item */
     xp3ItemUnref(item);
-    if (item.kind != XP3_ITEM_FUNCTION) {
-        evalError(call->ev, XP3_ERR_UNSUPPORTED, call->node, "maps and "
-                  "arrays as functions are not implemented yet");
+    if (item.kind == XP3_ITEM_ARRAY) {
+        evalError(call->ev, XP3_ERR_UNSUPPORTED, call->node, "arrays as "
+                  "functions are not implemented yet");
         return(NULL);
     }
-    if (item.u.function->arity != arity) {
+    func = itemFunction(call->ev, item);
+    if (func == NULL)
+        return(NULL);
+    if (func->arity != arity) {
         evalError(call->ev, XP3_ERR_XPTY0004, call->node, "argument %d of "
                   "%s is a function of arity %d, where %s is expected",
-                  index, callName(call, name, sizeof(name)),
-                  item.u.function->arity, expected);
+                  index, callName(call, name, sizeof(name)), func->arity,
+                  expected);
+        xp3FuncItemUnref(func);
         return(NULL);
     }
-    return(item.u.function);
+    return(func);
 }
 
 /* Call a function item from a call of a built-in or extension
@@ -5597,6 +6188,10 @@ evalKind(xp3Eval *ev, const xp3AstNode *node) {
             return(evalFunctionRef(ev, node));
         case XP3_AST_INLINE_FUNCTION:
             return(evalInlineFunction(ev, node));
+        case XP3_AST_MAP:
+            return(evalMap(ev, node));
+        case XP3_AST_UNARY_LOOKUP:
+            return(evalUnaryLookup(ev, node));
         default:
             return(evalUnsupported(ev, node));
     }

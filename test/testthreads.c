@@ -30,7 +30,9 @@
  * expression: the threads keep them while the expression is freed,
  * then call them through xp3CallFunction and free them, the last
  * reference to the expression going with one of them, on whichever
- * thread comes last. The test checks every result; under
+ * thread comes last. A tenth builds maps from constants of the
+ * expression, nodes and $v, and merges, changes, looks up and compares
+ * them. The test checks every result; under
  * ThreadSanitizer (the clang:tsan CI job) it also checks that no two
  * threads write the same memory.
  *
@@ -169,6 +171,21 @@ static const char xp3ThreadFuncExpr[] =
     "xs:string, sort(//b, (), function($e) { -string-length($e) }) ! "
     "string(), fold-left(//a, $v, function($acc, $a) { $acc || $a/@id }))";
 
+/* Maps built from constants, nodes and $v, merged, changed, looked up
+ * and compared */
+static const char xp3ThreadMapExpr[] =
+    "let $m := map:merge(for $i in 1 to 50 return "
+    "map { 'k' || $i: ($i, 'v') }), "
+    "$n := map { 'a': $v, 1.5: //b ! string(), 'c': map { 'd': 'e' } } "
+    "return ($m?k7, map:size(map:put($m, 'k1', 0)), $n?a, $n(1.5e0), "
+    "$n?c?d, map:keys(map:remove($n, ('a', 1.5))), "
+    "map:for-each(map { 'x': 1 }, function($k, $v) { $k || $v }), "
+    "deep-equal($m, map:merge(for $i in reverse(1 to 50) return "
+    "map { 'k' || $i: ($i, 'v') })))";
+
+static const char xp3ThreadMapExpected[] =
+    "7 v 50 shared two three e c x1 true";
+
 /* Function items that outlive their expression: a closure, a focus
  * captured, a partial application over $v and a constructor */
 static const char xp3ThreadKeepExpr[] =
@@ -194,6 +211,7 @@ static xp3Expr *threadIdExpr;
 static xp3Expr *threadDocExpr;
 static xp3Expr *threadFormatExpr;
 static xp3Expr *threadFuncExpr;
+static xp3Expr *threadMapExpr;
 static xp3Expr *threadKeepExpr;
 static char expected[4096];
 
@@ -375,6 +393,12 @@ evaluateMany(void *arg) {
             state->mismatches++;
         xp3FreeSequence(result);
 
+        result = xp3Evaluate(threadMapExpr, ctx, NULL);
+        describe(result, actual, sizeof(actual));
+        if ((result == NULL) || (strcmp(actual, xp3ThreadMapExpected) != 0))
+            state->mismatches++;
+        xp3FreeSequence(result);
+
         if (i < XP3_KEPT) {
             state->kept[i] = xp3Evaluate(threadKeepExpr, ctx, NULL);
             if (xp3SequenceLength(state->kept[i]) != 4)
@@ -479,13 +503,15 @@ testSetUp(void) {
     threadDocExpr = xp3Compile(sctx, BAD_CAST xp3ThreadDocExpr, NULL);
     threadFormatExpr = xp3Compile(sctx, BAD_CAST xp3ThreadFormatExpr, NULL);
     threadFuncExpr = xp3Compile(sctx, BAD_CAST xp3ThreadFuncExpr, NULL);
+    threadMapExpr = xp3Compile(sctx, BAD_CAST xp3ThreadMapExpr, NULL);
     threadKeepExpr = xp3Compile(sctx, BAD_CAST xp3ThreadKeepExpr, NULL);
     xp3FreeStaticContext(sctx);
     xp3TestCheck((threadExpr != NULL) && (threadExtExpr != NULL) &&
                  (threadRegexExpr != NULL) && (threadClockExpr != NULL) &&
                  (threadQNameExpr != NULL) && (threadIdExpr != NULL) &&
                  (threadDocExpr != NULL) && (threadFormatExpr != NULL) &&
-                 (threadFuncExpr != NULL) && (threadKeepExpr != NULL),
+                 (threadFuncExpr != NULL) && (threadMapExpr != NULL) &&
+                 (threadKeepExpr != NULL),
                  "expression compiled");
 }
 
@@ -580,6 +606,7 @@ main(void) {
     xp3FreeExpr(threadDocExpr);
     xp3FreeExpr(threadFormatExpr);
     xp3FreeExpr(threadFuncExpr);
+    xp3FreeExpr(threadMapExpr);
     xp3FreeExpr(threadKeepExpr);
     xmlFreeDoc(threadDoc);
     xmlFreeDoc(threadOtherDoc);

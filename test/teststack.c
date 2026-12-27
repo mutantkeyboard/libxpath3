@@ -13,7 +13,8 @@
  * limit on its own nesting, which these expressions must stay below,
  * and which must stop recursion through function items in the same
  * stack. Long chains of function items must be freed and typed in it
- * too.
+ * too, and so must maps nested in maps, and recursion through them in
+ * fn:deep-equal and in type matching stays within the stack.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -119,10 +120,16 @@ static const xp3StackShape xp3StackShapes[] = {
       0 },
     { "square arrays",        "", "[",            "$x", "]",        1 },
     { "curly arrays",         "", "array {",      "$x", "}",        1 },
-    { "maps",                 "", "map {1: ",     "$x", "}",        1 },
+    { "maps",                 "", "map {1: ",     "$x", "}",        0 },
+    { "lookups",              "", "map {1: ",     "$x", "}?1",      0 },
     { "inline functions",     "", "function () {", "1", "}",        0 },
     { "function types",       "$x instance of ", "function() as ",
-      "item()", "", 0 }
+      "item()", "", 0 },
+    /* The deepest map type matched against a deeper map: matching
+     * recurses once per level of the type */
+    { "map types",
+      "fold-left(1 to 100000, 1, function($m, $i) { map { 1: $m } }) "
+      "instance of ", "map(xs:integer, ", "item()", ")", 0 }
 };
 
 #define XP3_SHAPE_COUNT \
@@ -206,7 +213,11 @@ static const char *const xp3StackRecursions[] = {
     "let $p := fold-left(1 to 3000, data#1, function($acc, $i) "
     "{ sort#3(?, (), $acc) }) return $p(1)",
     "let $p := fold-left(1 to 3000, data#1, function($acc, $i) "
-    "{ ex:call1($acc, ?) }) return $p(1)"
+    "{ ex:call1($acc, ?) }) return $p(1)",
+    /* fn:deep-equal recurses through nested maps */
+    "let $a := fold-left(1 to 100000, 1, function($m, $i) "
+    "{ map { 1: $m } }), $b := fold-left(1 to 100000, 1, "
+    "function($m, $i) { map { 1: $m } }) return deep-equal($a, $b)"
 };
 
 #define XP3_RECURSION_COUNT \
@@ -252,7 +263,12 @@ static const xp3StackChain xp3StackChains[] = {
     { "calls through coerced functions",
       "let $id := function($f as function(xs:string) as xs:string) "
       "{ $f }, $c := upper-case#1", ", $c := $id($c)", " return $c('a')",
-      60000, "XPDY0130" }
+      60000, "XPDY0130" },
+    /* Maps nested in the values of maps */
+    { "nested maps", "let $m := 1", ", $m := map { 1: $m }",
+      " return ($m instance of map(xs:integer, map(*)), $m)", 30000, "" },
+    { "comparing nested maps", "let $m := 1", ", $m := map { 1: $m }",
+      " return deep-equal($m, $m)", 30000, "XPDY0130" }
 };
 
 #define XP3_CHAIN_COUNT \

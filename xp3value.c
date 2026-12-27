@@ -25,6 +25,7 @@
 
 #include "private/xp3double.h"
 #include "private/xp3funcitem.h"
+#include "private/xp3map.h"
 #include "private/xp3value.h"
 
 /* The empty sequence, shared and never freed */
@@ -292,6 +293,26 @@ xp3AtomicRef(xp3Atomic *atomic) {
 static void
 atomicFree(xp3Atomic *atomic);
 
+static xp3Atomic *
+atomicCopy(const xp3Atomic *atomic);
+
+/**
+ * Make an atomic value independent of the constants of a compiled
+ * expression, as xp3ValueDetach() does for sequences: an atomic value
+ * of a constant is replaced by a copy. Takes over the reference, also
+ * on failure.
+ *
+ * @param atomic  the value
+ * @returns the value itself if it isn't part of a constant, otherwise
+ *          a copy with one reference; NULL if memory allocation failed
+ */
+xp3Atomic *
+xp3AtomicDetach(xp3Atomic *atomic) {
+    if (atomic->refs != XP3_REFS_CONSTANT)
+        return(atomic);
+    return(atomicCopy(atomic));
+}
+
 /* The length of a string, counted up to just past max */
 static size_t
 boundedLength(const xmlChar *str, size_t max) {
@@ -425,6 +446,8 @@ xp3ItemRef(xp3Item item) {
         xp3AtomicRef(item.u.atomic);
     else if (item.kind == XP3_ITEM_FUNCTION)
         xp3FuncItemRef(item.u.function);
+    else if (item.kind == XP3_ITEM_MAP)
+        xp3MapRef(item.u.map);
     return(item);
 }
 
@@ -439,23 +462,50 @@ xp3ItemUnref(xp3Item item) {
         xp3AtomicUnref(item.u.atomic);
     else if (item.kind == XP3_ITEM_FUNCTION)
         xp3FuncItemUnref(item.u.function);
+    else if (item.kind == XP3_ITEM_MAP)
+        xp3MapUnref(item.u.map);
 }
 
 /**
- * Release a reference to an item while a function item is freed: a
- * function item whose last reference goes is added to *pending
- * instead of being freed (xp3FuncItemDrop()), so that freeing a chain
- * of function items doesn't recurse.
+ * Release a reference to an item while another item is freed: a
+ * function item or a map whose last reference goes is added to
+ * *pending instead of being freed (xp3FuncItemDrop(), xp3MapDrop()),
+ * so that freeing a chain of them doesn't recurse.
  *
  * @param item     the item
- * @param pending  the list of function items to free
+ * @param pending  the items to free
  */
 void
-xp3ItemDrop(xp3Item item, xp3FuncItem **pending) {
+xp3ItemDrop(xp3Item item, xp3Pending *pending) {
     if (item.kind == XP3_ITEM_FUNCTION)
         xp3FuncItemDrop(item.u.function, pending);
+    else if (item.kind == XP3_ITEM_MAP)
+        xp3MapDrop(item.u.map, pending);
     else
         xp3ItemUnref(item);
+}
+
+/**
+ * Free the function items and maps of a pending list, and with them,
+ * in the same loop, every item whose last reference they held.
+ *
+ * @param pending  the items to free, empty afterwards
+ */
+void
+xp3PendingFree(xp3Pending *pending) {
+    while ((pending->funcs != NULL) || (pending->maps != NULL)) {
+        if (pending->funcs != NULL) {
+            xp3FuncItem *func = pending->funcs;
+
+            pending->funcs = func->next;
+            xp3FuncItemFree(func, pending);
+        } else {
+            xp3Map *map = pending->maps;
+
+            pending->maps = map->next;
+            xp3MapFree(map, pending);
+        }
+    }
 }
 
 /*
@@ -553,7 +603,7 @@ xp3ValueRef(xp3Value *value) {
 
 /* Release an item, as xp3ItemDrop() if pending isn't NULL */
 static void
-releaseItem(xp3Item item, xp3FuncItem **pending) {
+releaseItem(xp3Item item, xp3Pending *pending) {
     if (pending != NULL)
         xp3ItemDrop(item, pending);
     else
@@ -563,7 +613,7 @@ releaseItem(xp3Item item, xp3FuncItem **pending) {
 /* Release a reference to a sequence, and its items with the last, as
  * xp3ItemDrop() does if pending isn't NULL */
 static void
-releaseValue(xp3Value *value, xp3FuncItem **pending) {
+releaseValue(xp3Value *value, xp3Pending *pending) {
     size_t i;
 
     if ((value == NULL) || (value == &xp3EmptyValue) || (value->refs < 0) ||
@@ -596,16 +646,16 @@ xp3ValueUnref(xp3Value *value) {
 }
 
 /**
- * Release a reference to a sequence while a function item is freed, as
- * xp3ValueUnref() does, except that the function items whose last
- * reference goes are added to *pending (xp3ItemDrop()). NULL is
+ * Release a reference to a sequence while another item is freed, as
+ * xp3ValueUnref() does, except that the function items and maps whose
+ * last reference goes are added to *pending (xp3ItemDrop()). NULL is
  * ignored.
  *
  * @param value    the sequence
- * @param pending  the list of function items to free
+ * @param pending  the items to free
  */
 void
-xp3ValueDrop(xp3Value *value, xp3FuncItem **pending) {
+xp3ValueDrop(xp3Value *value, xp3Pending *pending) {
     releaseValue(value, pending);
 }
 

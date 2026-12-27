@@ -68,7 +68,8 @@ typedef enum {
     XP3_ITEM_ATOMIC,
     /** a function item */
     XP3_ITEM_FUNCTION,
-    /** a map */
+    /** a map, read with xp3SequenceMapSize(), xp3SequenceMapKeys()
+     * and xp3SequenceMapGet(), and made with xp3NewMapSequence() */
     XP3_ITEM_MAP,
     /** an array */
     XP3_ITEM_ARRAY
@@ -540,6 +541,26 @@ XP3PUBFUN int
 						 size_t index,
 						 const xmlChar **uri,
 						 const xmlChar **localName);
+
+/*
+ * Maps
+ */
+XP3PUBFUN int
+		    xp3SequenceMapSize		(const xp3Sequence *seq,
+						 size_t index,
+						 size_t *size);
+XP3PUBFUN xp3Sequence *
+		    xp3SequenceMapKeys		(const xp3Sequence *seq,
+						 size_t index);
+XP3PUBFUN xp3Sequence *
+		    xp3SequenceMapGet		(const xp3Sequence *seq,
+						 size_t index,
+						 const xp3Sequence *key);
+XP3PUBFUN xp3Sequence *
+		    xp3NewMapSequence		(xp3Sequence **keys,
+						 xp3Sequence **values,
+						 size_t count,
+						 xp3Error **error);
 
 /*
  * Calling function items
