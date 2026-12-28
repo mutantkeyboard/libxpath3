@@ -487,6 +487,19 @@ bufConstructor(xp3AstBuf *buf, int type) {
     }
 }
 
+/* The slots of the variables an inline function uses from outside */
+static void
+bufCaptures(xp3AstBuf *buf, const xp3AstNode *node) {
+    char num[32];
+    int i;
+
+    bufStr(buf, " captures");
+    for (i = 0; i < node->op; i++) {
+        snprintf(num, sizeof(num), " %d", node->captures[i]);
+        bufStr(buf, num);
+    }
+}
+
 static void
 bufNode(xp3AstBuf *buf, const xp3AstNode *node) {
     const xp3AstNode *child;
@@ -610,6 +623,10 @@ bufNode(xp3AstBuf *buf, const xp3AstNode *node) {
             break;
         case XP3_AST_CONSTANT:
             bufValue(buf, node->value);
+            break;
+        case XP3_AST_INLINE_FUNCTION:
+            if (node->op > 0)
+                bufCaptures(buf, node);
             break;
         default:
             break;

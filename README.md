@@ -5,7 +5,7 @@
 
 libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https://gitlab.gnome.org/GNOME/libxml2). It evaluates expressions directly on libxml2's tree, so existing libxml2 code can use it without converting documents.
 
-> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, and functions the application registers. Still to come, from XPath 3.0 and 3.1, are maps, arrays, higher-order functions and JSON. [Conformance](#conformance) has the details and the test results.
+> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, functions the application registers, and function items: inline functions, named function references, partial application, dynamic calls and the higher-order functions `for-each`, `filter`, the folds, `for-each-pair`, `sort` and `apply`, maps: constructors, lookups and the `map:` functions, and arrays: constructors, lookups and the `array:` functions. Still to come, from XPath 3.0 and 3.1, are JSON and the functions that build nodes or read text, such as `analyze-string` and `unparsed-text`. [Conformance](#conformance) has the details and the test results.
 
 ## Quick start
 
@@ -50,7 +50,7 @@ The `xpath3` tool, installed with the library, evaluates one expression against 
 ```sh
 xpath3 '//title' books.xml
 xpath3 'string-join(//title ! upper-case(.), ", ")' books.xml   # DUNE, EMMA
-xpath3 -n a=http://www.w3.org/2005/Atom --var min=2 'count(//a:entry) >= $min' feed.xml
+xpath3 -n a=http://www.w3.org/2005/Atom --var min=2 'count(//a:entry) >= $min' feed.xml   # true or false
 xpath3 --types '1 div 3, 1e0 div 3, xs:date("2026-12-10") + xs:dayTimeDuration("P30D")'
 ```
 
@@ -63,6 +63,35 @@ xs:date 2027-01-09
 ```
 
 The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`, and with a caret under its place in the expression. `-f FILE` reads the expression from a file, `--text` prints string values only, and `--allow-doc` lets `doc()` read local files. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out. [Installing](#installing) shows how to make `xpath3` available from any shell on Linux, macOS and Windows.
+
+### In scripts
+
+Unprefixed names in an expression are in no namespace, so in a document with a default namespace, such as an Atom feed, `//title` matches nothing and the tool exits 1 without a message. Declare a prefix with `-n`, or give the namespace of unprefixed element names with `--default-namespace`:
+
+```sh
+xpath3 -n a=http://www.w3.org/2005/Atom '//a:title' feed.xml
+xpath3 --default-namespace http://www.w3.org/2005/Atom '//title' feed.xml
+```
+
+Put the expression in single quotes, so that the shell leaves `$`, `*` and `[` alone, and write strings inside it in double quotes. A value that contains an apostrophe, or comes from a shell variable, is easier to pass with `--var`, as `xs:untypedAtomic`. A long expression can go in a file read with `-f`.
+
+```sh
+xpath3 --text '//book[contains(title, "Dune")]/author' books.xml
+xpath3 --var t="Rock 'n' roll" --var who="$USER" '//song[title = $t][owner = $who]' songs.xml
+```
+
+A boolean result is a result even when it is false, so `count(//a:entry) >= $min` exits 0 either way. To exit 1 when a condition is false, filter it with `[.]`, which turns `false` into the empty sequence. A check in CI can then tell a finding from a failure of the check itself:
+
+```sh
+xpath3 -n a=http://www.w3.org/2005/Atom '(count(//a:entry) >= 2)[.]' feed.xml
+
+xpath3 -n a=http://www.w3.org/2005/Atom '//a:entry[not(a:updated)]' feed.xml
+case $? in
+  0) echo "entries without <updated>"; exit 1 ;;
+  1) echo "ok" ;;
+  *) echo "xpath3 failed"; exit 2 ;;
+esac
+```
 
 ## Usage
 
@@ -174,7 +203,7 @@ The gate is compile-only mode: each expression is compiled with the namespaces a
 
 The known failure, `fn-serialize/serialize-xml-012`, uses the namespace axis without declaring that it needs it. Without the namespace axis, the specification requires the static error XPST0010, which libxpath3 raises; the test expects the error of serializing a namespace node instead. `qt3/known-failures-*.txt` lists it with that explanation.
 
-The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, the logical, comparison and arithmetic operators, ranges, `union`, `intersect`, `except`, `||`, the simple map `!`, arrows to named functions, `cast`, `castable`, `instance of` and `treat`. Function calls apply the function conversion rules. These functions are implemented; any other raises `UNSUPPORTED` when called:
+The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, the logical, comparison and arithmetic operators, ranges, `union`, `intersect`, `except`, `||`, the simple map `!`, arrows, `cast`, `castable`, `instance of` and `treat`, and function items: inline functions, named function references such as `upper-case#1`, partial application such as `substring(?, 2)`, and dynamic calls, maps: map constructors, the lookup operator `?` and maps called as functions, and arrays: square and curly array constructors, lookups and arrays called as functions. Function calls apply the function conversion rules, and a function item passed where a typed function test is expected is coerced to it. A function item in a result can be called from C with `xp3CallFunction()`, also after its expression is freed, and an extension function calls one it was given with `xp3FunctionCallItem()`, within the evaluation and its limits. A map in a result is read from C with `xp3SequenceMapSize()`, `xp3SequenceMapKeys()` and `xp3SequenceMapGet()`, and one built with `xp3NewMapSequence()` can be bound to a variable; an array is read with `xp3SequenceArraySize()` and `xp3SequenceArrayMember()` and built with `xp3NewArraySequence()`. Maps and arrays are function items, so `xp3CallFunction()` and `xp3FunctionCallItem()` call them too. These functions are implemented; any other raises `UNSUPPORTED` when called:
 
 | Area | Functions |
 |---|---|
@@ -189,6 +218,9 @@ The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, th
 | Numbers | `abs`, `ceiling`, `floor`, `round`, `round-half-to-even`, and the `math:` functions `pi`, `exp`, `exp10`, `log`, `log10`, `pow`, `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
 | Durations | `years-from-duration`, `months-from-duration`, `days-from-duration`, `hours-from-duration`, `minutes-from-duration`, `seconds-from-duration` |
 | Dates and times | `year-from-dateTime`, `month-from-dateTime`, `day-from-dateTime`, `hours-from-dateTime`, `minutes-from-dateTime`, `seconds-from-dateTime`, `timezone-from-dateTime`, `year-from-date`, `month-from-date`, `day-from-date`, `timezone-from-date`, `hours-from-time`, `minutes-from-time`, `seconds-from-time`, `timezone-from-time`, `dateTime`, `adjust-dateTime-to-timezone`, `adjust-date-to-timezone`, `adjust-time-to-timezone`, `parse-ietf-date`, `current-dateTime`, `current-date`, `current-time`, `implicit-timezone` |
+| Functions | `function-lookup`, `function-name`, `function-arity`, `for-each`, `filter`, `fold-left`, `fold-right`, `for-each-pair` (XPath 3.0 and later), `sort`, `apply` (XPath 3.1) |
+| Maps | `map:merge`, `map:size`, `map:keys`, `map:contains`, `map:get`, `map:find`, `map:put`, `map:entry`, `map:remove`, `map:for-each` (XPath 3.1) |
+| Arrays | `array:size`, `array:get`, `array:put`, `array:append`, `array:subarray`, `array:remove`, `array:insert-before`, `array:head`, `array:tail`, `array:reverse`, `array:join`, `array:for-each`, `array:filter`, `array:fold-left`, `array:fold-right`, `array:for-each-pair`, `array:sort`, `array:flatten` (XPath 3.1) |
 | Formatting | `format-integer`, `format-number`, `format-date`, `format-time`, `format-dateTime` (XPath 3.0 and later) |
 
 Where the specifications leave room, or where the behaviour is worth knowing before relying on it:
@@ -202,6 +234,9 @@ Where the specifications leave room, or where the behaviour is worth knowing bef
 - **Date and duration arithmetic.** The arithmetic operators take these values as F&O 3.1, 8.4 and 9.7 define, and `sum` and `avg` add up durations. Adding months pins the day to the end of a shorter month. A dayTimeDuration multiplied or divided by a number is truncated to the nanosecond, and a yearMonthDuration is rounded to the month. A duration divided by a duration gives an `xs:decimal` with 20 digits after the point. A result beyond the limits raises `FODT0001` or `FODT0002` and never wraps around (`doc/DESIGN.md` 4.2).
 - **Date and time functions.** They take the local value apart, never normalized to UTC, combine a date and a time, and adjust to a timezone, raising `FODT0003` for one beyond ±14:00 or not in whole minutes.
 - **The clock.** `current-dateTime()` is an `xs:dateTimeStamp` with the microseconds of the system clock, read once per evaluation, in the implicit timezone.
+- **Higher-order functions** are evaluated eagerly, as everything else is: `for-each`, `filter` and `for-each-pair` call their function for every item, so `for-each((1, 0), function($x) { 1 idiv $x })[1]` raises `FOAR0001` where a lazy processor may return 1. A function argument of the wrong arity is an error also for empty input. `sort` is stable, puts an empty key first, then NaN, and raises `XPTY0004` only for two keys it compares whose types have no order, such as two `xs:duration` values; an unknown collation is `FOCH0002` also for empty input (`doc/DESIGN.md` 6.3, 7.1).
+- **Maps.** Keys are compared as `op:same-key` defines: strings by codepoints, never with a collation, and numbers by exact value, so 1 and 1.0e0 are one key and 0.1 and 0.1e0 are two. A date or time with a timezone is compared by its instant, so `xs:time('23:00:00-01:00')` and `xs:time('00:00:00Z')` are two keys, where Saxon finds one. The order of `map:keys`, `?*` and `map:for-each` comes from a fixed hash: the same in every run and on every platform, but neither the order of insertion nor Saxon's. `map:put` replaces the key too, and `map:merge` keeps the first key for `use-first` and `use-any`, the last for `use-last` and `combine`. A partial application or a coercion of a map makes a function item that is not a map, and `deep-equal` of a map and another function item raises `FOTY0015` (`doc/DESIGN.md` 4.1, 6.3).
+- **Arrays.** An array is atomized member by member, at any depth, so `[1] = 1` is true and `[1, 2] + 1` raises `XPTY0004`; it has no string value and no effective boolean value. `map:find` visits the entries of a map in the order of `map:keys`, which is not Saxon's. As for maps, a coerced array is no longer an array, and its members are checked when it is called, not when it is coerced. Changing one member of an array copies the list of its members, so building a large array with `array:append` in a loop is quadratic, and the step limit bounds it (`doc/DESIGN.md` 4.1, 6.3, 7.3).
 - **`parse-ietf-date`,** at XPath 3.1, reads the date formats of F&O 3.1, 9.9.1 and keeps the timezone they give.
 - **Formatting.** `format-integer` handles decimal digit patterns with grouping of any size and every Unicode digit family, letters, Roman numerals up to 9999, English words up to 10^36 − 1, ordinals, Greek letters and the enclosed digits ①, ⑴ and ⒈; anything else, and a number outside a sequence's range, is written with digits. `format-date`, `format-time` and `format-dateTime` support every component and width rule of F&O 3.1, 9.8.4, with fractional seconds to the nanosecond. The limits: **English only**, so another language gets English names after the prefix `[Language: en]`; **Gregorian and ISO calendars only**, so another calendar gets `[Calendar: AD]`; and **no timezone database**, so the place argument changes nothing and `[ZN]` gives the numeric offset (`doc/DESIGN.md` 4.2). A semicolon in a date marker is an error unless the marker's picture has digits: the ordinal is `[D1o]`, not `[D1;o]`.
 - **`format-number`** follows F&O 3.1, 4.7 with the decimal formats the application declares (see Usage). Decimals are formatted exactly at any size; a double or float is first turned into the decimal with the fewest digits that reads back as it, so `format-number(2.675e0, '0.00')` is `2.68` and `xs:float('0.1')` shows as `0.1`. Percent and per-mille multiply in the type of the value, so a double can overflow to infinity. The 3.1 rules apply at XPath 3.0 too, as QT3 expects, except that 3.0 has no exponent separator, so there `e` is an ordinary character (`doc/DESIGN.md` 4.2).
@@ -211,10 +246,10 @@ Where the specifications leave room, or where the behaviour is worth knowing bef
 | Spec | Passed | Failed | Not judged |
 |---|---|---|---|
 | XPath 2.0 | 15,174 | 4 (all known) | 114 |
-| XPath 3.0 | 17,651 | 7 (all known) | 1,715 |
-| XPath 3.1 | 18,623 | 82 (all known) | 3,326 |
+| XPath 3.0 | 18,880 | 7 (all known) | 486 |
+| XPath 3.1 | 20,848 | 84 (all known) | 1,099 |
 
-The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.0 and 3.1, `fn-resolve-uri/fn-resolve-uri-30` resolves an IRI with characters outside ASCII, which libxml2 doesn't parse (`doc/DESIGN.md` 6.3), and `fn-format-date/format-date-011` expects 30 January 2006 in the fifth week of January, where F&O 3.1, 9.8.4.8 puts each week in the month of its Thursday, which is 2 February, so in the first week of February (`doc/DESIGN.md` 4.2); `qt3/known-failures-*.txt` lists it as a failure of evaluation only (`eval:`), which compile-only mode leaves out. The other 77 failures at 3.1 use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
+The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.0 and 3.1, `fn-resolve-uri/fn-resolve-uri-30` resolves an IRI with characters outside ASCII, which libxml2 doesn't parse (`doc/DESIGN.md` 6.3), and `fn-format-date/format-date-011` expects 30 January 2006 in the fifth week of January, where F&O 3.1, 9.8.4.8 puts each week in the month of its Thursday, which is 2 February, so in the first week of February (`doc/DESIGN.md` 4.2); `qt3/known-failures-*.txt` lists it as a failure of evaluation only (`eval:`), which compile-only mode leaves out. The other 79 failures at 3.1 use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
 
 To run it yourself, check out the test suite at the same commit and pass its directory to Meson. `meson test --suite qt3` then runs all three levels:
 

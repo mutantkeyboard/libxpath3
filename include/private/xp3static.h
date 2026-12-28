@@ -18,6 +18,7 @@
 
 #include <libxpath3/xpath3.h>
 #include "private/xp3ast.h"
+#include "private/xp3atomic.h"
 #include "private/xp3context.h"
 #include "private/xp3func.h"
 #include "private/xp3ops.h"
@@ -51,9 +52,14 @@ typedef struct {
  * A compiled expression: the tree annotated by static analysis. It
  * holds copies of everything it needs from the static context, so the
  * context can be freed after compiling, and it is never changed after
- * compiling, so several evaluations can share it.
+ * compiling, so several evaluations can share it. Only its count
+ * changes: xp3FreeExpr() releases the reference of the caller, and
+ * each function item an evaluation makes holds one more
+ * (xp3ExprRef()), so the expression lives as long as the last of
+ * them.
  */
 struct _xp3Expr {
+    xp3SharedCount refs;
     xp3Ast *ast;                /* owns all memory below */
     xp3LanguageLevel level;
     int slotCount;              /* variable slots evaluation needs */
@@ -73,11 +79,26 @@ struct _xp3Expr {
                                  * formats, for fn:format-number, NULL
                                  * if it isn't called or the context
                                  * declared none */
+    int extensionCount;
+    const xp3ExtFunction **extensions; /* copies of all the extension
+                                 * functions of the static context, for
+                                 * fn:function-lookup, NULL if it isn't
+                                 * called */
 };
 
 xp3Expr *
 xp3CompileLength(const xp3StaticContext *ctx, const xmlChar *expr,
                  size_t length, xp3Error **error);
+
+xp3Expr *
+xp3ExprRef(const xp3Expr *expr);
+
+void
+xp3ExprUnref(xp3Expr *expr);
+
+int
+xp3ConstructorType(const xmlChar *uri, const xmlChar *localName,
+                   xp3LanguageLevel level);
 
 xp3ExtFunction *
 xp3CompileSignature(const xp3StaticContext *ctx, const xmlChar *signature,

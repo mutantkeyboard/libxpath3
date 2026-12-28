@@ -92,7 +92,10 @@ typedef enum {
                                  * XP3_AST_CONSTRUCTOR */
     XP3_AST_INLINE_FUNCTION,    /* children: PARAM..., optional
                                  * SEQUENCE_TYPE (return type), body.
-                                 * As the root of a function signature
+                                 * After analysis, op: the number of
+                                 * variables the body uses from outside,
+                                 * and captures: their slots. As the
+                                 * root of a function signature
                                  * (xp3ParseSignature()): name, and no
                                  * body */
     XP3_AST_PARAM,              /* $name: name, optional child:
@@ -287,6 +290,7 @@ struct _xp3AstNode {
     const struct _xp3FuncInfo *func; /* see the node kinds */
     struct _xp3Value *value;    /* CONSTANT: owned by the compiled
                                  * expression, see xp3static.h */
+    const int *captures;        /* INLINE_FUNCTION: see there */
     int flags;                  /* XP3_AST_SORTED,
                                  * XP3_AST_LITERAL_OPERAND,
                                  * XP3_AST_CONSTRUCTOR */

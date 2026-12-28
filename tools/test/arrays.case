@@ -1,0 +1,9 @@
+# Arrays, with members written as map values are: a member that is not
+# one item in parentheses
+expr: [1, (2, 3), [4], ()], [], array { 'a', xs:date('2020-01-01') }, [map { 'k': [true()] }], [concat#2]
+stdout:
+[1, (2, 3), [4], ()]
+[]
+["a", xs:date("2020-01-01")]
+[map{"k": [xs:boolean("true")]}]
+[(a function)]

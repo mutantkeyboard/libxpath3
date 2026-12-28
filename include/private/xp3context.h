@@ -141,6 +141,18 @@ const struct _xp3ExtFunction *
 xp3StaticContextFunctions(const xp3StaticContext *ctx, const xmlChar *uri,
                           const xmlChar *localName);
 
+/* Called for each extension function of a static context */
+typedef void (*xp3FuncScanner)(const struct _xp3ExtFunction *func,
+                               void *data);
+
+void
+xp3StaticContextScanFunctions(const xp3StaticContext *ctx,
+                              xp3FuncScanner scan, void *data);
+
+/* A hash table with a dictionary of its own for its names */
+xmlHashTable *
+xp3HashCreate(void);
+
 const xp3DecimalFormat *
 xp3DecimalFormatFind(const xp3DecimalFormats *formats, const xmlChar *uri,
                      const xmlChar *name);

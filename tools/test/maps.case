@@ -1,0 +1,6 @@
+# Maps, with keys written as XPath literals and values as sequences
+expr: map { 'a': 1, 'b': (2, 'x'), 3: map { 'n': () } }, map {}, map { xs:date('2020-01-01'): 1.5 }
+stdout:
+map{3: map{"n": ()}, "a": 1, "b": (2, "x")}
+map{}
+map{xs:date("2020-01-01"): 1.5}

@@ -46,6 +46,7 @@
 #include <string.h>
 
 #include <libxml/uri.h>
+#include <libxml/xmlerror.h>
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 #include <libxml/xmlversion.h>
@@ -414,7 +415,8 @@ ucaRejection(const xmlChar *rest) {
 
 /*
  * The collation an absolute collation URI names. Returns 1 and sets
- * *collation if it is supported, 0 and sets *rejection to why not, or
+ * *collation if it is supported, 0 if not, with *rejection set to the
+ * reason if there is one more specific than not knowing the URI, or
  * -1 after recording LIMIT.
  */
 static int
@@ -422,7 +424,7 @@ namedCollation(xp3FuncCall *call, const xmlChar *name,
                xp3Collation *collation, const char **rejection) {
     static const size_t ucaLen = sizeof(XP3_COLLATION_URI_UCA) - 1;
 
-    *rejection = "it is not supported";
+    *rejection = NULL;
     if (xmlStrEqual(name, BAD_CAST XP3_COLLATION_URI_CODEPOINT)) {
         *collation = XP3_COLLATION_CODEPOINT;
         return(1);
@@ -446,22 +448,21 @@ namedCollation(xp3FuncCall *call, const xmlChar *name,
 
 /*
  * A relative collation URI resolved against the static base URI, as
- * fn:resolve-uri#1 resolves it. Sets *resolved to it, to be freed, or
- * to NULL if the URI is absolute, isn't a URI reference, or there is
- * no static base URI to resolve it against. Returns 0, or -1 after
+ * fn:resolve-uri#1 resolves it. Sets *relative to whether the URI is a
+ * relative reference, and *resolved to it resolved, to be freed, or to
+ * NULL if the URI is absolute, isn't a URI reference, or there is no
+ * static base URI to resolve it against. Returns 0, or -1 after
  * recording NO_MEMORY.
  */
 static int
 resolveCollationUri(xp3FuncCall *call, const xmlChar *name,
-                    xmlChar **resolved) {
+                    xmlChar **resolved, int *relative) {
     const xmlChar *base = xp3FuncBaseUri(call);
     xmlURIPtr parsed;
-    int relative;
     int ret;
 
     *resolved = NULL;
-    if (base == NULL)
-        return(0);
+    *relative = 0;
     ret = xp3UriParse(name, &parsed);
     if (ret < 0) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
@@ -469,9 +470,9 @@ resolveCollationUri(xp3FuncCall *call, const xmlChar *name,
     }
     if (ret > 0)
         return(0);
-    relative = (parsed->scheme == NULL);
+    *relative = (parsed->scheme == NULL);
     xmlFreeURI(parsed);
-    if (!relative)
+    if ((!*relative) || (base == NULL))
         return(0);
     ret = xp3UriBuild(name, base, resolved);
     if (ret < 0) {
@@ -479,6 +480,19 @@ resolveCollationUri(xp3FuncCall *call, const xmlChar *name,
         return(-1);
     }
     return(0);
+}
+
+/* Record FOCH0002 for a collation URI, with the reason if there is
+ * one more specific than not knowing the URI */
+static void
+collationError(xp3FuncCall *call, const xmlChar *uri,
+               const char *rejection) {
+    if (rejection == NULL)
+        xp3FuncError(call, XP3_ERR_FOCH0002, "the collation \"%.100s\" is "
+                     "not supported", (const char *) uri);
+    else
+        xp3FuncError(call, XP3_ERR_FOCH0002, "the collation \"%.100s\" is "
+                     "not supported: %s", (const char *) uri, rejection);
 }
 
 /**
@@ -500,28 +514,31 @@ xp3FuncCollation(xp3FuncCall *call, const xp3Value *uri,
     const char *rejection;
     const xmlChar *name;
     xmlChar *resolved;
+    int relative;
     int ret;
 
     *collation = XP3_COLLATION_CODEPOINT;
     name = (uri != NULL) ? xp3FuncString(uri) : BAD_CAST XP3_DEFAULT_COLLATION;
     ret = namedCollation(call, name, collation, &rejection);
-    if (ret < 0)
-        return(-1);
-    if (ret > 0)
-        return(0);
+    if (ret != 0)
+        return((ret > 0) ? 0 : -1);
 
-    if (resolveCollationUri(call, name, &resolved) < 0)
+    if (resolveCollationUri(call, name, &resolved, &relative) < 0)
         return(-1);
     if (resolved != NULL) {
         ret = namedCollation(call, resolved, collation, &rejection);
+        if (ret == 0)
+            collationError(call, resolved, rejection);
         xmlFree(resolved);
-        if (ret < 0)
-            return(-1);
-        if (ret > 0)
-            return(0);
+        return((ret > 0) ? 0 : -1);
     }
-    xp3FuncError(call, XP3_ERR_FOCH0002, "the collation \"%.100s\" is not "
-                 "supported: %s", (const char *) name, rejection);
+    if (relative) {
+        xp3FuncError(call, XP3_ERR_FOCH0002, "the collation \"%.100s\" is a "
+                     "relative URI, and there is no static base URI to "
+                     "resolve it against", (const char *) name);
+        return(-1);
+    }
+    collationError(call, name, rejection);
     return(-1);
 }
 
@@ -1808,10 +1825,239 @@ xp3FnEscapeHtmlUri(xp3FuncCall *call, xp3Value **args, int count) {
  * where that differs from RFC 3986, 5.2 (doc/DESIGN.md 6.3).
  */
 
+#if LIBXML_VERSION < 21300
+/*
+ * Parsing and resolving URIs before libxml2 2.13, which has neither
+ * xmlParseURISafe() nor xmlBuildURISafe(). xmlParseURI() and
+ * xmlBuildURI() return NULL for a failed allocation and for an invalid
+ * reference alike, xmlParseURI() can even return a URI after an
+ * allocation inside it failed, and xmlBuildURI() loses some failures
+ * without a trace. This block goes once 2.13 is the oldest version
+ * supported.
+ */
+
+/*
+ * Whether libxml2 recorded a failed allocation as the last error of
+ * the thread, before libxml2 2.13. xmlParseURI() and xmlBuildURI()
+ * record each failure they report as XML_ERR_NO_MEMORY. The caller
+ * resets the last error with xmlResetLastError() first.
+ */
+static int
+lastErrorIsNoMemory(void) {
+    const xmlError *error = xmlGetLastError();
+
+    return((error != NULL) && (error->code == XML_ERR_NO_MEMORY));
+}
+
+/*
+ * xp3UriParse() before libxml2 2.13: xmlParseURI(), with a failed
+ * allocation found by the last error, which this resets and so clears
+ * for the application, as any libxml2 call that fails would.
+ */
+static int
+legacyUriParse(const xmlChar *str, xmlURIPtr *uri) {
+    xmlResetLastError();
+    *uri = xmlParseURI((const char *) str);
+    if (lastErrorIsNoMemory()) {
+        xmlFreeURI(*uri);
+        *uri = NULL;
+        return(-1);
+    }
+    if (*uri == NULL)
+        return(1);
+    return(0);
+}
+
+/* Whether two parts of URIs are equal: both absent, or the same, before
+ * libxml2 2.13 */
+static int
+legacySamePart(const char *part1, const char *part2) {
+    if ((part1 == NULL) || (part2 == NULL))
+        return(part1 == part2);
+    return(strcmp(part1, part2) == 0);
+}
+
+/*
+ * The URI that xmlBuildURI() built, with the server of its authority
+ * replaced by "h", to be parsed again, before libxml2 2.13. 2.9 stores
+ * the server decoded, and xmlSaveUri() writes it as it is stored, not
+ * encoded again: //h%2Fx/p gives http://h/x/p, which parses with the
+ * server "h" and the path "/x/p", and //%5B/x gives http://[/x, which
+ * doesn't parse. So the server is checked as a string where
+ * xmlSaveUri() writes it: after the scheme and ":", "//", and the user
+ * up to its "@", which a user written encoded doesn't contain. Returns
+ * 0, 1 if the server isn't there, or -1 if memory ran out.
+ */
+static int
+legacyMaskServer(const xmlChar *built, const char *scheme,
+                 const xmlURI *authority, xmlChar **masked) {
+    const char *cur = (const char *) built;
+    size_t serverLen = strlen(authority->server);
+    size_t prefixLen;
+    size_t restLen;
+
+    *masked = NULL;
+    if (scheme != NULL) {
+        size_t schemeLen = strlen(scheme);
+
+        if ((strncmp(cur, scheme, schemeLen) != 0) ||
+            (cur[schemeLen] != ':'))
+            return(1);
+        cur += schemeLen + 1;
+    }
+    if (strncmp(cur, "//", 2) != 0)
+        return(1);
+    cur += 2;
+    if (authority->user != NULL) {
+        cur = strchr(cur, '@');
+        if (cur == NULL)
+            return(1);
+        cur++;
+    }
+    if (strncmp(cur, authority->server, serverLen) != 0)
+        return(1);
+
+    prefixLen = cur - (const char *) built;
+    restLen = strlen(cur + serverLen);
+    *masked = xmlMalloc(prefixLen + 1 + restLen + 1);
+    if (*masked == NULL)
+        return(-1);
+    memcpy(*masked, built, prefixLen);
+    (*masked)[prefixLen] = 'h';
+    memcpy(*masked + prefixLen + 1, cur + serverLen, restLen + 1);
+    return(0);
+}
+
+/*
+ * Whether a URI that xmlBuildURI() built from a relative reference and
+ * a base, before libxml2 2.13, has every part that RFC 3986, 5.2.2
+ * takes from them. xmlBuildURI() copies the parts with xmlMemStrdup()
+ * and neither checks nor reports the copies, so a failed copy leaves
+ * its part out, without a last error. The URI is parsed again and
+ * compared with the reference and the base:
+ *
+ * - the scheme of the base;
+ * - the authority (server, user and port) of the reference if it has
+ *   one, else of the base;
+ * - the query of the reference, or of the base if the reference has
+ *   no authority, path or query;
+ * - the fragment of the reference;
+ * - a path where it is copied: the path of the reference if it has an
+ *   authority or starts with "/", the path of the base if the
+ *   reference has neither authority nor path. A merged path is built
+ *   with an allocation that libxml2 does report, and it can come out
+ *   empty, as for ".." against http://h, which 2.9 resolves to
+ *   http://h without a path, so it isn't checked.
+ *
+ * Parts are compared for equality, not presence, because the query
+ * has two copies, raw and decoded. The server is the exception: it is
+ * checked where it is written, and replaced before parsing
+ * (legacyMaskServer()). A result that doesn't parse again is kept:
+ * leaving a part out doesn't make a URI that parses one that doesn't.
+ * An absolute reference is copied whole, with a failure that libxml2
+ * reports. Returns 1, 0 if a part is missing or differs, or -1 if
+ * memory ran out.
+ */
+static int
+legacyBuiltUriComplete(const xmlChar *relative, const xmlChar *base,
+                       const xmlChar *built) {
+    xmlURIPtr ref = NULL;
+    xmlURIPtr bas = NULL;
+    xmlURIPtr res = NULL;
+    xmlChar *masked = NULL;
+    const xmlURI *authority;
+    const xmlURI *query;
+    int needsPath;
+    int ret;
+
+    ret = legacyUriParse(relative, &ref);
+    if (ret == 0)
+        ret = legacyUriParse(base, &bas);
+    if (ret != 0) {
+        /* Nothing to compare with: the callers parsed both before */
+        ret = (ret < 0) ? -1 : 1;
+        goto done;
+    }
+    if (ref->scheme != NULL) {
+        ret = 1;
+        goto done;
+    }
+
+    authority = bas;
+    if ((ref->server != NULL) || (ref->authority != NULL))
+        authority = ref;
+    if (authority->server != NULL) {
+        ret = legacyMaskServer(built, bas->scheme, authority, &masked);
+        if (ret != 0) {
+            ret = (ret < 0) ? -1 : 0;
+            goto done;
+        }
+        built = masked;
+    }
+    ret = legacyUriParse(built, &res);
+    if (ret != 0) {
+        ret = (ret < 0) ? -1 : 1;
+        goto done;
+    }
+
+    query = ref;
+    if ((authority == bas) && (ref->path == NULL) &&
+        (ref->query == NULL) && (ref->query_raw == NULL))
+        query = bas;
+    if (authority == ref)
+        needsPath = (ref->path != NULL);
+    else if (ref->path == NULL)
+        needsPath = (bas->path != NULL);
+    else
+        needsPath = (ref->path[0] == '/');
+    ret = legacySamePart(res->scheme, bas->scheme) &&
+          legacySamePart(res->authority, authority->authority) &&
+          ((res->server == NULL) == (authority->server == NULL)) &&
+          legacySamePart(res->user, authority->user) &&
+          (res->port == authority->port) &&
+          legacySamePart(res->query, query->query) &&
+          legacySamePart(res->query_raw, query->query_raw) &&
+          legacySamePart(res->fragment, ref->fragment) &&
+          ((res->path != NULL) || !needsPath);
+
+done:
+    xmlFreeURI(ref);
+    xmlFreeURI(bas);
+    xmlFreeURI(res);
+    xmlFree(masked);
+    return(ret);
+}
+
+/*
+ * xp3UriBuild() before libxml2 2.13: xmlBuildURI(), with a failed
+ * allocation found by the last error, which this resets, as
+ * legacyUriParse() does, and by checking the result for the parts
+ * that a failed copy leaves out (legacyBuiltUriComplete()).
+ */
+static int
+legacyUriBuild(const xmlChar *relative, const xmlChar *base,
+               xmlChar **resolved) {
+    xmlResetLastError();
+    *resolved = xmlBuildURI(relative, base);
+    if (lastErrorIsNoMemory())
+        goto no_memory;
+    if (*resolved == NULL)
+        return(1);
+    if (legacyBuiltUriComplete(relative, base, *resolved) <= 0)
+        goto no_memory;
+    return(0);
+
+no_memory:
+    xmlFree(*resolved);
+    *resolved = NULL;
+    return(-1);
+}
+#endif /* LIBXML_VERSION < 21300 */
+
 /**
- * Parse a URI reference (RFC 3986) with libxml2. Only
- * xmlParseURISafe(), from libxml2 2.13 on, tells a failed allocation
- * from an invalid reference; with an older libxml2 both are 1.
+ * Parse a URI reference (RFC 3986) with libxml2: xmlParseURISafe()
+ * from libxml2 2.13 on, which tells a failed allocation from an
+ * invalid reference, or legacyUriParse() before.
  *
  * @param str  the string
  * @param uri  set to the parsed URI, to be freed with xmlFreeURI(), or
@@ -1824,22 +2070,19 @@ xp3UriParse(const xmlChar *str, xmlURIPtr *uri) {
 #if LIBXML_VERSION >= 21300
     return(xmlParseURISafe((const char *) str, uri));
 #else
-    *uri = xmlParseURI((const char *) str);
-    if (*uri == NULL)
-        return(1);
-    return(0);
+    return(legacyUriParse(str, uri));
 #endif
 }
 
 /**
  * Resolve a relative reference against a base with libxml2, both
- * parsed by xp3UriParse() before, the base with a scheme.
- * xmlBuildURI() before libxml2 2.13 returns NULL for any failure,
- * which can then only be the allocation.
+ * parsed by xp3UriParse() before, the base with a scheme:
+ * xmlBuildURISafe() from libxml2 2.13 on, or legacyUriBuild() before.
  *
  * @param relative  the reference
  * @param base      the base URI
- * @param resolved  set to the result, to be freed
+ * @param resolved  set to the result, to be freed, or to NULL on
+ *                  failure
  * @returns 0, 1 if libxml2 failed for another reason, or -1 if memory
  *          ran out
  */
@@ -1849,11 +2092,24 @@ xp3UriBuild(const xmlChar *relative, const xmlChar *base,
 #if LIBXML_VERSION >= 21300
     return(xmlBuildURISafe(relative, base, resolved));
 #else
-    *resolved = xmlBuildURI(relative, base);
-    if (*resolved == NULL)
-        return(-1);
-    return(0);
+    return(legacyUriBuild(relative, base, resolved));
 #endif
+}
+
+/**
+ * Check whether an absolute URI is hierarchical (RFC 3986, 1.2.3): the
+ * part after its scheme starts with "/", for an authority or an
+ * absolute path. urn:x:y and mailto:a@example.com are not.
+ *
+ * @param uri     the URI
+ * @param scheme  its scheme, as xp3UriParse() found it
+ * @returns 1 if it is hierarchical, 0 otherwise
+ */
+int
+xp3UriIsHierarchical(const xmlChar *uri, const char *scheme) {
+    size_t afterColon = strlen(scheme) + 1;
+
+    return(uri[afterColon] == '/');
 }
 
 /* A URI as the result, an xs:anyURI checked against the byte limit of
@@ -1868,15 +2124,6 @@ anyUriResult(xp3FuncCall *call, const xmlChar *uri) {
         return(NULL);
     return(xp3FuncAtomic(call, xp3AtomicNewString(XP3_TYPE_ANY_URI, uri,
                                                   len)));
-}
-
-/* Whether the part after the scheme of a URI starts with "/": an
- * authority or an absolute path, which hierarchical URIs have */
-static int
-isHierarchical(const xmlChar *uri, const char *scheme) {
-    size_t afterColon = strlen(scheme) + 1;
-
-    return(uri[afterColon] == '/');
 }
 
 /*
@@ -1900,7 +2147,7 @@ checkBaseUri(xp3FuncCall *call, const xmlChar *base) {
         problem = "is not absolute";
     else if (parsed->fragment != NULL)
         problem = "has a fragment identifier";
-    else if (!isHierarchical(base, parsed->scheme))
+    else if (!xp3UriIsHierarchical(base, parsed->scheme))
         problem = "is not hierarchical";
     xmlFreeURI(parsed);
     if (problem == NULL)

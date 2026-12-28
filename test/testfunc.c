@@ -97,8 +97,8 @@ testTable(void) {
             default: check(0, "valid level"); break;
         }
     }
-    check(perLevel[0] == 153, "153 signatures in XPath 2.0");
-    check(perLevel[1] == 63, "63 more in XPath 3.0");
+    check(perLevel[0] == 152, "152 signatures in XPath 2.0");
+    check(perLevel[1] == 64, "64 more in XPath 3.0");
     check(perLevel[2] == 57, "57 more in XPath 3.1");
     check(xp3FuncAt(count) == NULL, "index out of range");
 }
@@ -468,7 +468,21 @@ testImplementations(void) {
         { "error", 0, XP3_FUNC_NONDETERMINISTIC },
         { "error", 1, XP3_FUNC_NONDETERMINISTIC },
         { "error", 2, XP3_FUNC_NONDETERMINISTIC },
-        { "error", 3, XP3_FUNC_NONDETERMINISTIC }
+        { "error", 3, XP3_FUNC_NONDETERMINISTIC },
+        /* Functions on functions (16.1) */
+        { "function-lookup", 2,
+          XP3_FUNC_FOCUS | XP3_FUNC_CONTEXT | XP3_FUNC_HIGHER_ORDER },
+        { "function-name", 1, XP3_FUNC_HIGHER_ORDER },
+        { "function-arity", 1, XP3_FUNC_HIGHER_ORDER },
+        /* Higher-order functions (16.2) */
+        { "for-each", 2, XP3_FUNC_HIGHER_ORDER },
+        { "filter", 2, XP3_FUNC_HIGHER_ORDER },
+        { "fold-left", 3, XP3_FUNC_HIGHER_ORDER },
+        { "fold-right", 3, XP3_FUNC_HIGHER_ORDER },
+        { "for-each-pair", 3, XP3_FUNC_HIGHER_ORDER },
+        { "sort", 1, XP3_FUNC_CONTEXT }, { "sort", 2, XP3_FUNC_CONTEXT },
+        { "sort", 3, XP3_FUNC_CONTEXT | XP3_FUNC_HIGHER_ORDER },
+        { "apply", 2, XP3_FUNC_HIGHER_ORDER }
     };
     /* All of them may be folded */
     static const struct {
@@ -479,6 +493,35 @@ testImplementations(void) {
         { "log10", 1 }, { "pow", 2 }, { "sqrt", 1 }, { "sin", 1 },
         { "cos", 1 }, { "tan", 1 }, { "asin", 1 }, { "acos", 1 },
         { "atan", 1 }, { "atan2", 2 }
+    };
+    static const struct {
+        const char *name;
+        int arity;
+        int flags;
+    } maps[] = {
+        { "merge", 1, 0 }, { "merge", 2, 0 }, { "size", 1, 0 },
+        { "keys", 1, XP3_FUNC_ORDER }, { "contains", 2, 0 },
+        { "get", 2, 0 }, { "find", 2, 0 }, { "put", 3, 0 },
+        { "entry", 2, 0 }, { "remove", 2, 0 },
+        { "for-each", 2, XP3_FUNC_HIGHER_ORDER | XP3_FUNC_ORDER }
+    };
+    static const struct {
+        const char *name;
+        int arity;
+        int flags;
+    } arrays[] = {
+        { "size", 1, 0 }, { "get", 2, 0 }, { "put", 3, 0 },
+        { "append", 2, 0 }, { "subarray", 2, 0 }, { "subarray", 3, 0 },
+        { "remove", 2, 0 }, { "insert-before", 3, 0 }, { "head", 1, 0 },
+        { "tail", 1, 0 }, { "reverse", 1, 0 }, { "join", 1, 0 },
+        { "for-each", 2, XP3_FUNC_HIGHER_ORDER },
+        { "filter", 2, XP3_FUNC_HIGHER_ORDER },
+        { "fold-left", 3, XP3_FUNC_HIGHER_ORDER },
+        { "fold-right", 3, XP3_FUNC_HIGHER_ORDER },
+        { "for-each-pair", 3, XP3_FUNC_HIGHER_ORDER },
+        { "sort", 1, XP3_FUNC_CONTEXT }, { "sort", 2, XP3_FUNC_CONTEXT },
+        { "sort", 3, XP3_FUNC_CONTEXT | XP3_FUNC_HIGHER_ORDER },
+        { "flatten", 1, 0 }
     };
     size_t count = 0;
     size_t i;
@@ -505,12 +548,34 @@ testImplementations(void) {
         check((info != NULL) && (xp3FuncImplementation(info) != NULL) &&
               (info->flags == 0), what);
     }
+    for (i = 0; i < sizeof(maps) / sizeof(maps[0]); i++) {
+        const xp3FuncInfo *info = lookup(MAP, maps[i].name, maps[i].arity,
+                                         XP3_XPATH_31);
+        char what[200];
+
+        snprintf(what, sizeof(what), "map:%s#%d implemented", maps[i].name,
+                 maps[i].arity);
+        check((info != NULL) && (xp3FuncImplementation(info) != NULL) &&
+              (info->flags == maps[i].flags), what);
+    }
+    for (i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++) {
+        const xp3FuncInfo *info = lookup(ARRAY, arrays[i].name,
+                                         arrays[i].arity, XP3_XPATH_31);
+        char what[200];
+
+        snprintf(what, sizeof(what), "array:%s#%d implemented",
+                 arrays[i].name, arrays[i].arity);
+        check((info != NULL) && (xp3FuncImplementation(info) != NULL) &&
+              (info->flags == arrays[i].flags), what);
+    }
     for (i = 0; i < xp3FuncCount(); i++) {
         if (xp3FuncImplementation(xp3FuncAt(i)) != NULL)
             count++;
     }
     check(count == sizeof(implemented) / sizeof(implemented[0]) +
-                   sizeof(math) / sizeof(math[0]),
+                   sizeof(math) / sizeof(math[0]) +
+                   sizeof(maps) / sizeof(maps[0]) +
+                   sizeof(arrays) / sizeof(arrays[0]),
           "no other function implemented");
     check(xp3FuncImplementation(lookup(FN, "analyze-string", 2,
                                        XP3_XPATH_31)) == NULL,

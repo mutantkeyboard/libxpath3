@@ -47,6 +47,7 @@
  * Author: Antonio Nešić <nesic.antonio@gmail.com>
  */
 
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,9 +59,12 @@
 #include <libxml/xmlstring.h>
 
 #include <libxpath3/xpath3.h>
+#include "private/xp3array.h"
 #include "private/xp3context.h"
 #include "private/xp3error.h"
 #include "private/xp3eval.h"
+#include "private/xp3funcitem.h"
+#include "private/xp3map.h"
 #include "private/xp3nodes.h"
 #include "private/xp3static.h"
 #include "private/xp3types.h"
@@ -245,39 +249,142 @@ newDynamicContext(xmlNodePtr contextNode) {
     return(ctx);
 }
 
-/* A result as node numbers and typed atomic values */
+/* Maps and arrays nested deeper than this are described as "...", so
+ * that describing one needs a bounded stack */
+#define XP3_FUZZ_MAX_NESTING 32
+
+/* A description being written into a buffer of a fixed size, cut
+ * where the buffer is full */
+typedef struct {
+    char *out;
+    size_t size;
+    size_t used;
+} xp3Description;
+
+/* Whether the buffer is full. A walk stops there, so that the size of
+ * the buffer bounds its work: arrays that share members, as
+ * fold-left(1 to 30, [1], function($a, $i) { [$a, $a] }) makes in 30
+ * steps, would otherwise take 2^30 members to walk. */
+static int
+isFull(const xp3Description *desc) {
+    return(desc->used + 1 >= desc->size);
+}
+
+/* Append formatted text to a description */
 static void
-describe(const xp3Sequence *seq, char *out, size_t size) {
-    size_t used = 0;
+put(xp3Description *desc, const char *format, ...) {
+    va_list args;
+    int written;
+
+    if (isFull(desc))
+        return;
+    va_start(args, format);
+    written = vsnprintf(desc->out + desc->used, desc->size - desc->used,
+                        format, args);
+    va_end(args);
+    if (written < 0)
+        return;
+    desc->used += (size_t) written;
+    if (desc->used >= desc->size)
+        desc->used = desc->size - 1;
+}
+
+/* A function item as "function:prefix:local#N", or "function:#N"
+ * without a name, as test/testeval.c describes it */
+static void
+describeFunction(xp3Description *desc, const xp3FuncItem *func) {
+    const xmlChar *localName;
+    const xmlChar *prefix;
+
+    if (!xp3FuncItemName(func, NULL, &localName, &prefix))
+        put(desc, " function:#%d", func->arity);
+    else
+        put(desc, " function:%s:%s#%d", (const char *) prefix,
+            (const char *) localName, func->arity);
+}
+
+/* An atomic value as "type:value" */
+static void
+describeAtomic(xp3Description *desc, const xp3Atomic *atomic) {
+    xmlChar *str = xp3AtomicToString(atomic);
+
+    put(desc, " %s:%s", (const char *) xp3TypeLocalName(atomic->type),
+        (str != NULL) ? (const char *) str : "?");
+    xmlFree(str);
+}
+
+static void
+describeValue(xp3Description *desc, const xp3Value *value, int depth);
+
+/* A map as "map{ key ( value ) ... }", in the order of map:keys, and
+ * an array as "[ ( member ) ... ]", so that [(1, 2)] and [1, 2], or []
+ * and [()], differ */
+static void
+describeContainer(xp3Description *desc, xp3Item item, int depth) {
+    xp3MapIter iter;
+    xp3Atomic *key;
+    xp3Value *value;
     size_t i;
 
-    out[0] = 0;
-    for (i = 0; (i < xp3SequenceLength(seq)) && (used + 1 < size); i++) {
-        xmlNodePtr node = xp3SequenceNode(seq, i);
-        int written;
-
-        if (node != NULL) {
-            written = snprintf(out + used, size - used, " #%ld",
-                               (long) (intptr_t) node->_private);
-        } else {
-            xmlChar *str = xp3SequenceStringValue(seq, i);
-            xp3Item item;
-            const char *type = "?";
-
-            if (xp3ValueItemAt(seq, i, &item) > 0) {
-                if (item.kind == XP3_ITEM_ATOMIC)
-                    type = (const char *) xp3TypeLocalName(
-                        item.u.atomic->type);
-                xp3ItemUnref(item);
-            }
-            written = snprintf(out + used, size - used, " %s:%s", type,
-                               (str != NULL) ? (const char *) str : "?");
-            xmlFree(str);
-        }
-        if (written < 0)
-            break;
-        used += (size_t) written;
+    if (depth >= XP3_FUZZ_MAX_NESTING) {
+        put(desc, " ...");
+        return;
     }
+    if (item.kind == XP3_ITEM_ARRAY) {
+        put(desc, " [");
+        for (i = 0; (i < item.u.array->size) && !isFull(desc); i++)
+            describeValue(desc, item.u.array->members[i], depth + 1);
+        put(desc, " ]");
+        return;
+    }
+    put(desc, " map{");
+    xp3MapIterInit(&iter, item.u.map);
+    while (!isFull(desc) && (xp3MapIterNext(&iter, &key, &value) > 0)) {
+        describeAtomic(desc, key);
+        describeValue(desc, value, depth + 1);
+    }
+    put(desc, " }");
+}
+
+/* The items of a value in parentheses, at a depth of maps and arrays */
+static void
+describeItems(xp3Description *desc, const xp3Value *value, int depth) {
+    xp3Iter iter;
+    xp3Item item;
+
+    xp3IterInit(&iter, value);
+    while (!isFull(desc) && (xp3IterNext(&iter, &item) > 0)) {
+        if (item.kind == XP3_ITEM_NODE)
+            put(desc, " #%ld", (long) (intptr_t) item.u.node->_private);
+        else if (item.kind == XP3_ITEM_ATOMIC)
+            describeAtomic(desc, item.u.atomic);
+        else if (item.kind == XP3_ITEM_FUNCTION)
+            describeFunction(desc, item.u.function);
+        else
+            describeContainer(desc, item, depth);
+        xp3ItemUnref(item);
+    }
+}
+
+/* A value in a map or an array, in parentheses */
+static void
+describeValue(xp3Description *desc, const xp3Value *value, int depth) {
+    put(desc, " (");
+    describeItems(desc, value, depth);
+    put(desc, " )");
+}
+
+/* A result as node numbers, typed atomic values, function items, maps
+ * and arrays */
+static void
+describe(const xp3Sequence *seq, char *out, size_t size) {
+    xp3Description desc;
+
+    desc.out = out;
+    desc.size = size;
+    desc.used = 0;
+    out[0] = 0;
+    describeItems(&desc, seq, 0);
 }
 
 /* Whether an error may come from one evaluation and not the other: a

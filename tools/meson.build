@@ -17,6 +17,7 @@ runtool = executable(
 
 tool_cases = [
     'allow-doc',
+    'arrays',
     'atomic',
     'atomic-types',
     'default-namespace',
@@ -45,6 +46,7 @@ tool_cases = [
     'false-result',
     'help',
     'level-20',
+    'maps',
     'mixed-sequence',
     'namespace',
     'node-kinds',

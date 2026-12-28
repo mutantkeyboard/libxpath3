@@ -21,7 +21,9 @@
 #include <libxpath3/xpath3.h>
 #include "private/xp3ast.h"
 #include "private/xp3context.h"
+#include "private/xp3array.h"
 #include "private/xp3error.h"
+#include "private/xp3map.h"
 #include "private/xp3value.h"
 
 /* Namespace of a built-in function */
@@ -133,6 +135,9 @@ xp3FuncNeedsNamespaces(const xp3FuncInfo *info);
 int
 xp3FuncNeedsDecimalFormats(const xp3FuncInfo *info);
 
+int
+xp3FuncNeedsExtensions(const xp3FuncInfo *info);
+
 const xp3FuncInfo *
 xp3FuncAt(size_t index);
 
@@ -226,6 +231,35 @@ xp3FuncNodePosition(xp3FuncCall *call, xmlNodePtr node, size_t *position);
 xp3Value *
 xp3FuncBuilderFinish(xp3FuncCall *call, xp3SeqBuilder *builder);
 
+void
+xp3FuncMapBuilderInit(xp3FuncCall *call, xp3MapBuilder *builder);
+
+void
+xp3FuncMapError(xp3FuncCall *call, xp3ErrCode code);
+
+int
+xp3FuncMapWork(xp3FuncCall *call, xp3MapWork *work);
+
+void
+xp3FuncArrayBuilderInit(xp3FuncCall *call, xp3ArrayBuilder *builder);
+
+int
+xp3FuncArrayAdd(xp3FuncCall *call, xp3ArrayBuilder *builder,
+                xp3Value *member);
+
+int
+xp3FuncArrayAddMember(xp3FuncCall *call, xp3ArrayBuilder *builder,
+                      const xp3Array *array, size_t index);
+
+xp3Value *
+xp3FuncArrayFinish(xp3FuncCall *call, xp3ArrayBuilder *builder);
+
+int
+xp3FuncEnter(xp3FuncCall *call);
+
+void
+xp3FuncLeave(xp3FuncCall *call);
+
 xp3Value *
 xp3FuncAtomic(xp3FuncCall *call, xp3Atomic *atomic);
 
@@ -234,6 +268,33 @@ xp3FuncAtomize(xp3FuncCall *call, xp3Value *value);
 
 const xmlChar *
 xp3FuncString(const xp3Value *value);
+
+const xp3FuncInfo *
+xp3FuncFindExtension(xp3FuncCall *call, const xmlChar *uri,
+                     const xmlChar *localName, int arity);
+
+xp3Value *
+xp3FuncNamedItem(xp3FuncCall *call, const xp3FuncInfo *info, int arity,
+                 int type, xp3Atomic *qname);
+
+/*
+ * Calling function items from the higher-order functions (D80): the
+ * item of a function argument with its arity checked, a call as a
+ * dynamic call makes it, and the conversion of its value to the result
+ * type of the test the parameter has in F&O, which the table keeps as
+ * function(*).
+ */
+xp3FuncItem *
+xp3FuncFunctionArg(xp3FuncCall *call, const xp3Value *value, int index,
+                   int arity, const char *expected);
+
+xp3Value *
+xp3FuncCallItem(xp3FuncCall *call, xp3FuncItem *func, xp3Value **args,
+                int count);
+
+xp3Value *
+xp3FuncConvertResult(xp3FuncCall *call, const xp3FuncItem *func,
+                     xp3Value *value, const xp3FuncType *type);
 
 /*
  * The compiled regular expressions of an evaluation, in xp3fnregex.c.
@@ -425,6 +486,123 @@ xp3FnMin(xp3FuncCall *call, xp3Value **args, int count);
 xp3Value *
 xp3FnMax(xp3FuncCall *call, xp3Value **args, int count);
 
+xp3Value *
+xp3FnSort(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArraySort(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnhof.c */
+xp3Value *
+xp3FnFunctionLookup(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFunctionName(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFunctionArity(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnForEach(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFilter(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFoldLeft(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnFoldRight(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnForEachPair(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnApply(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnmap.c */
+xp3Value *
+xp3FnMapMerge(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapSize(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapKeys(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapContains(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapGet(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapFind(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapPut(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapEntry(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapRemove(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnMapForEach(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnarray.c */
+xp3Value *
+xp3FnArraySize(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayGet(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayPut(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayAppend(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArraySubarray(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayRemove(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayInsertBefore(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayHead(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayTail(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayReverse(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayJoin(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayForEach(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayFilter(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayFoldLeft(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayFoldRight(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayForEachPair(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayFlatten(xp3FuncCall *call, xp3Value **args, int count);
+
 /* Implementations in xp3fnstring.c */
 xp3Value *
 xp3FnDefaultCollation(xp3FuncCall *call, xp3Value **args, int count);
@@ -512,6 +690,9 @@ xp3UriParse(const xmlChar *str, xmlURIPtr *uri);
 int
 xp3UriBuild(const xmlChar *relative, const xmlChar *base,
             xmlChar **resolved);
+
+int
+xp3UriIsHierarchical(const xmlChar *uri, const char *scheme);
 
 /* Implementations in xp3fndoc.c */
 xp3Value *
