@@ -84,6 +84,31 @@ xp3FreeFunctions(void *payload, const xmlChar *name) {
 }
 
 /**
+ * Create a hash table with a dictionary of its own, for the names of
+ * its entries. Before libxml2 2.11, a table without a dictionary
+ * copies each name with xmlStrdup() and doesn't check the result: when
+ * the allocation fails, xmlHashAddEntry() and xmlHashUpdateEntry()
+ * still add the entry, with a NULL name, and return 0, so the failure
+ * is lost and xmlHashScan() later passes the NULL name. A table with a
+ * dictionary takes its names from xmlDictLookup(), whose failure every
+ * version checks. The table holds a reference to the dictionary and
+ * frees it with itself.
+ *
+ * @returns the table, or NULL if memory allocation failed
+ */
+xmlHashTable *
+xp3HashCreate(void) {
+    xmlDictPtr dict = xmlDictCreate();
+    xmlHashTable *table;
+
+    if (dict == NULL)
+        return(NULL);
+    table = xmlHashCreateDict(0, dict);
+    xmlDictFree(dict);
+    return(table);
+}
+
+/**
  * Create a static context.
  *
  * The new context accepts XPath 3.1 and has the prefixes xml, xs, xsi,
@@ -104,7 +129,7 @@ xp3NewStaticContext(void) {
     ctx->maxExprLength = XP3_DEFAULT_MAX_EXPR_LENGTH;
     ctx->maxParseDepth = XP3_DEFAULT_MAX_PARSE_DEPTH;
 
-    ctx->namespaces = xmlHashCreate(0);
+    ctx->namespaces = xp3HashCreate();
     if (ctx->namespaces == NULL)
         goto error;
 
@@ -652,7 +677,7 @@ xp3DeclareVariable(xp3StaticContext *ctx, const xmlChar *uri,
     if (xp3StaticContextHasVariable(ctx, uri, localName))
         return(0);
     if (ctx->variables == NULL) {
-        ctx->variables = xmlHashCreate(0);
+        ctx->variables = xp3HashCreate();
         if (ctx->variables == NULL)
             return(-1);
     }
@@ -700,7 +725,10 @@ xp3DeclareVariable(xp3StaticContext *ctx, const xmlChar *uri,
  * @param flags      xp3FunctionFlags, 0 for none
  * @param impl       the implementation
  * @param userData   passed to impl; never freed by the library, so it
- *                   must outlive every expression compiled with ctx
+ *                   must outlive every expression compiled with ctx,
+ *                   and every function item of those expressions,
+ *                   which keeps its expression alive after
+ *                   xp3FreeExpr()
  * @param error      where to store the error, or NULL. It is set to
  *                   NULL on success, and must be freed with
  *                   xp3ErrorFree() otherwise.
@@ -729,7 +757,7 @@ xp3RegisterFunction(xp3StaticContext *ctx, const xmlChar *signature,
         func->info.flags |= XP3_FUNC_NONDETERMINISTIC;
 
     if (ctx->functions == NULL) {
-        ctx->functions = xmlHashCreate(0);
+        ctx->functions = xp3HashCreate();
         if (ctx->functions == NULL)
             goto no_memory;
     }
@@ -833,6 +861,42 @@ xp3StaticContextHasVariable(const xp3StaticContext *ctx, const xmlChar *uri,
     if ((ctx == NULL) || (ctx->variables == NULL) || (localName == NULL))
         return(0);
     return(xmlHashLookup2(ctx->variables, localName, uri) != NULL);
+}
+
+typedef struct {
+    xp3FuncScanner scan;
+    void *data;
+} xp3FuncScan;
+
+/* The entry of a name: its arities, chained by next */
+static void
+scanFunctionName(void *payload, void *data, const xmlChar *name) {
+    const xp3ExtFunction *func;
+    xp3FuncScan *scan = data;
+
+    (void) name;
+    for (func = payload; func != NULL; func = func->next)
+        scan->scan(func, scan->data);
+}
+
+/**
+ * Call a function for each extension function of the context, every
+ * arity of every name, in no particular order.
+ *
+ * @param ctx   the context, or NULL for none
+ * @param scan  called with each function
+ * @param data  passed to scan
+ */
+void
+xp3StaticContextScanFunctions(const xp3StaticContext *ctx,
+                              xp3FuncScanner scan, void *data) {
+    xp3FuncScan state;
+
+    if ((ctx == NULL) || (ctx->functions == NULL))
+        return;
+    state.scan = scan;
+    state.data = data;
+    xmlHashScan(ctx->functions, scanFunctionName, &state);
 }
 
 /**

@@ -23,7 +23,10 @@
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
+#include "private/xp3array.h"
 #include "private/xp3double.h"
+#include "private/xp3funcitem.h"
+#include "private/xp3map.h"
 #include "private/xp3value.h"
 
 /* The empty sequence, shared and never freed */
@@ -291,6 +294,26 @@ xp3AtomicRef(xp3Atomic *atomic) {
 static void
 atomicFree(xp3Atomic *atomic);
 
+static xp3Atomic *
+atomicCopy(const xp3Atomic *atomic);
+
+/**
+ * Make an atomic value independent of the constants of a compiled
+ * expression, as xp3ValueDetach() does for sequences: an atomic value
+ * of a constant is replaced by a copy. Takes over the reference, also
+ * on failure.
+ *
+ * @param atomic  the value
+ * @returns the value itself if it isn't part of a constant, otherwise
+ *          a copy with one reference; NULL if memory allocation failed
+ */
+xp3Atomic *
+xp3AtomicDetach(xp3Atomic *atomic) {
+    if (atomic->refs != XP3_REFS_CONSTANT)
+        return(atomic);
+    return(atomicCopy(atomic));
+}
+
 /* The length of a string, counted up to just past max */
 static size_t
 boundedLength(const xmlChar *str, size_t max) {
@@ -422,6 +445,12 @@ xp3Item
 xp3ItemRef(xp3Item item) {
     if (item.kind == XP3_ITEM_ATOMIC)
         xp3AtomicRef(item.u.atomic);
+    else if (item.kind == XP3_ITEM_FUNCTION)
+        xp3FuncItemRef(item.u.function);
+    else if (item.kind == XP3_ITEM_MAP)
+        xp3MapRef(item.u.map);
+    else if (item.kind == XP3_ITEM_ARRAY)
+        xp3ArrayRef(item.u.array);
     return(item);
 }
 
@@ -434,6 +463,63 @@ void
 xp3ItemUnref(xp3Item item) {
     if (item.kind == XP3_ITEM_ATOMIC)
         xp3AtomicUnref(item.u.atomic);
+    else if (item.kind == XP3_ITEM_FUNCTION)
+        xp3FuncItemUnref(item.u.function);
+    else if (item.kind == XP3_ITEM_MAP)
+        xp3MapUnref(item.u.map);
+    else if (item.kind == XP3_ITEM_ARRAY)
+        xp3ArrayUnref(item.u.array);
+}
+
+/**
+ * Release a reference to an item while another item is freed: a
+ * function item, map or array whose last reference goes is added to
+ * *pending instead of being freed (xp3FuncItemDrop(), xp3MapDrop(),
+ * xp3ArrayDrop()), so that freeing a chain of them doesn't recurse.
+ *
+ * @param item     the item
+ * @param pending  the items to free
+ */
+void
+xp3ItemDrop(xp3Item item, xp3Pending *pending) {
+    if (item.kind == XP3_ITEM_FUNCTION)
+        xp3FuncItemDrop(item.u.function, pending);
+    else if (item.kind == XP3_ITEM_MAP)
+        xp3MapDrop(item.u.map, pending);
+    else if (item.kind == XP3_ITEM_ARRAY)
+        xp3ArrayDrop(item.u.array, pending);
+    else
+        xp3ItemUnref(item);
+}
+
+/**
+ * Free the function items, maps and arrays of a pending list, and
+ * with them, in the same loop, every item whose last reference they
+ * held.
+ *
+ * @param pending  the items to free, empty afterwards
+ */
+void
+xp3PendingFree(xp3Pending *pending) {
+    while ((pending->funcs != NULL) || (pending->maps != NULL) ||
+           (pending->arrays != NULL)) {
+        if (pending->funcs != NULL) {
+            xp3FuncItem *func = pending->funcs;
+
+            pending->funcs = func->next;
+            xp3FuncItemFree(func, pending);
+        } else if (pending->maps != NULL) {
+            xp3Map *map = pending->maps;
+
+            pending->maps = map->next;
+            xp3MapFree(map, pending);
+        } else {
+            xp3Array *array = pending->arrays;
+
+            pending->arrays = array->next;
+            xp3ArrayFree(array, pending);
+        }
+    }
 }
 
 /*
@@ -529,6 +615,39 @@ xp3ValueRef(xp3Value *value) {
     return(value);
 }
 
+/* Release an item, as xp3ItemDrop() if pending isn't NULL */
+static void
+releaseItem(xp3Item item, xp3Pending *pending) {
+    if (pending != NULL)
+        xp3ItemDrop(item, pending);
+    else
+        xp3ItemUnref(item);
+}
+
+/* Release a reference to a sequence, and its items with the last, as
+ * xp3ItemDrop() does if pending isn't NULL */
+static void
+releaseValue(xp3Value *value, xp3Pending *pending) {
+    size_t i;
+
+    if ((value == NULL) || (value == &xp3EmptyValue) || (value->refs < 0) ||
+        (--value->refs > 0))
+        return;
+    switch (value->shape) {
+        case XP3_SEQ_SINGLE:
+            releaseItem(value->u.single, pending);
+            break;
+        case XP3_SEQ_ARRAY:
+            for (i = 0; i < value->u.array.count; i++)
+                releaseItem(value->u.array.items[i], pending);
+            xmlFree(value->u.array.items);
+            break;
+        default:
+            break;
+    }
+    xmlFree(value);
+}
+
 /**
  * Release a reference to a sequence, freeing it and releasing its
  * items with the last one. NULL is ignored.
@@ -537,24 +656,21 @@ xp3ValueRef(xp3Value *value) {
  */
 void
 xp3ValueUnref(xp3Value *value) {
-    size_t i;
+    releaseValue(value, NULL);
+}
 
-    if ((value == NULL) || (value == &xp3EmptyValue) || (value->refs < 0) ||
-        (--value->refs > 0))
-        return;
-    switch (value->shape) {
-        case XP3_SEQ_SINGLE:
-            xp3ItemUnref(value->u.single);
-            break;
-        case XP3_SEQ_ARRAY:
-            for (i = 0; i < value->u.array.count; i++)
-                xp3ItemUnref(value->u.array.items[i]);
-            xmlFree(value->u.array.items);
-            break;
-        default:
-            break;
-    }
-    xmlFree(value);
+/**
+ * Release a reference to a sequence while another item is freed, as
+ * xp3ValueUnref() does, except that the function items and maps whose
+ * last reference goes are added to *pending (xp3ItemDrop()). NULL is
+ * ignored.
+ *
+ * @param value    the sequence
+ * @param pending  the items to free
+ */
+void
+xp3ValueDrop(xp3Value *value, xp3Pending *pending) {
+    releaseValue(value, pending);
 }
 
 /**
@@ -1137,6 +1253,69 @@ xp3ValueDetach(xp3Value *value) {
     }
     xp3ValueUnref(value);
     return(copy);
+}
+
+/**
+ * Measure the work of xp3ValueDetach() on a value: the items it looks
+ * at, and the payload bytes (xp3AtomicSize()) of the constant atomic
+ * values it copies. Measuring reads each item once.
+ *
+ * @param value  the value
+ * @param bytes  set to the bytes it copies
+ * @returns the number of items it looks at: 0 for the empty sequence
+ *          and ranges
+ */
+size_t
+xp3ValueDetachWork(const xp3Value *value, size_t *bytes) {
+    size_t i;
+
+    *bytes = 0;
+    switch (value->shape) {
+        case XP3_SEQ_SINGLE:
+            if (isConstantItem(value->u.single))
+                *bytes = xp3AtomicSize(value->u.single.u.atomic, SIZE_MAX);
+            return(1);
+        case XP3_SEQ_ARRAY:
+            for (i = 0; i < value->u.array.count; i++) {
+                if (isConstantItem(value->u.array.items[i]))
+                    *bytes += xp3AtomicSize(value->u.array.items[i].u.atomic,
+                                            SIZE_MAX);
+            }
+            return(value->u.array.count);
+        default:
+            return(0);
+    }
+}
+
+/**
+ * Measure the payload bytes of a value, as a fold limits them: those
+ * of its atomic values (xp3AtomicSize()), and the bytes a map or an
+ * array counted when it was built. Ranges measure 0, because they are
+ * never expanded.
+ *
+ * @param value  the value
+ * @param max    the size that matters
+ * @returns the size, counted up to just past max
+ */
+size_t
+xp3ValueBytes(const xp3Value *value, size_t max) {
+    size_t bytes = 0;
+    xp3Iter iter;
+    xp3Item item;
+
+    if (value->shape == XP3_SEQ_RANGE)
+        return(0);
+    xp3IterInit(&iter, value);
+    while ((bytes <= max) && (xp3IterNext(&iter, &item) > 0)) {
+        if (item.kind == XP3_ITEM_ATOMIC)
+            bytes += xp3AtomicSize(item.u.atomic, max - bytes);
+        else if (item.kind == XP3_ITEM_MAP)
+            bytes += item.u.map->bytes;
+        else if (item.kind == XP3_ITEM_ARRAY)
+            bytes += item.u.array->bytes;
+        xp3ItemUnref(item);
+    }
+    return(bytes);
 }
 
 /**

@@ -183,6 +183,10 @@ static const struct {
     { "'\xf8\x90\x80\x80'", 0, "XPST0003", 1, 2 },
     { "a \xf9\x80\x80\x80",  0, "XPST0003", 1, 3 },
     { "'\xfc\x80\x80\x80'", 0, "XPST0003", 1, 2 },
+    /* Overlong forms of "/", which libxml2's decoder accepts before
+     * 2.12 */
+    { "'\xc0\xaf'", 0, "XPST0003", 1, 2 },
+    { "'\xe0\x80\xaf'", 0, "XPST0003", 1, 2 },
     { "a\0b",     3, "XPST0003", 1, 2 },
     { "'a\x01'",  0, "XPST0003", 1, 3 }
 };
@@ -340,6 +344,88 @@ testKindNames(void) {
 }
 
 /*
+ * The UTF-8 decoder: the shortest form of each length at both ends,
+ * and what RFC 3629 rules out, which libxml2 before 2.12 accepts.
+ */
+static void
+testUTF8Decoder(void) {
+    static const struct {
+        const char *bytes;
+        int avail;              /* the bytes available, *len */
+        int expected;           /* the code point, or -1 */
+        int length;             /* *len afterwards */
+    } cases[] = {
+        { "A", 1, 'A', 1 },
+        { "\xC2\x80", 2, 0x80, 2 },
+        { "\xDF\xBF", 4, 0x7FF, 2 },
+        { "\xE0\xA0\x80", 3, 0x800, 3 },
+        { "\xED\x9F\xBF", 3, 0xD7FF, 3 },
+        { "\xEE\x80\x80", 3, 0xE000, 3 },
+        { "\xEF\xBF\xBF", 4, 0xFFFF, 3 },
+        { "\xF0\x90\x80\x80", 4, 0x10000, 4 },
+        { "\xF4\x8F\xBF\xBF", 4, 0x10FFFF, 4 },
+        /* Overlong forms, of "/" and of the largest code point that
+         * fits in a shorter form */
+        { "\xC0\xAF", 2, -1, 0 },
+        { "\xC1\xBF", 2, -1, 0 },
+        { "\xE0\x80\xAF", 3, -1, 0 },
+        { "\xE0\x9F\xBF", 3, -1, 0 },
+        { "\xF0\x80\x80\xAF", 4, -1, 0 },
+        { "\xF0\x8F\xBF\xBF", 4, -1, 0 },
+        /* Surrogates */
+        { "\xED\xA0\x80", 3, -1, 0 },
+        { "\xED\xBF\xBF", 3, -1, 0 },
+        /* Above U+10FFFF */
+        { "\xF4\x90\x80\x80", 4, -1, 0 },
+        /* Cut off by the bytes available, or by the end of the string */
+        { "A", 0, -1, 0 },
+        { "\xC3\xA9", 1, -1, 0 },
+        { "\xE2\x82\xAC", 2, -1, 0 },
+        { "\xF0\x90\x80\x80", 3, -1, 0 },
+        { "\xE2\x82", 4, -1, 0 },
+        /* A continuation byte on its own, or a missing one */
+        { "\x80", 1, -1, 0 },
+        { "\xBF\x80", 2, -1, 0 },
+        { "\xC3\x28", 2, -1, 0 },
+        { "\xE2\x28\xAC", 3, -1, 0 },
+        { "\xF0\x90\x80\x28", 4, -1, 0 }
+    };
+    xmlChar bytes[5];
+    size_t i;
+    int lead;
+    int len;
+    int c;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        len = cases[i].avail;
+        c = xp3GetUTF8Char(BAD_CAST cases[i].bytes, &len);
+        if ((c != cases[i].expected) || (len != cases[i].length))
+            xp3TestFail("UTF-8 case %zu: %d with length %d, expected %d "
+                        "with length %d", i, c, len, cases[i].expected,
+                        cases[i].length);
+    }
+
+    /* The lead bytes F5 to FF, also with continuation bytes after them
+     * that would make F0 to F7 valid */
+    for (lead = 0xF5; lead <= 0xFF; lead++) {
+        bytes[0] = (xmlChar) lead;
+        bytes[1] = 0x90;
+        bytes[2] = 0x80;
+        bytes[3] = 0x80;
+        bytes[4] = 0;
+        len = 4;
+        c = xp3GetUTF8Char(bytes, &len);
+        if ((c != -1) || (len != 0))
+            xp3TestFail("lead byte %02X: %d with length %d", lead, c, len);
+    }
+
+    len = 4;
+    check(xp3GetUTF8Char(NULL, &len) == -1, "no bytes");
+    check(len == 0, "no bytes: length 0");
+    check(xp3GetUTF8Char(BAD_CAST "A", NULL) == -1, "no length");
+}
+
+/*
  * Every range of NameStartChar and NameChar (XML 1.0 Fifth Edition,
  * 2.3), checked at both ends and just outside them.
  */
@@ -411,6 +497,7 @@ main(void) {
     XP3_TEST_RUN(testPeekAndRestore);
     XP3_TEST_RUN(testLimits);
     XP3_TEST_RUN(testKindNames);
+    XP3_TEST_RUN(testUTF8Decoder);
     XP3_TEST_RUN(testNameChars);
 
     xp3FreeStaticContext(sharedCtx);

@@ -68,9 +68,11 @@ typedef enum {
     XP3_ITEM_ATOMIC,
     /** a function item */
     XP3_ITEM_FUNCTION,
-    /** a map */
+    /** a map, read with xp3SequenceMapSize(), xp3SequenceMapKeys()
+     * and xp3SequenceMapGet(), and made with xp3NewMapSequence() */
     XP3_ITEM_MAP,
-    /** an array */
+    /** an array, read with xp3SequenceArraySize() and
+     * xp3SequenceArrayMember(), and made with xp3NewArraySequence() */
     XP3_ITEM_ARRAY
 } xp3ItemKind;
 
@@ -208,10 +210,13 @@ typedef struct _xp3FunctionCall xp3FunctionCall;
  * the xp3New*Sequence() functions return NULL.
  *
  * A compiled expression can be evaluated by several threads at once,
- * so the implementation may run concurrently; it may evaluate other
- * expressions, but not with the dynamic context of the call.
+ * so the implementation may run concurrently. It calls a function item
+ * it was given with xp3FunctionCallItem(), within the evaluation of
+ * the call and its limits. It may evaluate other expressions, but not
+ * with the dynamic context of the call.
  *
- * @param call      the call, for errors and the evaluation's user data
+ * @param call      the call, for errors, the evaluation's user data and
+ *                  calling function items
  * @param args      the arguments, converted to the declared parameter
  *                  types by the function conversion rules (XPath 3.1,
  *                  3.1.5.2); borrowed, valid during the call
@@ -397,6 +402,12 @@ XP3PUBFUN void
 						 const xmlChar *message);
 XP3PUBFUN void *
 		    xp3FunctionUserData		(xp3FunctionCall *call);
+XP3PUBFUN xp3Sequence *
+		    xp3FunctionCallItem		(xp3FunctionCall *call,
+						 const xp3Sequence *seq,
+						 size_t index,
+						 xp3Sequence **args,
+						 size_t count);
 
 /*
  * Compiling
@@ -523,6 +534,61 @@ XP3PUBFUN int
 XP3PUBFUN int
 		    xp3SequenceBoolean		(const xp3Sequence *seq,
 						 size_t index);
+XP3PUBFUN int
+		    xp3SequenceFunctionArity	(const xp3Sequence *seq,
+						 size_t index);
+XP3PUBFUN int
+		    xp3SequenceFunctionName	(const xp3Sequence *seq,
+						 size_t index,
+						 const xmlChar **uri,
+						 const xmlChar **localName);
+
+/*
+ * Maps
+ */
+XP3PUBFUN int
+		    xp3SequenceMapSize		(const xp3Sequence *seq,
+						 size_t index,
+						 size_t *size);
+XP3PUBFUN xp3Sequence *
+		    xp3SequenceMapKeys		(const xp3Sequence *seq,
+						 size_t index);
+XP3PUBFUN xp3Sequence *
+		    xp3SequenceMapGet		(const xp3Sequence *seq,
+						 size_t index,
+						 const xp3Sequence *key);
+XP3PUBFUN xp3Sequence *
+		    xp3NewMapSequence		(xp3Sequence **keys,
+						 xp3Sequence **values,
+						 size_t count,
+						 xp3Error **error);
+
+/*
+ * Arrays
+ */
+XP3PUBFUN int
+		    xp3SequenceArraySize	(const xp3Sequence *seq,
+						 size_t index,
+						 size_t *size);
+XP3PUBFUN xp3Sequence *
+		    xp3SequenceArrayMember	(const xp3Sequence *seq,
+						 size_t index,
+						 size_t position);
+XP3PUBFUN xp3Sequence *
+		    xp3NewArraySequence		(xp3Sequence **members,
+						 size_t count,
+						 xp3Error **error);
+
+/*
+ * Calling function items
+ */
+XP3PUBFUN xp3Sequence *
+		    xp3CallFunction		(const xp3Sequence *seq,
+						 size_t index,
+						 xp3DynamicContext *ctx,
+						 xp3Sequence **args,
+						 size_t count,
+						 xp3Error **error);
 
 #ifdef __cplusplus
 }

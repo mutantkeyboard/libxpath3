@@ -602,10 +602,210 @@ writeNodeKind(FILE *out, xmlNodePtr node) {
     }
 }
 
+/* Maps and arrays nested deeper than this are written as map{...} and
+ * [...], so that writing one needs a bounded stack */
+#define MAX_NESTING 32
+
+static int
+writeTypedItem(FILE *out, const xp3Sequence *seq, size_t index);
+
+static int
+writeMap(FILE *out, const xp3Sequence *seq, size_t index, int depth);
+
+static int
+writeArray(FILE *out, const xp3Sequence *seq, size_t index, int depth);
+
+/* Write a string in double quotes, doubled within it as in an XPath
+ * string literal, and control characters escaped as in C */
+static void
+writeQuoted(FILE *out, const xmlChar *text) {
+    const xmlChar *cur;
+
+    putc('"', out);
+    for (cur = text; *cur != 0; cur++) {
+        if (*cur == '"')
+            fputs("\"\"", out);
+        else if (*cur == '\n')
+            fputs("\\n", out);
+        else if (*cur == '\r')
+            fputs("\\r", out);
+        else if (*cur == '\t')
+            fputs("\\t", out);
+        else if (*cur < 0x20)
+            fprintf(out, "\\x%02X", (unsigned) *cur);
+        else
+            putc(*cur, out);
+    }
+    putc('"', out);
+}
+
+/*
+ * Write an atomic item as an XPath literal: an xs:string quoted, an
+ * xs:integer or xs:decimal as it is, and any other value as a call of
+ * its constructor function, such as xs:date("2020-01-01"). Returns 0,
+ * or -1 if memory ran out.
+ */
+static int
+writeLiteral(FILE *out, const xp3Sequence *seq, size_t index) {
+    xp3AtomicType type;
+    xmlChar *value;
+
+    type = (xp3AtomicType) xp3SequenceAtomicType(seq, index);
+    value = xp3SequenceStringValue(seq, index);
+    if (value == NULL)
+        return(-1);
+    if ((type == XP3_TYPE_INTEGER) || (type == XP3_TYPE_DECIMAL)) {
+        fputs((const char *) value, out);
+    } else if (type == XP3_TYPE_STRING) {
+        writeQuoted(out, value);
+    } else {
+        fprintf(out, "xs:%s(", (const char *) xp3AtomicTypeName(type));
+        writeQuoted(out, value);
+        putc(')', out);
+    }
+    xmlFree(value);
+    return(0);
+}
+
+/*
+ * Write a value in a map or a member of an array: "()" for the empty
+ * sequence, its items as literals, maps, arrays and typed nodes, and
+ * two or more in parentheses, separated by ", ". Returns 0, or -1 if
+ * memory ran out.
+ */
+static int
+writeValue(FILE *out, const xp3Sequence *value, int depth) {
+    size_t length = xp3SequenceLength(value);
+    size_t i;
+    int ret = 0;
+
+    if (length != 1)
+        putc('(', out);
+    for (i = 0; (ret == 0) && (i < length); i++) {
+        int kind = xp3SequenceItemKind(value, i);
+
+        if (i > 0)
+            fputs(", ", out);
+        if (kind == XP3_ITEM_ATOMIC)
+            ret = writeLiteral(out, value, i);
+        else if (kind == XP3_ITEM_MAP)
+            ret = writeMap(out, value, i, depth + 1);
+        else if (kind == XP3_ITEM_ARRAY)
+            ret = writeArray(out, value, i, depth + 1);
+        else if (kind == XP3_ITEM_NODE)
+            ret = writeTypedItem(out, value, i);
+        else
+            fputs("(a function)", out);
+    }
+    if (length != 1)
+        putc(')', out);
+    return(ret);
+}
+
+/*
+ * The key of a map as a sequence of its own, for xp3SequenceMapGet():
+ * made again from the type and the string value, which casting gives
+ * back exactly, except for xs:QName, which can't be cast to yet.
+ * Returns NULL if it can't be made.
+ */
+static xp3Sequence *
+keySequence(const xp3Sequence *keys, size_t index) {
+    xp3AtomicType type;
+    xp3Sequence *key;
+    xmlChar *value;
+
+    type = (xp3AtomicType) xp3SequenceAtomicType(keys, index);
+    value = xp3SequenceStringValue(keys, index);
+    if (value == NULL)
+        return(NULL);
+    key = xp3NewAtomicSequence(type, (const xmlChar **) &value, 1, NULL);
+    xmlFree(value);
+    return(key);
+}
+
+/*
+ * Write a map as map{key: value, ...}, keys as literals in the order
+ * of map:keys, and values as writeValue() writes them. A value the
+ * tool can't look up, that of an xs:QName key, is written as "?".
+ * Returns 0, or -1 if memory ran out.
+ */
+static int
+writeMap(FILE *out, const xp3Sequence *seq, size_t index, int depth) {
+    xp3Sequence *keys;
+    size_t length;
+    size_t i;
+    int ret = 0;
+
+    if (depth >= MAX_NESTING) {
+        fputs("map{...}", out);
+        return(0);
+    }
+    keys = xp3SequenceMapKeys(seq, index);
+    if (keys == NULL)
+        return(-1);
+    length = xp3SequenceLength(keys);
+    fputs("map{", out);
+    for (i = 0; (ret == 0) && (i < length); i++) {
+        xp3Sequence *key;
+        xp3Sequence *value = NULL;
+
+        if (i > 0)
+            fputs(", ", out);
+        ret = writeLiteral(out, keys, i);
+        if (ret < 0)
+            break;
+        fputs(": ", out);
+        key = keySequence(keys, i);
+        if (key != NULL)
+            value = xp3SequenceMapGet(seq, index, key);
+        if (value != NULL)
+            ret = writeValue(out, value, depth);
+        else
+            fputs("?", out);
+        xp3FreeSequence(key);
+        xp3FreeSequence(value);
+    }
+    fputs("}", out);
+    xp3FreeSequence(keys);
+    return(ret);
+}
+
+/*
+ * Write an array as [member, ...], members as writeValue() writes
+ * them, so [1, (2, 3), [4], ()]. Returns 0, or -1 if memory ran out.
+ */
+static int
+writeArray(FILE *out, const xp3Sequence *seq, size_t index, int depth) {
+    size_t size = 0;
+    size_t i;
+    int ret = 0;
+
+    if (depth >= MAX_NESTING) {
+        fputs("[...]", out);
+        return(0);
+    }
+    if (xp3SequenceArraySize(seq, index, &size) < 0)
+        return(-1);
+    putc('[', out);
+    for (i = 0; (ret == 0) && (i < size); i++) {
+        xp3Sequence *member = xp3SequenceArrayMember(seq, index, i);
+
+        if (member == NULL)
+            return(-1);
+        if (i > 0)
+            fputs(", ", out);
+        ret = writeValue(out, member, depth);
+        xp3FreeSequence(member);
+    }
+    putc(']', out);
+    return(ret);
+}
+
 /*
  * Write an item with its kind or type, then its string value, quoted
- * for nodes and string types; a document node has its kind only.
- * Returns 0, or -1 if memory ran out.
+ * for nodes and string types; a document node has its kind only, and
+ * a map or an array is written as writeMap() or writeArray() writes
+ * it. Returns 0, or -1 if memory ran out.
  */
 static int
 writeTypedItem(FILE *out, const xp3Sequence *seq, size_t index) {
@@ -630,8 +830,12 @@ writeTypedItem(FILE *out, const xp3Sequence *seq, size_t index) {
             (type != XP3_TYPE_ANY_URI) &&
             (!xp3AtomicTypeDerivesFrom(type, XP3_TYPE_STRING)))
             quote = 0;
+    } else if (kind == XP3_ITEM_MAP) {
+        return(writeMap(out, seq, index, 0));
+    } else if (kind == XP3_ITEM_ARRAY) {
+        return(writeArray(out, seq, index, 0));
     } else {
-        fputs("(a function, map or array)", out);
+        fputs("(a function)", out);
         return(0);
     }
 
@@ -720,8 +924,12 @@ printItem(const Options *opt, const xp3Sequence *seq, size_t index) {
     int kind = xp3SequenceItemKind(seq, index);
     int ret = 0;
 
-    if ((kind != XP3_ITEM_NODE) && (kind != XP3_ITEM_ATOMIC)) {
-        fputs("(a function, map or array)", stdout);
+    if (kind == XP3_ITEM_MAP) {
+        ret = writeMap(stdout, seq, index, 0);
+    } else if (kind == XP3_ITEM_ARRAY) {
+        ret = writeArray(stdout, seq, index, 0);
+    } else if ((kind != XP3_ITEM_NODE) && (kind != XP3_ITEM_ATOMIC)) {
+        fputs("(a function)", stdout);
     } else if (opt->types) {
         ret = writeTypedItem(stdout, seq, index);
     } else if (opt->text || (kind == XP3_ITEM_ATOMIC)) {
@@ -849,6 +1057,25 @@ currentDirectory(void) {
 }
 
 /*
+ * add appended to str; NULL if memory ran out, with str freed. Not
+ * xmlStrcat(): before libxml2 2.13, when its allocation fails, it
+ * returns the old string, and the failure is lost.
+ */
+static xmlChar *
+append(xmlChar *str, const xmlChar *add) {
+    size_t strLen = (str == NULL) ? 0 : strlen((const char *) str);
+    size_t addLen = strlen((const char *) add);
+    xmlChar *joined = xmlRealloc(str, strLen + addLen + 1);
+
+    if (joined == NULL) {
+        xmlFree(str);
+        return(NULL);
+    }
+    memcpy(joined + strLen, add, addLen + 1);
+    return(joined);
+}
+
+/*
  * The current directory as a file: URI ending in '/', the static base
  * URI against which doc() resolves relative URIs. Returns the URI, to
  * be freed with xmlFree(), or NULL if the directory can't be read or
@@ -883,10 +1110,10 @@ currentDirectoryURI(void) {
         xmlFree(escaped);
         return(NULL);
     }
-    uri = xmlStrcat(uri, escaped);
+    uri = append(uri, escaped);
     xmlFree(escaped);
     if ((uri != NULL) && (uri[xmlStrlen(uri) - 1] != '/'))
-        uri = xmlStrcat(uri, BAD_CAST "/");
+        uri = append(uri, BAD_CAST "/");
     return(uri);
 }
 

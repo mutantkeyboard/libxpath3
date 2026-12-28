@@ -265,7 +265,55 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_CURRENT_TIME_0] = xp3FnCurrentTime,
     [XP3_FN_IMPLICIT_TIMEZONE_0] = xp3FnImplicitTimezone,
     [XP3_FN_DEFAULT_COLLATION_0] = xp3FnDefaultCollation,
-    [XP3_FN_STATIC_BASE_URI_0] = xp3FnStaticBaseUri
+    [XP3_FN_STATIC_BASE_URI_0] = xp3FnStaticBaseUri,
+    /* Functions on functions (16.1) */
+    [XP3_FN_FUNCTION_LOOKUP_2] = xp3FnFunctionLookup,
+    [XP3_FN_FUNCTION_NAME_1] = xp3FnFunctionName,
+    [XP3_FN_FUNCTION_ARITY_1] = xp3FnFunctionArity,
+    /* Higher-order functions (16.2) */
+    [XP3_FN_FOR_EACH_2] = xp3FnForEach,
+    [XP3_FN_FILTER_2] = xp3FnFilter,
+    [XP3_FN_FOLD_LEFT_3] = xp3FnFoldLeft,
+    [XP3_FN_FOLD_RIGHT_3] = xp3FnFoldRight,
+    [XP3_FN_FOR_EACH_PAIR_3] = xp3FnForEachPair,
+    [XP3_FN_SORT_1] = xp3FnSort,
+    [XP3_FN_SORT_2] = xp3FnSort,
+    [XP3_FN_SORT_3] = xp3FnSort,
+    [XP3_FN_APPLY_2] = xp3FnApply,
+    /* Maps (17.1) */
+    [XP3_FN_MAP_MERGE_1] = xp3FnMapMerge,
+    [XP3_FN_MAP_MERGE_2] = xp3FnMapMerge,
+    [XP3_FN_MAP_SIZE_1] = xp3FnMapSize,
+    [XP3_FN_MAP_KEYS_1] = xp3FnMapKeys,
+    [XP3_FN_MAP_CONTAINS_2] = xp3FnMapContains,
+    [XP3_FN_MAP_GET_2] = xp3FnMapGet,
+    [XP3_FN_MAP_FIND_2] = xp3FnMapFind,
+    [XP3_FN_MAP_PUT_3] = xp3FnMapPut,
+    [XP3_FN_MAP_ENTRY_2] = xp3FnMapEntry,
+    [XP3_FN_MAP_REMOVE_2] = xp3FnMapRemove,
+    [XP3_FN_MAP_FOR_EACH_2] = xp3FnMapForEach,
+    /* Arrays (17.3) */
+    [XP3_FN_ARRAY_SIZE_1] = xp3FnArraySize,
+    [XP3_FN_ARRAY_GET_2] = xp3FnArrayGet,
+    [XP3_FN_ARRAY_PUT_3] = xp3FnArrayPut,
+    [XP3_FN_ARRAY_APPEND_2] = xp3FnArrayAppend,
+    [XP3_FN_ARRAY_SUBARRAY_2] = xp3FnArraySubarray,
+    [XP3_FN_ARRAY_SUBARRAY_3] = xp3FnArraySubarray,
+    [XP3_FN_ARRAY_REMOVE_2] = xp3FnArrayRemove,
+    [XP3_FN_ARRAY_INSERT_BEFORE_3] = xp3FnArrayInsertBefore,
+    [XP3_FN_ARRAY_HEAD_1] = xp3FnArrayHead,
+    [XP3_FN_ARRAY_TAIL_1] = xp3FnArrayTail,
+    [XP3_FN_ARRAY_REVERSE_1] = xp3FnArrayReverse,
+    [XP3_FN_ARRAY_JOIN_1] = xp3FnArrayJoin,
+    [XP3_FN_ARRAY_FOR_EACH_2] = xp3FnArrayForEach,
+    [XP3_FN_ARRAY_FILTER_2] = xp3FnArrayFilter,
+    [XP3_FN_ARRAY_FOLD_LEFT_3] = xp3FnArrayFoldLeft,
+    [XP3_FN_ARRAY_FOLD_RIGHT_3] = xp3FnArrayFoldRight,
+    [XP3_FN_ARRAY_FOR_EACH_PAIR_3] = xp3FnArrayForEachPair,
+    [XP3_FN_ARRAY_SORT_1] = xp3FnArraySort,
+    [XP3_FN_ARRAY_SORT_2] = xp3FnArraySort,
+    [XP3_FN_ARRAY_SORT_3] = xp3FnArraySort,
+    [XP3_FN_ARRAY_FLATTEN_1] = xp3FnArrayFlatten
 };
 
 /* Indexed by xp3FuncNamespace */
@@ -455,6 +503,8 @@ xp3FuncNeverFolded(const xp3FuncInfo *info) {
  * calendar name with them (F&O 3.1, 9.8.4.8), and fn:format-number#3
  * that of a decimal format (4.7.2). Static analysis then keeps a copy
  * in the compiled expression, as for casts to xs:QName.
+ * fn:function-lookup can find any of them, and the constructor
+ * function xs:QName, so it needs them too.
  *
  * @param info  the signature
  * @returns 1 or 0
@@ -465,13 +515,15 @@ xp3FuncNeedsNamespaces(const xp3FuncInfo *info) {
 
     return((id == XP3_FN_FORMAT_DATE_5) || (id == XP3_FN_FORMAT_TIME_5) ||
            (id == XP3_FN_FORMAT_DATETIME_5) ||
-           (id == XP3_FN_FORMAT_NUMBER_3));
+           (id == XP3_FN_FORMAT_NUMBER_3) ||
+           (id == XP3_FN_FUNCTION_LOOKUP_2));
 }
 
 /**
  * Whether calls of a function need the decimal formats of the static
- * context when they are evaluated: fn:format-number (F&O 3.1, 4.7).
- * Static analysis then keeps a copy in the compiled expression.
+ * context when they are evaluated: fn:format-number (F&O 3.1, 4.7),
+ * and fn:function-lookup, which can find it. Static analysis then
+ * keeps a copy in the compiled expression.
  *
  * @param info  the signature
  * @returns 1 or 0
@@ -480,7 +532,22 @@ int
 xp3FuncNeedsDecimalFormats(const xp3FuncInfo *info) {
     int id = signatureId(info);
 
-    return((id == XP3_FN_FORMAT_NUMBER_2) || (id == XP3_FN_FORMAT_NUMBER_3));
+    return((id == XP3_FN_FORMAT_NUMBER_2) || (id == XP3_FN_FORMAT_NUMBER_3) ||
+           (id == XP3_FN_FUNCTION_LOOKUP_2));
+}
+
+/**
+ * Whether calls of a function need the extension functions of the
+ * static context when they are evaluated: fn:function-lookup (F&O
+ * 3.1, 16.1.1), which can find any of them. Static analysis then
+ * keeps a copy of all of them in the compiled expression.
+ *
+ * @param info  the signature
+ * @returns 1 or 0
+ */
+int
+xp3FuncNeedsExtensions(const xp3FuncInfo *info) {
+    return(signatureId(info) == XP3_FN_FUNCTION_LOOKUP_2);
 }
 
 /**

@@ -52,13 +52,18 @@ typedef enum
     XP3_ERR_XQST0070,  /* the xmlns namespace in a name */
     XP3_ERR_XPDY0002,  /* context item or variable value absent */
     XP3_ERR_XPDY0050,  /* the root of the context node is no document */
+    XP3_ERR_XQDY0137,  /* two entries of a map constructor with the same
+                        * key */
     XP3_ERR_XPTY0004,  /* type error */
     XP3_ERR_XPTY0018,  /* last step mixes nodes and other items */
     XP3_ERR_XPTY0019,  /* non-node on the left of a path step */
     XP3_ERR_XPTY0020,  /* the context item of an axis step is no node */
     XP3_ERR_XPTY0117,  /* untyped value for a namespace-sensitive type */
+    XP3_ERR_FOAP0001,  /* fn:apply with the wrong number of arguments */
     XP3_ERR_FOAR0001,  /* division by zero */
     XP3_ERR_FOAR0002,  /* number too large, such as an arity */
+    XP3_ERR_FOAY0001,  /* a position outside an array */
+    XP3_ERR_FOAY0002,  /* a negative length of a subarray */
     XP3_ERR_FORG0001,  /* invalid value for cast */
     XP3_ERR_FORG0002,  /* invalid argument to fn:resolve-uri */
     XP3_ERR_FORG0003,  /* fn:zero-or-one with more than one item */
@@ -92,10 +97,13 @@ typedef enum
                         * date formatting function */
     XP3_ERR_FOFD1350,  /* a date formatting picture asks for a component
                         * the value doesn't have */
+    XP3_ERR_FOJS0003,  /* map:merge with duplicates reject finds one */
+    XP3_ERR_FOJS0005,  /* invalid value of an option */
     XP3_ERR_FONS0004,  /* no namespace bound to a prefix */
     XP3_ERR_FONS0005,  /* no static base URI to resolve against */
     XP3_ERR_FOTY0013,  /* atomizing a function item */
     XP3_ERR_FOTY0014,  /* the string value of a function item */
+    XP3_ERR_FOTY0015,  /* fn:deep-equal of a function item */
     XP3_ERR_USER       /* raised by fn:error, QName stored in the object */
 } xp3ErrCode;
 

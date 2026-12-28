@@ -1,5 +1,158 @@
 NEWS file for libxpath3
 
+v0.7.0: Dec 28 2026
+
+### Function items and higher-order functions
+
+libxpath3 0.7 evaluates the function items of XPath 3.0 and 3.1:
+inline functions with closures, named function references such as
+`fn:upper-case#1`, partial application with `?`, dynamic calls, also
+through `=>`, and function tests such as `function(xs:string) as
+xs:integer`, with function coercion (XPath 3.1, 3.1.5.3).
+
+- The higher-order functions: `for-each`, `filter`, `fold-left`,
+  `fold-right`, `for-each-pair`, `sort` with a key function,
+  `apply`, `function-lookup`, `function-name` and `function-arity`.
+- A call of a function item counts against the depth limit of
+  `xp3SetMaxDepth()`, so recursion through function items ends with
+  `err:XPDY0130` instead of overflowing the stack.
+
+### Maps and arrays
+
+- Maps (XPath 3.1, 3.11.1): constructors, lookups with `?`, maps
+  called as functions, map tests, and the `map:` functions, including
+  `map:merge` with its duplicates option and `map:find`. Keys compare
+  as `op:same-key` does, and the order of the keys is the same in
+  every run and on every platform.
+- Arrays (XPath 3.1, 3.11.2): square and curly constructors, lookups,
+  arrays called as functions, array tests, atomization of arrays, and
+  the `array:` functions, including `array:sort`.
+- `fn:deep-equal` compares maps and arrays.
+- The limits cover them: a map or array holds at most as many entries
+  as the maximum sequence length, building them counts steps, nested
+  ones are freed without recursion, and recursion through them counts
+  against the depth limit.
+- The `xpath3` tool prints maps and arrays.
+
+### New API
+
+- `xp3FunctionCallItem()` lets a function the application registers
+  call a function item it was given, within the calling evaluation;
+  `xp3CallFunction()` calls a function item from outside an
+  evaluation.
+- `xp3SequenceFunctionArity()` and `xp3SequenceFunctionName()` read a
+  function item, also a map or an array.
+- `xp3SequenceMapSize()`, `xp3SequenceMapKeys()`, `xp3SequenceMapGet()`
+  and `xp3NewMapSequence()` read and make maps.
+- `xp3SequenceArraySize()`, `xp3SequenceArrayMember()` and
+  `xp3NewArraySequence()` read and make arrays.
+
+### Fixes
+
+- libxpath3 0.6 did not work correctly with libxml2 2.9 to 2.12,
+  which Debian 12 and Ubuntu 22.04 and 24.04 ship: eight of its test
+  programs failed, and two aborted. Those versions report failures of
+  their URI and hash table functions differently and accept invalid
+  UTF-8, which affected `fn:resolve-uri`, `fn:doc` and the static
+  base URI. 0.7 works around them and is tested against 2.9 in CI.
+
+### Conformance
+
+Against the W3C QT3 test suite at commit 201a6e4 (passed / failed /
+not judged), every failure listed as known:
+
+- XPath 2.0: 15,174 / 4 / 114, as in 0.6.
+- XPath 3.0: 18,880 / 7 / 486, up from 17,651 passed.
+- XPath 3.1: 20,848 / 84 / 1,099, up from 18,623 passed. The two new
+  failures compare maps and arrays under UCA collation options that
+  libxpath3 doesn't support (doc/DESIGN.md, D6).
+
+### Not yet supported
+
+- JSON: `parse-json`, `json-doc`, `json-to-xml` and `xml-to-json`.
+- `analyze-string`, `parse-xml`, `parse-xml-fragment`, the
+  `unparsed-text` functions and the environment functions.
+
+v0.6.0: Dec 16 2026
+
+### The xpath3 command-line tool
+
+libxpath3 0.6 adds `xpath3`, a command-line tool in the style of
+`xmllint --xpath`. It compiles one expression and evaluates it once per
+XML file, with the document node as the context item, or once without a
+context item if no file is given.
+
+- It prints one item per line: nodes as XML and atomic values as
+  strings. `--text` prints string values only, and `--types` prints
+  each item with its type or node kind.
+- `-n PREFIX=URI` and `--default-namespace` declare namespaces, `--var`
+  binds variables, `--level` picks XPath 2.0, 3.0 or 3.1, `--max-steps`
+  limits the evaluation and `-f` reads the expression from a file.
+  `doc()` reads local files only with `--allow-doc`.
+- An error is reported with its code, its position, and a caret under
+  its place in the expression. The exit status is 0 if a result was not
+  empty, 1 if every result was empty and 2 on an error.
+- The tool uses only the public API. It is installed with the library,
+  together with the manual page xpath3(1). Meson builds it unless
+  `-Dtools=disabled`, CMake unless `XP3_BUILD_TOOLS=OFF`. The README
+  shows how to install it on Linux, macOS and Windows, also on its own
+  without the shared library.
+
+### Deeply nested expressions
+
+0.5 could overflow the stack on an expression that nests chains of
+operators inside parentheses, such as `(($x + 1 + 1) + 1 + 1)` repeated
+deeply enough. The parse limit
+counted only the parser's own recursion, which such chains give back
+when they end. Compiling now also checks the depth of the expression
+tree, at most 1,450 levels, so analysis, folding and evaluation stay
+within about 560 KB of stack. Tutorial 7 says how much stack to give a
+thread that compiles untrusted expressions.
+
+Evaluation now counts its own nesting as well, against a limit that
+`xp3SetMaxDepth()` sets. Its default is the bound of the tree, so an
+expression that compiles never reaches it by nesting alone; it is there
+for the function items of the next release, which let evaluation
+recurse without nesting in the tree.
+
+### Incompatible change: limit errors raise XPDY0130
+
+Exceeding a limit, such as the nesting depth, the step limit, the
+sequence or string length or the size of a regular expression, now
+raises `err:XPDY0130` in the W3C error namespace, as XPath 3.1, 2.3.1
+requires, at every language level. It used to raise the code `LIMIT`
+with no namespace, so callers that compare `xp3ErrorCode()` with
+"LIMIT" must change. A quantifier above 2^31 - 1 in a regular
+expression is still FORX0002.
+
+### New API
+
+- `xp3SetMaxDepth()`: the depth to which an evaluation may nest, per
+  dynamic context. The default is 1,450.
+
+### Building
+
+- On Windows, a static library needs `XP3_STATIC` defined, or
+  `xpath3.h` declares its functions as imported from a DLL. Meson now
+  defines it for a static build as CMake did, and the Cflags of
+  `libxpath3.pc` carry it for a static build from either build system.
+- CMake configures again when `VERSION` changes.
+
+### Conformance
+
+Against the W3C QT3 test suite at commit 201a6e4, the results are those
+of 0.5. Every failure left in evaluation is now listed in
+`qt3/known-failures-*.txt`, with the section of `doc/DESIGN.md` that
+explains it, so a new failure stands out.
+
+### Not yet supported
+
+- `analyze-string`.
+- Maps, arrays, function items and the higher-order functions.
+- JSON.
+
+The namespace axis is not supported by design (XPST0010).
+
 v0.5.0: Dec 8 2026
 
 ### The rest of the XPath 2.0 function library

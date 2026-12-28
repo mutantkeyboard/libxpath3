@@ -801,6 +801,22 @@ static const xp3EvalCase resolveCases[] = {
     { "resolve-uri('http://example.com/a', 'b.html')",
       "anyURI:http://example.com/a" },
     { "resolve-uri('HTTP://Example.COM', '')", "anyURI:HTTP://Example.COM" },
+    /* libxml2 decodes the server and writes it back as it is, on every
+     * version, also where that changes what the result means */
+    { "resolve-uri('//h%2Fx/p', 'http://h/a')", "anyURI:http://h/x/p" },
+    { "resolve-uri('//%5B/x', 'http://example.com/a')",
+      "anyURI:http://[/x" },
+    { "resolve-uri('//h%3A80/p', 'http://h/a')", "anyURI:http://h:80/p" },
+    { "resolve-uri('//u%40h/p', 'http://h/a')", "anyURI:http://u@h/p" },
+    { "resolve-uri('//h%3Fq/p', 'http://h/a')", "anyURI:http://h?q/p" },
+    { "resolve-uri('//h%23f/p', 'http://h/a')", "anyURI:http://h#f/p" },
+    { "resolve-uri('//h%25/p', 'http://h/a')", "anyURI:http://h%/p" },
+    { "resolve-uri('//h%20/p', 'http://h/a')", "anyURI:http://h /p" },
+    { "resolve-uri('//u@h%2F/p?q#f', 'http://h/a')",
+      "anyURI:http://u@h//p?q#f" },
+    { "resolve-uri('b', 'http://h%2F/a')", "anyURI:http://h//b" },
+    { "resolve-uri('b?q', 'http://u@h%3Fz/a')",
+      "anyURI:http://u@h?z/b?q" },
     /* FORG0002 for a reference or a base that isn't suitable */
     { "resolve-uri(':', 'http://example.com/')", "error:FORG0002" },
     { "resolve-uri('a b', 'http://example.com/')", "error:FORG0002" },

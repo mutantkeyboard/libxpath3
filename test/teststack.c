@@ -10,7 +10,12 @@
  * 1 MB is the stack of an MSVC program's main thread and a common size
  * for threads elsewhere. A limit that is too high for some compiler's
  * frames makes this test crash there. The evaluation has the default
- * limit on its own nesting, which these expressions must stay below.
+ * limit on its own nesting, which these expressions must stay below,
+ * and which must stop recursion through function items in the same
+ * stack. Long chains of function items must be freed and typed in it
+ * too, and so must maps nested in maps and arrays nested in arrays,
+ * and recursion through them in atomization, array:flatten,
+ * fn:deep-equal, map:find and type matching stays within the stack.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -96,30 +101,38 @@ typedef struct {
     const char *pre;
     const char *leaf;
     const char *post;
-    int unsupported;            /* evaluation may raise UNSUPPORTED */
 } xp3StackShape;
 
 static const xp3StackShape xp3StackShapes[] = {
-    { "parentheses",          "", "(",            "$x", ")",        0 },
-    { "predicates",           "", "a[",           "1",  "]",        0 },
-    { "unary signs",          "", "-",            "$x", "",         0 },
-    { "folded unary signs",   "", "-",            "1",  "",         0 },
-    { "additions",            "", "$x + ",        "$x", "",         0 },
-    { "folded additions",     "", "1 + ",         "1",  "",         0 },
-    { "arrows",               "", "",             "$x", " => abs()", 0 },
-    { "folded arrows",        "", "",             "1",  " => abs()", 0 },
-    { "function calls",       "", "abs(",         "$x", ")",        0 },
-    { "if",                   "", "if ($x) then ", "$x", " else 0", 0 },
-    { "for",                  "", "for $v in $x return ", "$v", "", 0 },
-    { "let",                  "", "let $v := $x return ", "$v", "", 0 },
-    { "some",                 "", "some $v in $x satisfies ", "$v", "",
-      0 },
-    { "square arrays",        "", "[",            "$x", "]",        1 },
-    { "curly arrays",         "", "array {",      "$x", "}",        1 },
-    { "maps",                 "", "map {1: ",     "$x", "}",        1 },
-    { "inline functions",     "", "function () {", "1", "}",        1 },
+    { "parentheses",          "", "(",            "$x", ")" },
+    { "predicates",           "", "a[",           "1",  "]" },
+    { "unary signs",          "", "-",            "$x", "" },
+    { "folded unary signs",   "", "-",            "1",  "" },
+    { "additions",            "", "$x + ",        "$x", "" },
+    { "folded additions",     "", "1 + ",         "1",  "" },
+    { "arrows",               "", "",             "$x", " => abs()" },
+    { "folded arrows",        "", "",             "1",  " => abs()" },
+    { "function calls",       "", "abs(",         "$x", ")" },
+    { "if",                   "", "if ($x) then ", "$x", " else 0" },
+    { "for",                  "", "for $v in $x return ", "$v", "" },
+    { "let",                  "", "let $v := $x return ", "$v", "" },
+    { "some",                 "", "some $v in $x satisfies ", "$v", "" },
+    { "square arrays",        "", "[",            "$x", "]" },
+    { "curly arrays",         "", "array {",      "$x", "}" },
+    { "array lookups",        "", "[",            "$x", "]?1" },
+    { "maps",                 "", "map {1: ",     "$x", "}" },
+    { "lookups",              "", "map {1: ",     "$x", "}?1" },
+    { "inline functions",     "", "function () {", "1", "}" },
     { "function types",       "$x instance of ", "function() as ",
-      "item()", "", 0 }
+      "item()", "" },
+    /* The deepest map and array types matched against a deeper map or
+     * array: matching recurses once per level of the type */
+    { "map types",
+      "fold-left(1 to 100000, 1, function($m, $i) { map { 1: $m } }) "
+      "instance of ", "map(xs:integer, ", "item()", ")" },
+    { "array types",
+      "fold-left(1 to 100000, 1, function($a, $i) { [$a] }) "
+      "instance of ", "array(", "item()", ")" }
 };
 
 #define XP3_SHAPE_COUNT \
@@ -150,6 +163,11 @@ static const xp3StackMix xp3StackMixes[] = {
      * stops the chain before the tree is as deep as the bound */
     { "signs and additions",        600, "-",  "$x", " + 1",     "", 0 },
     { "additions in parentheses",    20, "(",  "$x", " + 1",     ")", 1 },
+    /* the same with a call of an extension function at the deepest
+     * node, which must not count a level of the evaluation depth of
+     * its own: only a call back does (xp3FunctionCallItem()) */
+    { "extension call in parentheses", 20, "(", "ex:one()", " + 1", ")",
+      1 },
     { "arrows in parentheses",       20, "(",  "$x", " => abs()", ")", 1 },
     { "simple maps in parentheses",  20, "(",  "$x", " ! .",     ")", 1 },
     /* the path through the predicates is the deepest one */
@@ -163,15 +181,159 @@ static const xp3StackMix xp3StackMixes[] = {
 #define XP3_MIX_COUNT \
     (sizeof(xp3StackMixes) / sizeof(xp3StackMixes[0]))
 
+/*
+ * Recursion through function items, which no parse limit bounds: the
+ * evaluation's limit on its nesting must stop each with XPDY0130 before
+ * the stack runs out. Each level of the recursion takes the frames of a
+ * dynamic call and of the body of the function, and the partial
+ * application and the coerced function add a hop of their own. A call
+ * of a function item counts two levels of the limit, because these
+ * frames are larger than those of a level of the tree: with the
+ * weight of one, the direct recursion needed 817 KB with MSVC and
+ * 839 KB with MinGW (doc/DESIGN.md 7.3). A higher-order function and
+ * an extension function that calls its argument back
+ * (xp3FunctionCallItem()) add the frames of their call to each level,
+ * so a call of an item from a higher-order function, and a call back
+ * from an extension function, count one level more.
+ */
+static const char *const xp3StackRecursions[] = {
+    "let $f := function($f, $n) { $f($f, $n + 1) } return $f($f, 0)",
+    "let $f := function($f, $n) { 1 + $f($f, $n + 1) } "
+    "return $f($f, 0)",
+    "let $f := function($f, $n) { ($n, $n + 1) ! $f($f, .)[1] } "
+    "return $f($f, 0)",
+    "let $f := function($f, $n) { $f(?, $n + 1)($f) } return $f($f, 0)",
+    "let $f := function($f as function(item()*, item()*) as item()*, $n) "
+    "{ $f($f, $n + 1) } return $f($f, 0)",
+    "let $f := function($n, $f) { $n + 1 => $f($f) } return $f(0, $f)",
+    "let $f := function($f, $n) { for-each(1, function($x) "
+    "{ $f($f, $n + 1) }) } return $f($f, 0)",
+    "let $f := function($f, $n) { ex:recurse($f, $n + 1) } "
+    "return $f($f, 0)",
+    /* Chains of partial applications through fn:sort and through an
+     * extension that calls back: no node is evaluated per level, so
+     * each takes the frames of the calls only */
+    "let $p := fold-left(1 to 3000, data#1, function($acc, $i) "
+    "{ sort#3(?, (), $acc) }) return $p(1)",
+    "let $p := fold-left(1 to 3000, data#1, function($acc, $i) "
+    "{ ex:call1($acc, ?) }) return $p(1)",
+    /* fn:deep-equal recurses through nested maps */
+    "let $a := fold-left(1 to 100000, 1, function($m, $i) "
+    "{ map { 1: $m } }), $b := fold-left(1 to 100000, 1, "
+    "function($m, $i) { map { 1: $m } }) return deep-equal($a, $b)",
+    /* So do atomization, array:flatten, fn:deep-equal and map:find
+     * through nested arrays */
+    "data(fold-left(1 to 100000, 1, function($a, $i) { [$a] }))",
+    "array:flatten(fold-left(1 to 100000, 1, function($a, $i) "
+    "{ [$a] }))",
+    "let $a := fold-left(1 to 100000, 1, function($a, $i) { [$a] }), "
+    "$b := fold-left(1 to 100000, 1, function($a, $i) { [$a] }) "
+    "return deep-equal($a, $b)",
+    "map:find(fold-left(1 to 100000, 1, function($a, $i) "
+    "{ [map { 2: $a }] }), 1)"
+};
+
+#define XP3_RECURSION_COUNT \
+    (sizeof(xp3StackRecursions) / sizeof(xp3StackRecursions[0]))
+
+/*
+ * Chains of function items, each holding the one before: head, then
+ * link repeated count times, then tail. No parse limit bounds them, as
+ * the links are a list, not nesting; the length of the expression,
+ * 1 MB, bounds the closures to about 40,000. Freeing a chain and reading its
+ * types must not recurse per link; calling through one may, and the
+ * limit on the evaluation's nesting stops that with XPDY0130.
+ */
+typedef struct {
+    const char *name;
+    const char *head;
+    const char *link;
+    const char *tail;
+    int count;
+    const char *expected;       /* "" or the error code */
+} xp3StackChain;
+
+static const xp3StackChain xp3StackChains[] = {
+    /* A partial application of a partial application is made from
+     * the original, so these are no chain */
+    { "partial applications", "count(upper-case#1", "(?)", ")", 200000,
+      "" },
+    { "calls of partial applications", "upper-case#1", "(?)", "('a')",
+      200000, "" },
+    { "types of partial applications", "upper-case#1", "(?)",
+      " instance of function(xs:string?) as xs:string", 200000, "" },
+    /* The result holds the chains, so they are freed with it, after
+     * the variables */
+    { "closures", "let $g := 1", ", $g := function() { $g }",
+      " return $g", 30000, "" },
+    { "calls through closures", "let $g := function() { 1 }",
+      ", $g := function() { $g() }", " return $g()", 30000, "XPDY0130" },
+    { "coerced functions",
+      "let $id := function($f as function(xs:string) as xs:string) "
+      "{ $f }, $c := upper-case#1", ", $c := $id($c)",
+      " return ($c instance of function(xs:string) as xs:string, "
+      "function-arity($c), function-name($c), $c)", 60000, "" },
+    { "calls through coerced functions",
+      "let $id := function($f as function(xs:string) as xs:string) "
+      "{ $f }, $c := upper-case#1", ", $c := $id($c)", " return $c('a')",
+      60000, "XPDY0130" },
+    /* Maps nested in the values of maps */
+    { "nested maps", "let $m := 1", ", $m := map { 1: $m }",
+      " return ($m instance of map(xs:integer, map(*)), $m)", 30000, "" },
+    { "comparing nested maps", "let $m := 1", ", $m := map { 1: $m }",
+      " return deep-equal($m, $m)", 30000, "XPDY0130" },
+    /* Arrays nested in the members of arrays */
+    { "nested arrays", "let $a := 1", ", $a := [$a]",
+      " return ($a instance of array(array(*)), $a)", 30000, "" },
+    { "atomizing nested arrays", "let $a := 1", ", $a := [$a]",
+      " return data($a)", 30000, "XPDY0130" }
+};
+
+#define XP3_CHAIN_COUNT \
+    (sizeof(xp3StackChains) / sizeof(xp3StackChains[0]))
+
 static xp3StaticContext *staticCtx;
 static xp3DynamicContext *dynamicCtx;
 static xmlDocPtr stackDoc;
+
+/* ex:recurse($f, $n): $f($f, $n), within the evaluation */
+static xp3Sequence *
+extRecurse(xp3FunctionCall *call, xp3Sequence **args, int count,
+           void *userData) {
+    (void) count;
+    (void) userData;
+    return(xp3FunctionCallItem(call, args[0], 0, args, 2));
+}
+
+/* ex:call1($f, $x): $f($x), within the evaluation */
+static xp3Sequence *
+extCall1(xp3FunctionCall *call, xp3Sequence **args, int count,
+         void *userData) {
+    (void) count;
+    (void) userData;
+    return(xp3FunctionCallItem(call, args[0], 0, &args[1], 1));
+}
+
+/* ex:one(): 1, nondeterministic, so that it is never folded */
+static xp3Sequence *
+extOne(xp3FunctionCall *call, xp3Sequence **args, int count,
+       void *userData) {
+    const int64_t one = 1;
+
+    (void) call;
+    (void) args;
+    (void) count;
+    (void) userData;
+    return(xp3NewIntegerSequence(&one, 1));
+}
 
 /* What the thread found for one shape or mix. Checked in the main
  * thread. */
 typedef struct {
     const xp3StackShape *shape; /* the shape, or NULL */
     const xp3StackMix *mix;     /* or the mix, or NULL */
+    const char *recursion;      /* or a recursion, or NULL */
+    const xp3StackChain *chain; /* or a chain, or NULL */
     int levels;                 /* the deepest accepted, or -1 */
     char deeper[32];            /* the error one level deeper */
     int byBound;                /* that error is from the tree bound */
@@ -353,15 +515,101 @@ runShape(xp3StackResult *result) {
     xp3FreeExpr(expr);
 }
 
+/* In the thread: compile and evaluate a recursion, and record the error
+ * of the evaluation */
+static void
+runRecursion(xp3StackResult *result) {
+    xp3Expr *expr;
+    xp3Error *err = NULL;
+    xp3Sequence *seq;
+
+    expr = xp3Compile(staticCtx, BAD_CAST result->recursion, &err);
+    if (expr == NULL) {
+        xp3ErrorFree(err);
+        return;
+    }
+    result->compiled = 1;
+    seq = xp3Evaluate(expr, dynamicCtx, &err);
+    if (err != NULL)
+        snprintf(result->evaluated, sizeof(result->evaluated), "%s",
+                 (const char *) xp3ErrorCode(err));
+    xp3FreeSequence(seq);
+    xp3ErrorFree(err);
+    xp3FreeExpr(expr);
+}
+
+/* The expression of a chain. Returns a malloc'ed string, or NULL. */
+static char *
+buildChain(const xp3StackChain *chain) {
+    size_t headLen = strlen(chain->head);
+    size_t linkLen = strlen(chain->link);
+    size_t tailLen = strlen(chain->tail);
+    char *ret = malloc(headLen + linkLen * (size_t) chain->count +
+                       tailLen + 1);
+    char *cur = ret;
+    int i;
+
+    if (ret == NULL)
+        return(NULL);
+    memcpy(cur, chain->head, headLen);
+    cur += headLen;
+    for (i = 0; i < chain->count; i++) {
+        memcpy(cur, chain->link, linkLen);
+        cur += linkLen;
+    }
+    memcpy(cur, chain->tail, tailLen + 1);
+    return(ret);
+}
+
+/* In the thread: compile and evaluate a chain, and record the error of
+ * the evaluation */
+static void
+runChain(xp3StackResult *result) {
+    char *str = buildChain(result->chain);
+    xp3Expr *expr;
+    xp3Error *err = NULL;
+    xp3Sequence *seq;
+
+    if (str == NULL)
+        return;
+    expr = xp3Compile(staticCtx, BAD_CAST str, &err);
+    free(str);
+    if (expr == NULL) {
+        xp3ErrorFree(err);
+        return;
+    }
+    result->compiled = 1;
+    seq = xp3Evaluate(expr, dynamicCtx, &err);
+    if (err != NULL)
+        snprintf(result->evaluated, sizeof(result->evaluated), "%s",
+                 (const char *) xp3ErrorCode(err));
+    else if (seq == NULL)
+        snprintf(result->evaluated, sizeof(result->evaluated), "no result");
+    xp3FreeSequence(seq);
+    xp3ErrorFree(err);
+    xp3FreeExpr(expr);
+}
+
+/* In the thread: run a shape, a mix, a recursion or a chain */
+static void
+runResult(xp3StackResult *result) {
+    if (result->recursion != NULL)
+        runRecursion(result);
+    else if (result->chain != NULL)
+        runChain(result);
+    else
+        runShape(result);
+}
+
 /*
- * Run a shape in a thread with a stack of XP3_STACK_SIZE. Returns 0, or
- * -1 if the thread couldn't be started.
+ * Run a shape, mix, recursion or chain in a thread with a stack of
+ * XP3_STACK_SIZE. Returns 0, or -1 if the thread couldn't be started.
  */
 #ifdef _WIN32
 
 static DWORD WINAPI
 shapeThread(LPVOID arg) {
-    runShape(arg);
+    runResult(arg);
     return(0);
 }
 
@@ -384,7 +632,7 @@ runInThread(xp3StackResult *result) {
 
 static void *
 shapeThread(void *arg) {
-    runShape(arg);
+    runResult(arg);
     return(NULL);
 }
 
@@ -452,6 +700,15 @@ testSetUp(void) {
     }
     check(xp3DeclareVariable(staticCtx, NULL, BAD_CAST "x") == 0,
           "$x declared");
+    check((xp3DeclareNamespace(staticCtx, BAD_CAST "ex",
+                               BAD_CAST "urn:example") == 0) &&
+          (xp3RegisterFunction(staticCtx, BAD_CAST "ex:recurse($f, $n)", 0,
+                               extRecurse, NULL, NULL) == 0) &&
+          (xp3RegisterFunction(staticCtx, BAD_CAST "ex:call1($f, $x)", 0,
+                               extCall1, NULL, NULL) == 0) &&
+          (xp3RegisterFunction(staticCtx, BAD_CAST "ex:one() as xs:integer",
+                               0, extOne, NULL, NULL) == 0),
+          "extension functions registered");
     check(xp3SetContextNode(dynamicCtx,
                             xmlDocGetRootElement(stackDoc)) == 0,
           "context node set");
@@ -464,9 +721,7 @@ testSetUp(void) {
 
 /* Run a shape or mix in a thread, and check what it found */
 static void
-checkDeepest(xp3StackResult *result, const char *name, int unsupported) {
-    int evaluated;
-
+checkDeepest(xp3StackResult *result, const char *name) {
     if (runInThread(result) < 0) {
         xp3TestFail("%s: no thread", name);
         return;
@@ -480,10 +735,7 @@ checkDeepest(xp3StackResult *result, const char *name, int unsupported) {
         xp3TestFail("%s: %d levels don't compile", name, result->levels);
         return;
     }
-    evaluated = (result->evaluated[0] == 0) ||
-                (unsupported &&
-                 (strcmp(result->evaluated, "UNSUPPORTED") == 0));
-    if (!evaluated)
+    if (result->evaluated[0] != 0)
         xp3TestFail("%s: %d levels raise %s", name, result->levels,
                     result->evaluated);
 }
@@ -501,7 +753,7 @@ testDeepest(void) {
 
         memset(&result, 0, sizeof(result));
         result.shape = shape;
-        checkDeepest(&result, shape->name, shape->unsupported);
+        checkDeepest(&result, shape->name);
     }
 #else
     xp3TestSkip("threads are not available");
@@ -521,7 +773,7 @@ testMixes(void) {
 
         memset(&result, 0, sizeof(result));
         result.mix = mix;
-        checkDeepest(&result, mix->name, 0);
+        checkDeepest(&result, mix->name);
         if ((result.levels >= 1) && (result.byBound != mix->bound))
             xp3TestFail("%s: %d levels, then stopped by the %s", mix->name,
                         result.levels,
@@ -533,14 +785,78 @@ testMixes(void) {
 #endif
 }
 
+/* Recursion through function items stops with XPDY0130 */
+static void
+testRecursions(void) {
+#ifdef XP3_STACK_THREADS
+    size_t i;
+
+    for (i = 0; i < XP3_RECURSION_COUNT; i++) {
+        xp3StackResult result;
+
+        memset(&result, 0, sizeof(result));
+        result.recursion = xp3StackRecursions[i];
+        if (runInThread(&result) < 0) {
+            xp3TestFail("%s: no thread", result.recursion);
+            continue;
+        }
+        if (!result.compiled)
+            xp3TestFail("%s: doesn't compile", result.recursion);
+        else if (strcmp(result.evaluated, "XPDY0130") != 0)
+            xp3TestFail("%s: raises \"%s\"", result.recursion,
+                        result.evaluated);
+    }
+#else
+    xp3TestSkip("threads are not available");
+#endif
+}
+
+/* Long chains of function items are made, typed and freed, and calls
+ * through them stop with XPDY0130 */
+static void
+testChains(void) {
+#ifdef XP3_STACK_THREADS
+    size_t i;
+
+    for (i = 0; i < XP3_CHAIN_COUNT; i++) {
+        const xp3StackChain *chain = &xp3StackChains[i];
+        xp3StackResult result;
+
+        memset(&result, 0, sizeof(result));
+        result.chain = chain;
+        if (runInThread(&result) < 0) {
+            xp3TestFail("%s: no thread", chain->name);
+            continue;
+        }
+        if (!result.compiled)
+            xp3TestFail("%s: doesn't compile", chain->name);
+        else if (strcmp(result.evaluated, chain->expected) != 0)
+            xp3TestFail("%s: raises \"%s\"", chain->name,
+                        result.evaluated);
+    }
+#else
+    xp3TestSkip("threads are not available");
+#endif
+}
+
 int
 main(void) {
+    /*
+     * Write each line at once. When stdout is a pipe, as under meson
+     * test, ctest and CI, the C library buffers it in blocks, and on
+     * Windows a stack overflow ends the process without flushing them:
+     * the log then stops several tests before the one that crashed,
+     * and doesn't say which one it was.
+     */
+    setvbuf(stdout, NULL, _IONBF, 0);
     xmlInitParser();
 
     XP3_TEST_RUN(testSetUp);
     if (xp3TestFailures() == 0) {
         XP3_TEST_RUN(testDeepest);
         XP3_TEST_RUN(testMixes);
+        XP3_TEST_RUN(testRecursions);
+        XP3_TEST_RUN(testChains);
     }
 
     xp3FreeDynamicContext(dynamicCtx);

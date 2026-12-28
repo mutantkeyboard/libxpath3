@@ -8,6 +8,15 @@ testbasic = executable(
 )
 test('basic', testbasic, protocol: 'tap')
 
+# meson test sets MALLOC_PERTURB_ to a random byte, and glibc then
+# fills every freed chunk with it, the whole chunk after merging it
+# with free neighbours. The tests that free a chain a million values
+# deep (testeval, testarray, teststack) leave a free region of about
+# 200 MB, so each later free next to it fills 200 MB, and they time
+# out. 0 turns the filling off; ctest never sets it, and the ASan and
+# TSan allocators ignore it.
+no_perturb_env = {'MALLOC_PERTURB_': '0'}
+
 # Tests of internal functions compile the library sources directly,
 # because the shared library only exports the public API.
 internal_test_args = ['-DXP3_STATIC']
@@ -15,7 +24,7 @@ internal_test_args = ['-DXP3_STATIC']
 foreach name : ['error', 'context', 'lexer', 'ast', 'parser', 'decimal',
                 'value', 'func', 'static', 'nodes', 'eval', 'unicode',
                 'regex', 'datetime', 'fndatetime', 'qname', 'fnmisc',
-                'fndoc', 'fnformat']
+                'fndoc', 'fnformat', 'map', 'array']
     exe = executable(
         'test' + name,
         'test' + name + '.c',
@@ -33,7 +42,11 @@ foreach name : ['error', 'context', 'lexer', 'ast', 'parser', 'decimal',
     if name == 'eval'
         test_timeout = 120
     endif
-    test(name, exe, protocol: 'tap', timeout: test_timeout)
+    test_env = {}
+    if name in ['eval', 'array']
+        test_env = no_perturb_env
+    endif
+    test(name, exe, protocol: 'tap', timeout: test_timeout, env: test_env)
 endforeach
 
 # Several threads evaluating one compiled expression; the clang:tsan CI
@@ -69,4 +82,4 @@ teststack = executable(
     dependencies: teststack_deps,
     c_args: teststack_args,
 )
-test('stack', teststack, protocol: 'tap')
+test('stack', teststack, protocol: 'tap', env: no_perturb_env)
