@@ -16,6 +16,7 @@
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
+#include "private/xp3array.h"
 #include "private/xp3funcitem.h"
 #include "private/xp3map.h"
 #include "private/xp3static.h"
@@ -59,7 +60,8 @@ xp3FuncItemRef(xp3FuncItem *func) {
  * Freeing function items
  *
  * An item can hold others: the target of a partial application or a
- * coerced function, a captured value, a captured focus item, a map.
+ * coerced function, a captured value, a captured focus item, a map,
+ * an array.
  * Chains of them have no bound on their length (doc/DESIGN.md 7.3), so
  * freeing them doesn't recurse: an item whose last reference goes
  * while another is freed is put on a list, and xp3PendingFree() frees
@@ -129,6 +131,9 @@ xp3FuncItemFree(xp3FuncItem *func, xp3Pending *pending) {
         case XP3_FUNC_ITEM_MAP:
             xp3MapDrop(func->u.map, pending);
             break;
+        case XP3_FUNC_ITEM_ARRAY:
+            xp3ArrayDrop(func->u.array, pending);
+            break;
     }
     xp3ExprUnref(func->expr);
     xmlFree(func);
@@ -143,7 +148,7 @@ xp3FuncItemFree(xp3FuncItem *func, xp3Pending *pending) {
  */
 void
 xp3FuncItemUnref(xp3FuncItem *func) {
-    xp3Pending pending = { NULL, NULL };
+    xp3Pending pending = { NULL, NULL, NULL };
 
     xp3FuncItemDrop(func, &pending);
     xp3PendingFree(&pending);
@@ -175,6 +180,29 @@ xp3FuncItemFromMap(xp3Map *map) {
 }
 
 /**
+ * Make the function item of an array, as xp3FuncItemFromMap() does for
+ * a map. Calling it is array:get (XPath 3.1, 3.11.2.2). It holds no
+ * expression: arrays hold no constants (xp3array.h).
+ *
+ * @param array  the array, which gets a reference
+ * @returns the item with one reference, or NULL if memory allocation
+ *          failed
+ */
+xp3FuncItem *
+xp3FuncItemFromArray(xp3Array *array) {
+    xp3FuncItem *func = xmlMalloc(sizeof(*func));
+
+    if (func == NULL)
+        return(NULL);
+    memset(func, 0, sizeof(*func));
+    func->refs = 1;
+    func->kind = XP3_FUNC_ITEM_ARRAY;
+    func->arity = 1;
+    func->u.array = xp3ArrayRef(array);
+    return(func);
+}
+
+/**
  * Make an item for a function item. Takes over the reference.
  *
  * @param func  the function item
@@ -193,8 +221,9 @@ xp3ItemFromFunction(xp3FuncItem *func) {
  * Get the name of a function item, as fn:function-name returns it
  * (F&O 3.1, 16.1.2): the name of a named function, that of the
  * original of a coerced function (XPath 3.1, 3.1.5.3), and none for
- * inline functions (3.1.7), partial applications (3.1.5.1) and maps
- * (F&O 3.1, 17.2). The strings belong to the item.
+ * inline functions (3.1.7), partial applications (3.1.5.1), maps
+ * (F&O 3.1, 17.2) and arrays, which are no named functions either
+ * (D91). The strings belong to the item.
  *
  * @param func       the item
  * @param uri        set to the namespace URI, or NULL; may be NULL
@@ -306,7 +335,9 @@ constructorResult(int target, xp3SigType *type) {
  * one of the function table, xs:anyAtomicType? for a constructor
  * function, for a coerced function the one it was coerced to, and
  * xs:anyAtomicType for a map, whose signature is
- * function(xs:anyAtomicType) as item()* (XPath 3.1, 2.5.5.8).
+ * function(xs:anyAtomicType) as item()* (XPath 3.1, 2.5.5.8), and
+ * xs:integer for an array, whose signature is
+ * function(xs:integer) as item()* (2.5.5.9).
  *
  * @param func   the item
  * @param index  the 0-based parameter, less than the arity
@@ -372,6 +403,13 @@ xp3FuncItemParamType(const xp3FuncItem *func, int index, xp3SigType *type) {
             type->node = NULL;
             type->expr = NULL;
             return;
+        case XP3_FUNC_ITEM_ARRAY:
+            type->type.kind = XP3_AST_ATOMIC_TYPE;
+            type->type.type = XP3_TYPE_INTEGER;
+            type->type.occurrence = XP3_OCC_ONE;
+            type->node = NULL;
+            type->expr = NULL;
+            return;
     }
 }
 
@@ -415,6 +453,7 @@ xp3FuncItemResultType(const xp3FuncItem *func, xp3SigType *type) {
             type->expr = func->expr;
             return;
         case XP3_FUNC_ITEM_MAP:
+        case XP3_FUNC_ITEM_ARRAY:
             defaultType(type);
             return;
     }

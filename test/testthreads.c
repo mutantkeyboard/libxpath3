@@ -30,9 +30,9 @@
  * expression: the threads keep them while the expression is freed,
  * then call them through xp3CallFunction and free them, the last
  * reference to the expression going with one of them, on whichever
- * thread comes last. A tenth builds maps from constants of the
- * expression, nodes and $v, and merges, changes, looks up and compares
- * them. The test checks every result; under
+ * thread comes last. A tenth builds maps and arrays from constants
+ * of the expression, nodes and $v, and merges, changes, sorts, looks
+ * up, atomizes and compares them. The test checks every result; under
  * ThreadSanitizer (the clang:tsan CI job) it also checks that no two
  * threads write the same memory.
  *
@@ -171,20 +171,28 @@ static const char xp3ThreadFuncExpr[] =
     "xs:string, sort(//b, (), function($e) { -string-length($e) }) ! "
     "string(), fold-left(//a, $v, function($acc, $a) { $acc || $a/@id }))";
 
-/* Maps built from constants, nodes and $v, merged, changed, looked up
- * and compared */
+/* Maps and arrays built from constants, nodes and $v, merged, changed,
+ * sorted, looked up, atomized and compared */
 static const char xp3ThreadMapExpr[] =
     "let $m := map:merge(for $i in 1 to 50 return "
     "map { 'k' || $i: ($i, 'v') }), "
-    "$n := map { 'a': $v, 1.5: //b ! string(), 'c': map { 'd': 'e' } } "
+    "$n := map { 'a': $v, 1.5: //b ! string(), 'c': map { 'd': 'e' } }, "
+    "$a := array { //b ! string(), $v }, "
+    "$s := array:sort(array:for-each(array { reverse(1 to 40) }, "
+    "function($i) { $i * 2 })) "
     "return ($m?k7, map:size(map:put($m, 'k1', 0)), $n?a, $n(1.5e0), "
     "$n?c?d, map:keys(map:remove($n, ('a', 1.5))), "
     "map:for-each(map { 'x': 1 }, function($k, $v) { $k || $v }), "
     "deep-equal($m, map:merge(for $i in reverse(1 to 50) return "
-    "map { 'k' || $i: ($i, 'v') })))";
+    "map { 'k' || $i: ($i, 'v') })), "
+    "$a?*, count(data([$a, 'k'])), $s?1, $s(40), "
+    "array:size(array:remove($s, 1 to 10)), "
+    "deep-equal($s, array { (1 to 40) ! (. * 2) }), "
+    "map:find([$n], 'd')?1)";
 
 static const char xp3ThreadMapExpected[] =
-    "7 v 50 shared two three e c x1 true";
+    "7 v 50 shared two three e c x1 true two three shared 4 2 80 30 true "
+    "e";
 
 /* Function items that outlive their expression: a closure, a focus
  * captured, a partial application over $v and a constructor */

@@ -59,8 +59,11 @@ typedef enum
     XP3_ERR_XPTY0019,  /* non-node on the left of a path step */
     XP3_ERR_XPTY0020,  /* the context item of an axis step is no node */
     XP3_ERR_XPTY0117,  /* untyped value for a namespace-sensitive type */
+    XP3_ERR_FOAP0001,  /* fn:apply with the wrong number of arguments */
     XP3_ERR_FOAR0001,  /* division by zero */
     XP3_ERR_FOAR0002,  /* number too large, such as an arity */
+    XP3_ERR_FOAY0001,  /* a position outside an array */
+    XP3_ERR_FOAY0002,  /* a negative length of a subarray */
     XP3_ERR_FORG0001,  /* invalid value for cast */
     XP3_ERR_FORG0002,  /* invalid argument to fn:resolve-uri */
     XP3_ERR_FORG0003,  /* fn:zero-or-one with more than one item */

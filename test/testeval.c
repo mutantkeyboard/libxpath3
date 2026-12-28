@@ -26,6 +26,7 @@
 #include <libxml/xmlversion.h>
 
 #include <libxpath3/xpath3.h>
+#include "private/xp3array.h"
 #include "private/xp3context.h"
 #include "private/xp3decimal.h"
 #include "private/xp3double.h"
@@ -81,6 +82,34 @@ describeFunction(const xp3FuncItem *func, char *out, size_t size) {
 }
 
 static void
+describe(const xp3Sequence *seq, char *out, size_t size);
+
+/* An array: "[member, ...]", with a member that is not one item in
+ * parentheses, so [1, (2, 3), [], ()] is "[integer:1, (integer:2
+ * integer:3), [], ()]" */
+static void
+describeArray(const xp3Array *array, char *out, size_t size) {
+    size_t used = 0;
+    size_t i;
+
+    used = appendText(out, size, used, "[");
+    for (i = 0; i < array->size; i++) {
+        const xp3Value *member = array->members[i];
+        int paren = (xp3ValueCount(member) != 1);
+        char text[512];
+
+        describe(member, text, sizeof(text));
+        if (used < size)
+            snprintf(out + used, size - used, "%s%s%s%s",
+                     (i > 0) ? ", " : "", paren ? "(" : "", text,
+                     paren ? ")" : "");
+        used += strlen(text) + ((i > 0) ? 2 : 0) + (paren ? 2 : 0);
+    }
+    if (used < size)
+        snprintf(out + used, size - used, "]");
+}
+
+static void
 describeItem(const xp3Sequence *seq, size_t index, char *out, size_t size) {
     xmlNodePtr node = xp3SequenceNode(seq, index);
     xmlChar *value = xp3SequenceStringValue(seq, index);
@@ -99,6 +128,8 @@ describeItem(const xp3Sequence *seq, size_t index, char *out, size_t size) {
             describeFunction(item.u.function, out, size);
         else if ((found > 0) && (item.kind == XP3_ITEM_MAP))
             snprintf(out, size, "map:%lu", (unsigned long) item.u.map->size);
+        else if ((found > 0) && (item.kind == XP3_ITEM_ARRAY))
+            describeArray(item.u.array, out, size);
         else
             snprintf(out, size, "?");
         if (found > 0)
@@ -143,7 +174,7 @@ describe(const xp3Sequence *seq, char *out, size_t size) {
 
     out[0] = 0;
     for (i = 0; i < xp3SequenceLength(seq); i++) {
-        char item[128];
+        char item[512];
 
         describeItem(seq, i, item, sizeof(item));
         used = appendText(out, size, used, item);
@@ -2466,7 +2497,6 @@ static const xp3EvalCase xp3Cases[] = {
       "return (map:size(map:remove($m, 1)), map:size($m))",
       "integer:0 integer:1" },
     { "map:size(map:remove(map { 1: 2 }, ()))", "integer:1" },
-    { "map:find(map {}, 1)", "error:UNSUPPORTED" },
     /* map:merge (17.1.2) and its duplicates option (1.5) */
     { "map:merge(()), map:merge((map { 1: 'a' }, map { 2: 'b' }))",
       "map:0 map:2" },
@@ -2622,10 +2652,410 @@ static const xp3EvalCase xp3Cases[] = {
       "map { xs:date('2020-01-01Z'): 1 })",
       "boolean:true boolean:true boolean:false" },
 
+    /* Array constructors (XPath 3.1, 3.11.2.1): a square one has a
+     * member per expression, a curly one a member per item */
+    { "[], array {}, [()], array { () }", "[] [] [()] []" },
+    { "[(), (27, 17, 0)], array { (), (27, 17, 0) }",
+      "[(), (integer:27 integer:17 integer:0)] "
+      "[integer:27, integer:17, integer:0]" },
+    { "array:size([(), (27, 17, 0)]), array:size(array { (), (27, 17, 0) })",
+      "integer:2 integer:3" },
+    { "[1, (2, 3), [4], map {}]",
+      "[integer:1, (integer:2 integer:3), [integer:4], map:0]" },
+    { "array { 1 to 3 }, array { x ! string(@id) }",
+      "[integer:1, integer:2, integer:3] "
+      "[string:x1, string:x2]" },
+    { "count([]), count([1, 2]), [1, 2] instance of array(*)",
+      "integer:1 integer:1 boolean:true" },
+    /* Node identity is kept */
+    { "[x[1]](1) is x[1], array { x }(2) is x[2]",
+      "boolean:true boolean:true" },
+    { "[1, 2, 3][2]", "" },
+    { "[1, 2, 3][1]", "[integer:1, integer:2, integer:3]" },
+
+    /* An array called as a function (3.11.2.2): array:get, with the
+     * position converted to xs:integer by the function conversion
+     * rules */
+    { "[1, 2](2), [[1, 2, 3], [4, 5, 6]](2)(2), ['a', ('b', 'c')](2)",
+      "integer:2 integer:5 string:b string:c" },
+    { "[1, 2](@a), [1, 2](xs:untypedAtomic('2')), [1, 2]([2]), "
+      "[1, 2](xs:byte(1))", "integer:1 integer:2 integer:2 integer:1" },
+    { "[1, 2](xs:untypedAtomic('x'))", "error:FORG0001" },
+    { "[1, 2](xs:untypedAtomic('1.0'))", "error:FORG0001" },
+    { "[1, 2](1.0)", "error:XPTY0004" },
+    { "[1, 2](1e0)", "error:XPTY0004" },
+    { "[1, 2]('1')", "error:XPTY0004" },
+    { "[1, 2](())", "error:XPTY0004" },
+    { "[1, 2]((1, 2))", "error:XPTY0004" },
+    { "[1, 2]([1, 2])", "error:XPTY0004" },
+    { "[1, 2](map {})", "error:FOTY0013" },
+    { "[1, 2](3)", "error:FOAY0001" },
+    { "[1, 2](0)", "error:FOAY0001" },
+    { "[1, 2](-1)", "error:FOAY0001" },
+    { "[](1)", "error:FOAY0001" },
+    { "[1, 2](99999999999999999999)", "error:FOAY0001" },
+    { "[1, 2](-99999999999999999999)", "error:FOAY0001" },
+    { "[1, 2]()", "error:XPTY0004" },
+    { "[1, 2](1, 2)", "error:XPTY0004" },
+    { "let $a := [10, 20] return ($a(?)(2), [10, 20] => array:get(1))",
+      "integer:20 integer:10" },
+    /* A partial application of an array is a function item, not an
+     * array (3.1.5.1) */
+    { "[1](?) instance of array(*), "
+      "[1](?) instance of function(xs:integer) as item()*",
+      "boolean:false boolean:true" },
+    { "function-name([1]), function-arity([1]), function-arity([1](?))",
+      "integer:1 integer:1" },
+
+    /* Lookups in arrays (3.11.3): positions only, in the order of the
+     * positions; ?* concatenates the members, one level deep */
+    { "[1, 2, 3]?2, [1, 2, 3]?(3, 1), [[1, 2], [3]]?*?1, [1, [2, 3]]?*",
+      "integer:2 integer:3 integer:1 integer:1 integer:3 "
+      "integer:1 [integer:2, integer:3]" },
+    { "[(1, 2), (), 3]?*", "integer:1 integer:2 integer:3" },
+    { "[]?*, [1, 2]?(())", "" },
+    { "[1, 2]?a", "error:XPTY0004" },
+    { "[1, 2]?3", "error:FOAY0001" },
+    { "[1, 2]?0", "error:FOAY0001" },
+    { "[1, 2]?99999999999999999999", "error:FOAY0001" },
+    { "[1, 2]?(1.0)", "error:XPTY0004" },
+    { "[1, 2]?('1')", "error:XPTY0004" },
+    { "[1, 2]?(@a), [1, 2]?(xs:untypedAtomic('2'))", "integer:1 integer:2" },
+    { "[1, 2]?(xs:untypedAtomic('a'))", "error:FORG0001" },
+    { "[1, 2, 3]?([2, [3]])", "integer:2 integer:3" },
+    { "[1, 2]?(map {})", "error:FOTY0013" },
+    { "[1, 2]?(upper-case#1)", "error:FOTY0013" },
+    /* Maps and arrays on the left, in input order; a key wrong for one
+     * of them fails the whole lookup */
+    { "(map { 1: 'm' }, [10, 20], map { 2: 'n' })?1",
+      "string:m integer:10" },
+    { "([10, 20], map { 1: 'm' })?*", "integer:10 integer:20 string:m" },
+    { "(map { 'a': 1 }, [1])?a", "error:XPTY0004" },
+    { "([1], 2)?1", "error:XPTY0004" },
+    /* The key is evaluated once, and only if there is an array */
+    { "()?(error())", "" },
+    { "([1, 2], [3, 4])?(trace(2, 'k'))", "integer:2 integer:4" },
+    { "[[1, 2], [3, 4]] ! ?2 ! ?1", "integer:3" },
+
+    /* Array tests (2.5.5.9): matching, never conversion */
+    { "[1, 2] instance of array(xs:integer), "
+      "[1, 'a'] instance of array(xs:integer), "
+      "[(1, 2)] instance of array(xs:integer), "
+      "[(1, 2)] instance of array(xs:integer+), "
+      "[()] instance of array(xs:integer?)",
+      "boolean:true boolean:false boolean:false boolean:true boolean:true" },
+    { "[] instance of array(xs:error), "
+      "[] instance of array(empty-sequence()), "
+      "[1] instance of array(xs:error), "
+      "[()] instance of array(empty-sequence())",
+      "boolean:true boolean:true boolean:false boolean:true" },
+    { "[xs:untypedAtomic('1')] instance of array(xs:integer), "
+      "[@a] instance of array(xs:integer), "
+      "[@a] instance of array(attribute()), [x[1]] instance of "
+      "array(element(x))",
+      "boolean:false boolean:false boolean:true boolean:true" },
+    { "[[1]] instance of array(array(xs:integer)), "
+      "[[1]] instance of array(array(xs:string)), "
+      "[map { 1: 2 }] instance of array(map(xs:integer, xs:integer)), "
+      "[1] instance of map(*), map {} instance of array(*), "
+      "[1] instance of function(*), [1] instance of item()",
+      "boolean:true boolean:false boolean:true boolean:false "
+      "boolean:false boolean:true boolean:true" },
+    { "1 treat as array(*)", "error:XPDY0050" },
+    { "[1] treat as array(xs:string)", "error:XPDY0050" },
+    { "[1] treat as array(xs:integer)", "[integer:1]" },
+    { "function($a as array(xs:integer)) { $a }([xs:untypedAtomic('1')])",
+      "error:XPTY0004" },
+    { "function($a as array(xs:integer)) { array:size($a) }([1, 2])",
+      "integer:2" },
+    { "function() as array(xs:string) { ['a', 1] }()", "error:XPTY0004" },
+
+    /* Against a typed function test (2.5.5.7): arity 1, a parameter of
+     * a subtype of xs:integer, and every member an instance of the
+     * result type, which need not allow () */
+    { "[1] instance of function(xs:integer) as xs:integer, "
+      "[()] instance of function(xs:integer) as xs:integer, "
+      "[1] instance of function(xs:int) as xs:integer, "
+      "[1] instance of function(xs:decimal) as xs:integer, "
+      "[1] instance of function(xs:integer?) as xs:integer, "
+      "[1] instance of function(xs:integer, xs:integer) as item()*, "
+      "[] instance of function(xs:integer) as xs:error",
+      "boolean:true boolean:false boolean:true boolean:false "
+      "boolean:false boolean:false boolean:true" },
+    { "[1] instance of function(xs:anyAtomicType) as item()*, "
+      "[1] instance of function(item()) as item()*, "
+      "[1, 'a'] instance of function(xs:integer) as xs:anyAtomicType",
+      "boolean:false boolean:false boolean:true" },
+
+    /* Function coercion (3.1.5.3) wraps the array, which is then no
+     * longer an array; the members are checked by each call, never by
+     * the coercion (D91) */
+    { "function($f as function(xs:integer) as xs:string) "
+      "{ $f instance of array(*), $f(1) }(['a', 2])",
+      "boolean:false string:a" },
+    { "function($f as function(xs:integer) as xs:string) "
+      "{ $f(2) }(['a', 2])", "error:XPTY0004" },
+    { "function($f as function(xs:integer) as item()*) "
+      "{ $f(xs:untypedAtomic('2')) }([1, 2])", "integer:2" },
+    { "function($f as function(xs:decimal) as item()*) "
+      "{ $f(1) }([1, 2])", "integer:1" },
+    { "function($f as function(xs:decimal) as item()*) "
+      "{ $f(1.5) }([1, 2])", "error:XPTY0004" },
+    { "function($f as function(xs:integer, xs:integer) as item()*) "
+      "{ 1 }([1])", "error:XPTY0004" },
+    { "function($f as function(xs:integer) as item()*) "
+      "{ function-name($f), function-arity($f) }([1])", "integer:1" },
+    /* The spec over Saxon: the coerced item is not an array */
+    { "array:size(function($f as function(xs:integer) as item()*) "
+      "{ $f }([1, 2]))", "error:XPTY0004" },
+
+    /* Arrays as the functions of the higher-order functions (D80) */
+    { "for-each((2, 1), [10, 20]), filter((1, 2), [true(), false()]), "
+      "sort((1, 2), (), [20, 10])",
+      "integer:20 integer:10 integer:1 integer:2 integer:1" },
+    { "filter((1, 2), [true(), 'x'])", "error:XPTY0004" },
+    { "array:for-each([2, 1], ['a', 'b']), "
+      "array:filter([1, 2], [false(), true()]), "
+      "array:sort([1, 2], (), [2, 1])",
+      "[string:b, string:a] [integer:2] [integer:2, integer:1]" },
+    { "fold-left((1, 2), 0, [1])", "error:XPTY0004" },
+    { "fold-left((), 0, [1])", "error:XPTY0004" },
+    { "for-each-pair((1), (2), [1])", "error:XPTY0004" },
+    { "map:for-each(map {}, [1])", "error:XPTY0004" },
+    { "array:fold-left([], 0, [1])", "error:XPTY0004" },
+    { "array:fold-right([], 0, [1])", "error:XPTY0004" },
+    { "array:for-each-pair([], [], [1])", "error:XPTY0004" },
+
+    /* Atomization (2.4.2): $a?* ! data(.), at any depth */
+    { "data([1, [2, (3, 4)], []]), data([x[1]]) instance of "
+      "xs:untypedAtomic", "integer:1 integer:2 integer:3 integer:4 "
+      "boolean:true" },
+    { "[1] = 1, [1, 2] = 2, [] = 1, [[1]] eq 1, [] eq 1, [1] + 1, "
+      "-[1], [2] * [3], ['a'] || ['b'], number([]), number(['4'])",
+      "boolean:true boolean:true boolean:false boolean:true integer:2 "
+      "integer:-1 integer:6 string:ab double:NaN double:4" },
+    { "[1, 2] + 1", "error:XPTY0004" },
+    { "[1, 2] eq 1", "error:XPTY0004" },
+    { "['a'] || ['b', 'c']", "error:XPTY0004" },
+    { "[1] to [3], [2] cast as xs:string, [2] castable as xs:integer, "
+      "xs:integer(['5'])", "integer:1 integer:2 integer:3 string:2 "
+      "boolean:true integer:5" },
+    { "xs:integer([])", "" },
+    { "[1, 2] cast as xs:integer", "error:XPTY0004" },
+    { "sum([1, [2, 3]]), avg([1, 3]), max([1, 3]), "
+      "distinct-values([1, 1, 2]), string-join(['a', ['b']], '-'), "
+      "upper-case(['a']), contains(['abc'], ['b']), index-of([1, 2], 2)",
+      "integer:6 decimal:2 integer:3 integer:1 integer:2 string:a-b "
+      "string:A boolean:true integer:2" },
+    { "map { [1]: 'one' }?1, map:get(map { 1: 'one' }, [1]), "
+      "map:contains(map { 1: 0 }, [1]), map:keys(map:entry([2], 0)), "
+      "map:size(map:remove(map { 1: 0 }, [1]))",
+      "string:one string:one boolean:true integer:2 integer:0" },
+    { "map:merge((), map { 'duplicates': ['use-last'] }) ! map:size(.)",
+      "integer:0" },
+    { "map { [1, 2]: 0 }", "error:XPTY0004" },
+    { "map { []: 0 }", "error:XPTY0004" },
+    { "data([map {}])", "error:FOTY0013" },
+    { "[1, upper-case#1] = 1", "error:FOTY0013" },
+    { "sort([[3], [1, 2]]), sort(([3], [1, 2]))",
+      "[[integer:3], [integer:1, integer:2]] "
+      "[integer:1, integer:2] [integer:3]" },
+
+    /* Operations that reject an array */
+    { "string([1])", "error:FOTY0014" },
+    { "string([])", "error:FOTY0014" },
+    { "[1] ! string()", "error:FOTY0014" },
+    { "boolean([])", "error:FORG0006" },
+    { "boolean([1])", "error:FORG0006" },
+    { "if ([]) then 1 else 2", "error:FORG0006" },
+    { "[] or false()", "error:FORG0006" },
+    { "not([1])", "error:FORG0006" },
+    { "boolean((x[1], [1]))", "boolean:true" },
+    { "[x[1]] is x[1]", "error:XPTY0004" },
+    { "[x[1]] | x", "error:XPTY0004" },
+    { "[1]/x", "error:XPTY0019" },
+    { "x/[1] ! array:size(.)", "integer:1 integer:1" },
+    { "name([1])", "error:XPTY0004" },
+
+    /* The array functions (F&O 3.1, 17.3) */
+    { "array:size([]), array:size([(), ()]), array:get([1, (2, 3)], 2), "
+      "array:get(['a'], xs:untypedAtomic('1'))",
+      "integer:0 integer:2 integer:2 integer:3 string:a" },
+    { "array:get([1], 0)", "error:FOAY0001" },
+    { "array:get([1], 2)", "error:FOAY0001" },
+    { "array:get([1], 1.0)", "error:XPTY0004" },
+    { "array:get((), 1)", "error:XPTY0004" },
+    { "array:get(map { 1: 2 }, 1)", "error:XPTY0004" },
+    { "array:put([1, 2], 2, ('b', 'c')), array:put(['a'], 1, ())",
+      "[integer:1, (string:b string:c)] [()]" },
+    { "array:put([], 1, 'x')", "error:FOAY0001" },
+    { "array:put([1], 2, 'x')", "error:FOAY0001" },
+    { "let $a := [1, 2] return (array:put($a, 1, 0), $a)",
+      "[integer:0, integer:2] [integer:1, integer:2]" },
+    { "array:append([], ()), array:append([1], (2, 3)), "
+      "array:append([1], [2])",
+      "[()] [integer:1, (integer:2 integer:3)] [integer:1, [integer:2]]" },
+    { "array:subarray([1, 2, 3], 2), array:subarray([1, 2, 3], 4), "
+      "array:subarray([1, 2, 3], 2, 1), array:subarray([1, 2, 3], 4, 0), "
+      "array:subarray([], 1), array:subarray([], 1, 0)",
+      "[integer:2, integer:3] [] [integer:2] [] [] []" },
+    { "array:subarray([1, 2, 3], 0)", "error:FOAY0001" },
+    { "array:subarray([1, 2, 3], 5)", "error:FOAY0001" },
+    { "array:subarray([1, 2, 3], 2, 3)", "error:FOAY0001" },
+    { "array:subarray([1, 2, 3], 2, -1)", "error:FOAY0002" },
+    /* Saxon's order of checks (D91): the start, then a negative length,
+     * then the end; the sum never overflows */
+    { "array:subarray([1], 5, -1)", "error:FOAY0001" },
+    { "array:subarray([1], 1, -99999999999999999999)", "error:FOAY0002" },
+    { "array:subarray([1], 1, 99999999999999999999)", "error:FOAY0001" },
+    { "array:subarray([1], 2, 9223372036854775807)", "error:FOAY0001" },
+    { "array:subarray([1], 99999999999999999999)", "error:FOAY0001" },
+    { "array:remove([1, 2, 3], 2), array:remove([1, 2, 3], (3, 1)), "
+      "array:remove([1, 2, 3], (2, 2, 2)), array:remove([1, 2], ()), "
+      "array:remove([], ())",
+      "[integer:1, integer:3] [integer:2] [integer:1, integer:3] "
+      "[integer:1, integer:2] []" },
+    { "array:remove([1, 2], (1, 3))", "error:FOAY0001" },
+    { "array:remove([1, 2], 0)", "error:FOAY0001" },
+    { "array:remove([], 1)", "error:FOAY0001" },
+    { "array:remove([1, 2], xs:untypedAtomic('1')), "
+      "array:remove([1, 2], [2])", "[integer:2] [integer:1]" },
+    { "array:remove([1, 2], 1.0)", "error:XPTY0004" },
+    { "array:insert-before([1, 2], 1, 0), array:insert-before([1, 2], 3, 9), "
+      "array:insert-before([], 1, ()), array:insert-before([1], 2, (8, 9))",
+      "[integer:0, integer:1, integer:2] [integer:1, integer:2, integer:9] "
+      "[()] [integer:1, (integer:8 integer:9)]" },
+    { "array:insert-before([1, 2], 4, 0)", "error:FOAY0001" },
+    { "array:insert-before([1, 2], 0, 0)", "error:FOAY0001" },
+    { "array:head([(1, 2), 3]), array:tail([1, 2, 3]), array:tail([1])",
+      "integer:1 integer:2 [integer:2, integer:3] []" },
+    { "array:head([])", "error:FOAY0001" },
+    { "array:tail([])", "error:FOAY0001" },
+    { "array:reverse([1, (2, 3), []]), array:reverse([])",
+      "[[], (integer:2 integer:3), integer:1] []" },
+    { "array:join(()), array:join(([1], [], [2, [3]])), "
+      "array:join([()])", "[] [integer:1, integer:2, [integer:3]] [()]" },
+    { "array:join((1, 2))", "error:XPTY0004" },
+    { "array:for-each([1, (2, 3), ()], count#1), "
+      "array:for-each([], boolean#1)",
+      "[integer:1, integer:2, integer:0] []" },
+    { "array:for-each([], error#0)", "error:XPTY0004" },
+    { "array:for-each([1], function($a, $b) { $a })", "error:XPTY0004" },
+    { "array:filter([1, 2, 3], function($m) { $m > 1 }), "
+      "array:filter([(), 1], exists#1), "
+      "array:filter([1, 2], function($m) { xs:untypedAtomic('true') })",
+      "[integer:2, integer:3] [integer:1] [integer:1, integer:2]" },
+    { "array:filter([1], function($m) { 1 })", "error:XPTY0004" },
+    { "array:filter([1], function($m) { () })", "error:XPTY0004" },
+    { "array:filter([1], function($m) { (true(), true()) })",
+      "error:XPTY0004" },
+    { "array:filter([1], function($m) { xs:untypedAtomic('yes') })",
+      "error:FORG0001" },
+    { "array:fold-left([1, 2, 3], (), function($a, $m) { ($m, $a) }), "
+      "array:fold-left([], 'z', concat#2), "
+      "array:fold-left([(1, 2), 3], 0, function($a, $m) { $a + count($m) })",
+      "integer:3 integer:2 integer:1 string:z integer:3" },
+    { "array:fold-right([1, 2, 3], (), function($m, $a) { ($a, $m) }), "
+      "array:fold-right([], 'z', concat#2), "
+      "array:fold-right(['a', 'b'], 'z', concat#2)",
+      "integer:3 integer:2 integer:1 string:z string:abz" },
+    { "array:fold-left([1], 0, function($a) { $a })", "error:XPTY0004" },
+    { "array:for-each-pair([1, 2, 3], [4, 5], function($a, $b) "
+      "{ $a + $b }), array:for-each-pair([], [1], concat#2), "
+      "array:for-each-pair([(1, 2)], [()], function($a, $b) "
+      "{ count(($a, $b)) })",
+      "[integer:5, integer:7] [] [integer:2]" },
+    { "array:sort([3, 1, 2]), array:sort([]), "
+      "array:sort([(), 1, xs:double('NaN'), 0]), "
+      "array:sort([(2, 1), (1, 3), 1])",
+      "[integer:1, integer:2, integer:3] [] "
+      "[(), double:NaN, integer:0, integer:1] "
+      "[integer:1, (integer:1 integer:3), (integer:2 integer:1)]" },
+    { "array:sort(['b', 'A', 'a'], " HTML_ASCII "), "
+      "array:sort(['b', 'a'], ()), "
+      "array:sort([[3], [1, 2]], (), function($m) { count($m?*) })",
+      "[string:A, string:a, string:b] [string:a, string:b] "
+      "[[integer:3], [integer:1, integer:2]]" },
+    { "array:sort([1, 'a'])", "error:XPTY0004" },
+    { "array:sort([1], (), function($a, $b) { $a })", "error:XPTY0004" },
+    { "array:sort([], (), function($a, $b) { $a })", "error:XPTY0004" },
+    { "array:sort([xs:QName('a')])", "[QName:a]" },
+    { "array:sort([xs:QName('a'), xs:QName('b')])", "error:XPTY0004" },
+    { "array:sort([1, 2], (), function($m) { error() })", "error:FOER0000" },
+    { "array:flatten((1, [2, [3, (4, [])], map { 1: [5] }], [x[1]])), "
+      "array:flatten(()), array:flatten([[], [()]])",
+      "integer:1 integer:2 integer:3 integer:4 map:1 e:x#x1" },
+    { "array:flatten(upper-case#1)", "function:fn:upper-case#1" },
+
+    /* fn:apply (F&O 3.1, 16.2.7): the arity first, then the members as
+     * arguments, converted as by a dynamic call */
+    { "apply(concat#2, ['a', 'b']), apply(true#0, []), "
+      "apply(function($a, $b) { $a * $b }, [6, 7]), "
+      "apply(count#1, [(1, 2, 3)])",
+      "string:ab boolean:true integer:42 integer:3" },
+    { "apply([10, 20], [2]), apply(map { 'k': 'v' }, ['k']), "
+      "apply(substring#2, [x[1], xs:untypedAtomic('2')])",
+      "integer:20 string:v string:ne" },
+    { "apply(concat#2, [1])", "error:FOAP0001" },
+    { "apply(concat#3, [1, 2])", "error:FOAP0001" },
+    { "apply(abs#1, [1, 2])", "error:FOAP0001" },
+    { "apply(abs#1, ['x'])", "error:XPTY0004" },
+    { "apply(abs#1, [(1, 2)])", "error:XPTY0004" },
+    { "apply(1, [])", "error:XPTY0004" },
+    { "apply(abs#1, (1))", "error:XPTY0004" },
+    { "apply(function($a, $b, $c, $d, $e, $f, $g, $h, $i, $j) "
+      "{ $a + $j }, array { 1 to 10 })", "integer:11" },
+
+    /* map:find (F&O 3.1, 17.1.7): sequences and members in order,
+     * entries in the order of map:keys (D86, D91), each matching value
+     * before its search */
+    { "map:find((), 1), map:find((1, 'a', x[1]), 1), map:find([], 1)",
+      "[] [] []" },
+    { "map:find(map { 1: 'a' }, 1.0e0), map:find(map { 1: 'a' }, '1')",
+      "[string:a] []" },
+    { "map:find(([map { 'k': 1 }, map { 'k': (2, 3) }], map { 'k': () }), "
+      "'k')", "[integer:1, (integer:2 integer:3), ()]" },
+    { "map:find(map { 'k': map { 'k': 1 } }, 'k')",
+      "[map:1, integer:1]" },
+    { "map:find(map { 1: [map { 1: 'deep' }, map { 2: map { 1: 'x' } }] }, "
+      "1)", "[[map:1, map:1], string:deep, string:x]" },
+    { "map:find(map { 1: (upper-case#1, map { 1: 'in' }) }, 1)",
+      "[(function:fn:upper-case#1 map:1), string:in]" },
+    { "map:find(map {}, ())", "error:XPTY0004" },
+    { "map:find(map {}, (1, 2))", "error:XPTY0004" },
+    { "map:find(map {}, map {})", "error:FOTY0013" },
+    { "map:find(map { 1: 'a' }, [1]), map:find(map { 'a': 1 }, @a), "
+      "map:find(map { '1': 1 }, @a)", "[string:a] [] [integer:1]" },
+
+    /* deep-equal (F&O 3.1, 14.2.3): sizes, then members under the
+     * collation */
+    { "deep-equal([], []), deep-equal([1, [2]], [1, [2]]), "
+      "deep-equal([(1, 2)], [1, 2]), deep-equal([], [()]), "
+      "deep-equal([1], 1), deep-equal([1], map { 1: 1 })",
+      "boolean:true boolean:true boolean:false boolean:false "
+      "boolean:false boolean:false" },
+    { "deep-equal(['a'], ['A'], " HTML_ASCII "), "
+      "deep-equal([xs:double('NaN')], [xs:float('NaN')]), "
+      "deep-equal([x[1]], [x[1]]), deep-equal([1], [1.0])",
+      "boolean:true boolean:true boolean:true boolean:true" },
+    /* A function item inside raises only when it is compared */
+    { "deep-equal([1, upper-case#1], [2, upper-case#1])", "boolean:false" },
+    { "deep-equal([1, upper-case#1], [1, upper-case#1])", "error:FOTY0015" },
+    { "deep-equal([1], [1, upper-case#1])", "boolean:false" },
+    /* The spec over Saxon: a function item that is not a map or an
+     * array raises FOTY0015, also against an array */
+    { "deep-equal([1], upper-case#1)", "error:FOTY0015" },
+    { "deep-equal(upper-case#1, [1])", "error:FOTY0015" },
+    /* The spec over Saxon: an unknown collation and a function item as
+     * a key */
+    { "array:sort([1], 'http://unknown/collation')", "error:FOCH0002" },
+    { "array:sort([], 'http://unknown/collation')", "error:FOCH0002" },
+    { "array:sort([1, 2], (), function($x) { upper-case#1 })",
+      "error:FOTY0013" },
+
     /* Not implemented yet */
     { "analyze-string('a', 'b')", "error:UNSUPPORTED" },
     { "'a' => analyze-string('b')", "error:UNSUPPORTED" },
-    { "apply(concat#2, ['a', 'b'])", "error:UNSUPPORTED" },
 };
 
 static xmlDocPtr
@@ -4591,6 +5021,47 @@ testMapChains(void) {
 }
 
 /*
+ * Nested arrays: a chain a million arrays deep frees without recursion,
+ * and recursion through one in atomization, array:flatten,
+ * fn:deep-equal and map:find ends at the depth limit
+ */
+static void
+testArrayChains(void) {
+    checkEval(NULL, NULL, "fold-left(1 to 1000000, [], "
+              "function($a, $i) { [$a] }) instance of array(*)",
+              "boolean:true");
+    checkEval(NULL, NULL, "fold-left(1 to 1000000, map {}, "
+              "function($m, $i) { [map { 1: $m }] }) ! array:size(.)",
+              "integer:1");
+    checkEval(NULL, NULL, "let $a := fold-left(1 to 100, [1], "
+              "function($a, $i) { [$a] }) "
+              "return (data($a), array:flatten($a), "
+              "deep-equal($a, fold-left(1 to 100, [1], "
+              "function($a, $i) { [$a] })), map:find($a, 1))",
+              "integer:1 integer:1 boolean:true []");
+    /* Each array leaves the level it entered: 3000 arrays side by side
+     * stay below the limit */
+    checkEval(NULL, NULL, "let $s := (1 to 3000) ! [.] "
+              "return (count(data($s)), count(array:flatten($s)), "
+              "deep-equal($s, (1 to 3000) ! [.]), "
+              "array:size(map:find($s ! map { 1: . }, 1)), "
+              "$s instance of array(xs:integer)+)",
+              "integer:3000 integer:3000 boolean:true integer:3000 "
+              "boolean:true");
+    checkEval(NULL, NULL, "data(fold-left(1 to 3000, [1], "
+              "function($a, $i) { [$a] }))", "error:XPDY0130");
+    checkEval(NULL, NULL, "array:flatten(fold-left(1 to 3000, [1], "
+              "function($a, $i) { [$a] }))", "error:XPDY0130");
+    checkEval(NULL, NULL, "let $a := fold-left(1 to 3000, [1], "
+              "function($a, $i) { [$a] }), "
+              "$b := fold-left(1 to 3000, [1], "
+              "function($a, $i) { [$a] }) "
+              "return deep-equal($a, $b)", "error:XPDY0130");
+    checkEval(NULL, NULL, "map:find(fold-left(1 to 3000, map {}, "
+              "function($m, $i) { [$m] }), 1)", "error:XPDY0130");
+}
+
+/*
  * fn:error: the code with its namespace, and the description as the
  * message
  */
@@ -5207,6 +5678,86 @@ failsWith(const xp3StaticContext *sctx, xp3DynamicContext *ctx,
     xp3ErrorFree(err);
     xp3FreeExpr(expr);
     return(ret);
+}
+
+/*
+ * Messages of errors around arrays: a sequence built by atomizing an
+ * array past the sequence limit is that limit, not the length of a
+ * string, and a coerced map or array is named as one
+ */
+static void
+testArrayMessages(void) {
+    xp3DynamicContext *ctx = xp3NewDynamicContext();
+    const char *limit = "a sequence would have more than 100 items";
+
+    if ((ctx == NULL) || (xp3SetMaxSequenceLength(ctx, 100) < 0)) {
+        check(0, "array message test set up");
+        xp3FreeDynamicContext(ctx);
+        return;
+    }
+    check(failsWith(NULL, ctx, "sum([1 to 200])", "XPDY0130", limit),
+          "atomizing an array in a call is the sequence limit");
+    check(failsWith(NULL, ctx, "count(data([1 to 200]))", "XPDY0130",
+                    limit), "fn:data of an array is the sequence limit");
+    check(failsWith(NULL, ctx, "[1 to 200] = 0", "XPDY0130", limit),
+          "atomizing an array to compare is the sequence limit");
+    check(failsWith(NULL, ctx, "function($f as function(xs:integer) as "
+                    "xs:string) { $f(2) }(['a', 2])", "XPTY0004",
+                    "the result of an array is an xs:integer, where "
+                    "xs:string is expected"),
+          "a coerced array is named as an array");
+    check(failsWith(NULL, ctx, "function($f as function(xs:integer) as "
+                    "xs:string) { $f('x') }(['a', 2])", "XPTY0004",
+                    "argument 1 of an array is an xs:string, where "
+                    "xs:integer is expected"),
+          "a coerced array is named for its argument too");
+    check(failsWith(NULL, ctx, "function($f as function(xs:anyAtomicType) "
+                    "as xs:string) { $f(2) }(map { 2: 3 })", "XPTY0004",
+                    "the result of a map is an xs:integer, where "
+                    "xs:string is expected"),
+          "a coerced map is named as a map");
+    xp3FreeDynamicContext(ctx);
+}
+
+/*
+ * FOCH0002 says why a collation is rejected when there is a reason,
+ * and names the URI it rejected: a relative one without a static base
+ * URI as relative, and one resolved against the base as resolved
+ */
+static void
+testCollationMessages(void) {
+    xp3StaticContext *sctx = xp3NewStaticContext();
+
+    check(failsWith(NULL, NULL, "compare('a', 'b', 'http://x')",
+                    "FOCH0002", "the collation \"http://x\" is not "
+                    "supported"), "an unknown collation");
+    check(failsWith(NULL, NULL, "compare('a', 'b', 'rel')", "FOCH0002",
+                    "the collation \"rel\" is a relative URI, and there "
+                    "is no static base URI to resolve it against"),
+          "a relative collation without a static base URI");
+    check(failsWith(NULL, NULL, "compare('a', 'b', "
+                    "'http://www.w3.org/2013/collation/UCA?fallback=no')",
+                    "FOCH0002", "the collation \"http://www.w3.org/2013/"
+                    "collation/UCA?fallback=no\" is not supported: it asks "
+                    "for the UCA without fallback, which is not "
+                    "implemented"), "a UCA collation without fallback");
+    if ((sctx == NULL) ||
+        (xp3SetBaseURI(sctx, BAD_CAST "http://www.w3.org/2013/collation/")
+         < 0)) {
+        check(0, "collation message test set up");
+    } else {
+        check(failsWith(sctx, NULL, "compare('a', 'b', 'UCA?fallback=no')",
+                        "FOCH0002", "the collation \"http://www.w3.org/2013/"
+                        "collation/UCA?fallback=no\" is not supported: it "
+                        "asks for the UCA without fallback, which is not "
+                        "implemented"),
+              "a relative collation resolved to a rejected UCA URI");
+        check(failsWith(sctx, NULL, "compare('a', 'b', 'other')",
+                        "FOCH0002", "the collation \"http://www.w3.org/2013/"
+                        "collation/other\" is not supported"),
+              "a relative collation resolved to an unknown URI");
+    }
+    xp3FreeStaticContext(sctx);
 }
 
 /*
@@ -6452,9 +7003,9 @@ testFunctionItemNames(void) {
     seq = evaluate(ctx, "(abs#1, function($a, $b) { $a }, "
                    "substring(?, 2), xs:date#1, "
                    "function($f as function(item()) as item()) { $f }"
-                   "(upper-case#1), 1, x[1])");
+                   "(upper-case#1), 1, x[1], map { 1: 2 }, [3, 4])");
     range = evaluate(ctx, "1 to 3");
-    check(xp3SequenceLength(seq) == 7, "function items to read");
+    check(xp3SequenceLength(seq) == 9, "function items to read");
 
     check(xp3SequenceItemKind(seq, 0) == XP3_ITEM_FUNCTION,
           "a function item");
@@ -6465,7 +7016,9 @@ testFunctionItemNames(void) {
     check(xp3SequenceFunctionArity(seq, 4) == 1, "arity of a coerced one");
     check(xp3SequenceFunctionArity(seq, 5) == -1, "an atomic value has none");
     check(xp3SequenceFunctionArity(seq, 6) == -1, "a node has none");
-    check(xp3SequenceFunctionArity(seq, 7) == -1, "none past the end");
+    check(xp3SequenceFunctionArity(seq, 7) == 1, "a map has arity 1");
+    check(xp3SequenceFunctionArity(seq, 8) == 1, "an array has arity 1");
+    check(xp3SequenceFunctionArity(seq, 9) == -1, "none past the end");
     check(xp3SequenceFunctionArity(range, 0) == -1, "none in a range");
     check(xp3SequenceFunctionArity(NULL, 0) == -1, "none in NULL");
 
@@ -6478,7 +7031,9 @@ testFunctionItemNames(void) {
                       "a coerced function has the name of its original");
     checkFunctionName(seq, 5, -1, NULL, NULL, "an atomic value has none");
     checkFunctionName(seq, 6, -1, NULL, NULL, "a node has none");
-    checkFunctionName(seq, 7, -1, NULL, NULL, "none past the end");
+    checkFunctionName(seq, 7, 0, NULL, NULL, "a map has no name");
+    checkFunctionName(seq, 8, 0, NULL, NULL, "an array has no name");
+    checkFunctionName(seq, 9, -1, NULL, NULL, "none past the end");
     checkFunctionName(NULL, 0, -1, NULL, NULL, "none in NULL");
     check(xp3SequenceFunctionName(seq, 0, NULL, NULL) == 1,
           "a name without the strings");
@@ -6550,12 +7105,12 @@ testCallFunction(void) {
                    " name#0, concat(?, '!'), "
                    "let $k := 10 return function($n) { $n * $k }, "
                    "current-dateTime#0, x[1] ! function() { . }, 1, "
-                   "xs:integer#1)");
+                   "xs:integer#1, map { 2: 'two' }, [10, 20])");
     rec = evaluate(made, "function($f, $n) { if ($n eq 0) then 0 "
                    "else $f($f, $n - 1) }");
     xp3FreeDynamicContext(made);
     made = NULL;
-    check(xp3SequenceLength(seq) == 8, "items to call");
+    check(xp3SequenceLength(seq) == 10, "items to call");
 
     checkCall(seq, 0, ctx, args, 2, "integer:4");
     checkCall(seq, 0, NULL, args, 2, "integer:4");
@@ -6563,7 +7118,7 @@ testCallFunction(void) {
     checkCall(seq, 0, ctx, args, 1, "error:XPTY0004");
     checkCall(seq, 0, ctx, args, 3, "error:XPTY0004");
     checkCall(seq, 6, ctx, args, 1, "error:XPTY0004");
-    checkCall(seq, 8, ctx, args, 1, "error:XPTY0004");
+    checkCall(seq, 10, ctx, args, 1, "error:XPTY0004");
     checkCall(NULL, 0, ctx, args, 1, "error:XPTY0004");
     checkCall(seq, 1, ctx, NULL, 0, "string:r");
     checkCall(seq, 2, ctx, args, 1, "string:2!");
@@ -6575,6 +7130,15 @@ testCallFunction(void) {
     checkCall(seq, 5, ctx, NULL, 0, "error:XPDY0002");
     checkCall(seq, 7, ctx, args + 1, 1, "error:XPTY0004");
     checkCall(seq, 7, ctx, args + 2, 1, "integer:100");
+    /* A map and an array are functions of one argument */
+    checkCall(seq, 8, ctx, args, 1, "string:two");
+    checkCall(seq, 8, ctx, args + 2, 1, "");
+    checkCall(seq, 8, ctx, args + 1, 1, "error:XPTY0004");
+    checkCall(seq, 8, ctx, args, 2, "error:XPTY0004");
+    checkCall(seq, 9, ctx, args, 1, "integer:20");
+    checkCall(seq, 9, ctx, args + 2, 1, "error:FOAY0001");
+    checkCall(seq, 9, ctx, args + 1, 1, "error:XPTY0004");
+    checkCall(seq, 9, ctx, NULL, 0, "error:XPTY0004");
 
     /* A NULL argument */
     {
@@ -7532,6 +8096,58 @@ static const char *const xp3AllocMapFunctionsExpected =
     "string:b2 string:c3 string:d string:a string:d string:e string:a "
     "integer:4";
 
+/* Array constructors, calls, lookups, array tests, coercion and
+ * atomization; the curly constructor has enough members to grow */
+static const char *const xp3AllocArrays =
+    "let $a := [1, (x[1], 3), [4], ()], $b := array { 1 to 40 }, "
+    "$f := function($g as function(xs:integer) as xs:integer) "
+    "{ $g(6) } "
+    "return ($a(2), $a?3?1, $a?*, $b?(2, 40), array:size($b), "
+    "$a instance of array(item()*), $b instance of array(xs:integer), "
+    "$b instance of function(xs:integer) as xs:integer, "
+    "$f($b), $b(?)(3), for-each((1, 2), $b), data([1, [2, @a]]), "
+    "[1, 2] = 2, deep-equal($b, array { for $i in 1 to 40 return $i }), "
+    "[x[1]](1) is x[1], array:size([$a, $b, map { 1: $a }]))";
+
+static const char *const xp3AllocArraysExpected =
+    "e:x#x1 integer:3 integer:4 integer:1 e:x#x1 integer:3 [integer:4] "
+    "integer:2 integer:40 integer:40 boolean:true boolean:true "
+    "boolean:true integer:6 integer:3 integer:1 integer:2 integer:1 "
+    "integer:2 untypedAtomic:1 boolean:true boolean:true boolean:true "
+    "integer:3";
+
+/* The array functions, fn:apply with more arguments than it keeps on
+ * the stack, and map:find */
+static const char *const xp3AllocArrayFunctions =
+    "let $a := [1, 2, 3, 4] "
+    "return (array:get($a, 2), array:put($a, 1, 'z'), "
+    "array:append($a, 5)?5, array:subarray($a, 2, 2), "
+    "array:remove($a, (1, 3)), array:insert-before($a, 2, 'i'), "
+    "array:head($a), array:tail($a), array:reverse($a), "
+    "array:join(($a, [5])), array:for-each($a, function($m) { $m * 2 }), "
+    "array:filter($a, function($m) { $m mod 2 = 0 }), "
+    "array:fold-left($a, 0, function($s, $m) { $s + $m }), "
+    "array:fold-right($a, 0, function($m, $s) { $s - $m }), "
+    "array:for-each-pair($a, $a, function($x, $y) { $x * $y }), "
+    "array:sort(['b', 'A', 'a'], " HTML_ASCII ", "
+    "function($s) { ($s, 1) }), "
+    "array:flatten([$a, [[5]]]), apply(concat#3, ['a', 'b', 'c']), "
+    "apply(function($a, $b, $c, $d, $e, $f, $g, $h, $i, $j) "
+    "{ $a + $j }, array { 1 to 10 }), "
+    "map:find(map { 1: [map { 1: 2 }] }, 1))";
+
+static const char *const xp3AllocArrayFunctionsExpected =
+    "integer:2 [string:z, integer:2, integer:3, integer:4] integer:5 "
+    "[integer:2, integer:3] [integer:2, integer:4] "
+    "[integer:1, string:i, integer:2, integer:3, integer:4] integer:1 "
+    "[integer:2, integer:3, integer:4] "
+    "[integer:4, integer:3, integer:2, integer:1] "
+    "[integer:1, integer:2, integer:3, integer:4, integer:5] "
+    "[integer:2, integer:4, integer:6, integer:8] [integer:2, integer:4] "
+    "integer:10 integer:-10 [integer:1, integer:4, integer:9, integer:16] "
+    "[string:A, string:a, string:b] integer:1 integer:2 integer:3 "
+    "integer:4 integer:5 string:abc integer:11 [[map:1], integer:2]";
+
 static xp3Sequence *
 allocatingWork(xmlDocPtr doc, const char *text, char *code, size_t size) {
     xp3StaticContext *sctx = xp3NewStaticContext();
@@ -7705,6 +8321,23 @@ testAllocationFailures(void) {
     checkAllocationFailures("sort((3, 1, 2), (), function($x) { "
                             "if ($x = 2) then error() else $x })",
                             "error:FOER0000");
+    checkAllocationFailures(xp3AllocArrays, xp3AllocArraysExpected);
+    checkAllocationFailures(xp3AllocArrayFunctions,
+                            xp3AllocArrayFunctionsExpected);
+    /* An array built in part, or a list of positions, frees what it
+     * holds */
+    checkAllocationFailures("array { 1, x[1], error() }", "error:FOER0000");
+    checkAllocationFailures("array:for-each([1, 2, 'a'], "
+                            "function($m) { $m + 1 })", "error:XPTY0004");
+    checkAllocationFailures("array:remove([1, 2, 3], (1, 4))",
+                            "error:FOAY0001");
+    checkAllocationFailures("array:sort([3, 1, 'a', 2])", "error:XPTY0004");
+    checkAllocationFailures("array:sort([3, 1, 2], (), function($x) { "
+                            "if ($x = 2) then error() else $x })",
+                            "error:FOER0000");
+    checkAllocationFailures("apply(concat#2, [1])", "error:FOAP0001");
+    checkAllocationFailures("deep-equal([1, [2]], [1, upper-case#1])",
+                            "error:FOTY0015");
 }
 
 /*
@@ -7769,8 +8402,9 @@ testCallFunctionAllocationFailures(void) {
                    "$b) as xs:string { string($a + count($k)) || $b }, "
                    "concat(?, '!'), name#0, xs:integer#1, "
                    "function($f as function(xs:string) as item()) "
-                   "{ $f }(upper-case#1), function() { 'constant' })");
-    if (xp3SequenceLength(seq) != 6) {
+                   "{ $f }(upper-case#1), function() { 'constant' }, "
+                   "map { '7': 'seven' }, [10, 20])");
+    if (xp3SequenceLength(seq) != 8) {
         check(0, "items for the allocation-failure test");
         goto done;
     }
@@ -7786,6 +8420,8 @@ testCallFunctionAllocationFailures(void) {
     checkCallAllocationFailures(seq, 4, args + 1, 1, "string:7");
     /* The constant of the item's expression is copied */
     checkCallAllocationFailures(seq, 5, NULL, 0, "string:constant");
+    checkCallAllocationFailures(seq, 6, args + 1, 1, "string:seven");
+    checkCallAllocationFailures(seq, 7, args, 1, "integer:20");
     xp3TestAllocRestore();
 
 done:
@@ -8944,6 +9580,236 @@ done:
 }
 
 /*
+ * Arrays in the API
+ */
+
+/* A member of the first item of seq, described */
+static void
+checkArrayMember(const xp3Sequence *seq, size_t position,
+                 const char *expected, const char *what) {
+    xp3Sequence *member = xp3SequenceArrayMember(seq, 0, position);
+    char actual[256];
+
+    if (member == NULL) {
+        check(0, what);
+        return;
+    }
+    describe(member, actual, sizeof(actual));
+    check(strcmp(actual, expected) == 0, what);
+    xp3FreeSequence(member);
+}
+
+/*
+ * An array result read through the API, and an array built with
+ * xp3NewArraySequence() bound to a variable
+ */
+static void
+testArrayApi(void) {
+    const int64_t ints[] = { 1, 2 };
+    const xmlChar *strs[] = { BAD_CAST "a" };
+    xp3DynamicContext *ctx = xp3NewDynamicContext();
+    xp3StaticContext *sctx = xp3NewStaticContext();
+    xp3Sequence *result = NULL;
+    xp3Sequence *members[3] = { NULL, NULL, NULL };
+    xp3Sequence *withNull[2];
+    xp3Sequence *made = NULL;
+    xp3Sequence *found = NULL;
+    xp3Error *err = NULL;
+    char actual[256];
+    size_t size = 7;
+
+    members[0] = xp3NewIntegerSequence(ints, 2);
+    members[1] = xp3NewIntegerSequence(NULL, 0);
+    members[2] = xp3NewStringSequence(strs, 1);
+    if ((ctx == NULL) || (sctx == NULL) || (members[0] == NULL) ||
+        (members[1] == NULL) || (members[2] == NULL) ||
+        (xp3DeclareVariable(sctx, NULL, BAD_CAST "a") < 0)) {
+        check(0, "array API test set up");
+        goto done;
+    }
+
+    /* Reading a result */
+    result = evaluate(NULL, "[1, (2, 3), (), [4]], map {}, []");
+    check(xp3SequenceItemKind(result, 0) == XP3_ITEM_ARRAY,
+          "an array item");
+    check((xp3SequenceArraySize(result, 0, &size) == 0) && (size == 4),
+          "the size of an array");
+    check((xp3SequenceArraySize(result, 2, &size) == 0) && (size == 0),
+          "the size of an empty array");
+    size = 7;
+    check((xp3SequenceArraySize(result, 1, &size) < 0) && (size == 7) &&
+          (xp3SequenceArraySize(result, 3, &size) < 0) &&
+          (xp3SequenceArraySize(result, 0, NULL) < 0) &&
+          (xp3SequenceArraySize(NULL, 0, &size) < 0),
+          "no size for a map, a missing item, no output or NULL");
+    checkArrayMember(result, 0, "integer:1", "the first member");
+    checkArrayMember(result, 1, "integer:2 integer:3",
+                     "a member of two items");
+    checkArrayMember(result, 2, "", "an empty member");
+    checkArrayMember(result, 3, "[integer:4]", "a member that is an array");
+    check((xp3SequenceArrayMember(result, 0, 4) == NULL) &&
+          (xp3SequenceArrayMember(result, 2, 0) == NULL) &&
+          (xp3SequenceArrayMember(result, 1, 0) == NULL) &&
+          (xp3SequenceArrayMember(NULL, 0, 0) == NULL),
+          "no member past the end, of an empty array, of a map or of "
+          "NULL");
+
+    /* Building one, and binding it */
+    made = xp3NewArraySequence(members, 3, &err);
+    check((made != NULL) && (err == NULL), "an array made in the API");
+    if (made != NULL) {
+        xp3Expr *expr = xp3Compile(sctx, BAD_CAST "$a?*, $a(3), "
+                                   "array:size($a), $a instance of "
+                                   "array(xs:anyAtomicType*)", NULL);
+
+        if ((expr != NULL) &&
+            (xp3BindVariable(ctx, NULL, BAD_CAST "a", made) == 0))
+            found = xp3Evaluate(expr, ctx, NULL);
+        describe(found, actual, sizeof(actual));
+        check((found != NULL) &&
+              (strcmp(actual, "integer:1 integer:2 string:a string:a "
+                      "integer:3 boolean:true") == 0),
+              "an array bound to a variable");
+        xp3FreeExpr(expr);
+    }
+    xp3FreeSequence(found);
+    found = xp3NewArraySequence(NULL, 0, &err);
+    check((xp3SequenceArraySize(found, 0, &size) == 0) && (size == 0) &&
+          (err == NULL), "an empty array");
+    withNull[0] = members[0];
+    withNull[1] = NULL;
+    check((xp3NewArraySequence(NULL, 1, &err) == NULL) && (err == NULL) &&
+          (xp3NewArraySequence(withNull, 2, &err) == NULL) &&
+          (err == NULL) &&
+          (xp3NewArraySequence(members, (size_t) -1, &err) == NULL) &&
+          (err == NULL), "missing members, a NULL member or too many");
+
+done:
+    xp3FreeSequence(found);
+    xp3FreeSequence(made);
+    xp3FreeSequence(result);
+    xp3FreeSequence(members[0]);
+    xp3FreeSequence(members[1]);
+    xp3FreeSequence(members[2]);
+    xp3FreeStaticContext(sctx);
+    xp3FreeDynamicContext(ctx);
+}
+
+/* ex:array($a, $b): an array of two members, the arguments */
+static xp3Sequence *
+extArray(xp3FunctionCall *call, xp3Sequence **args, int count,
+         void *userData) {
+    xp3Error *err = NULL;
+    xp3Sequence *array;
+
+    (void) userData;
+    array = xp3NewArraySequence(args, (size_t) count, &err);
+    if (err != NULL)
+        xp3FunctionError(call, xp3ErrorNamespace(err), xp3ErrorCode(err),
+                         xp3ErrorMessage(err));
+    xp3ErrorFree(err);
+    return(array);
+}
+
+/*
+ * An extension function may make an array of its arguments, constants
+ * of its expression: the array gets copies, so it outlives the
+ * expression
+ */
+static void
+testExtensionMakesArray(void) {
+    xp3StaticContext *sctx = xp3NewStaticContext();
+    xp3Expr *expr = NULL;
+    xp3Sequence *array = NULL;
+
+    if ((sctx == NULL) ||
+        (xp3DeclareNamespace(sctx, BAD_CAST "ex", BAD_CAST EXT_NS) < 0) ||
+        (xp3RegisterFunction(sctx, BAD_CAST "ex:array($a, $b)", 0,
+                             extArray, NULL, NULL) < 0)) {
+        check(0, "extension array test set up");
+        goto done;
+    }
+    expr = xp3Compile(sctx, BAD_CAST "ex:array(concat('con', 'stant'), "
+                      "(1, 2))", NULL);
+    check((expr != NULL) && (expr->constantCount > 0),
+          "the arguments are constants");
+    if (expr != NULL)
+        array = xp3Evaluate(expr, NULL, NULL);
+    xp3FreeExpr(expr);
+    expr = NULL;
+    check(array != NULL, "the extension returns the array");
+    if (array != NULL) {
+        checkArrayMember(array, 0, "string:constant",
+                         "the array outlives the expression");
+        checkArrayMember(array, 1, "integer:1 integer:2",
+                         "a member of two items outlives the expression");
+    }
+
+done:
+    xp3FreeSequence(array);
+    xp3FreeExpr(expr);
+    xp3FreeStaticContext(sctx);
+}
+
+/* The array API with each allocation failing in turn */
+static void
+testArrayApiAllocationFailures(void) {
+    const int64_t ints[] = { 1, 2, 3 };
+    xp3Sequence *members[3] = { NULL, NULL, NULL };
+    size_t n;
+    int i;
+
+    for (n = 0; n < 3; n++)
+        members[n] = xp3NewIntegerSequence(ints, n + 1);
+    if ((members[0] == NULL) || (members[1] == NULL) ||
+        (members[2] == NULL)) {
+        check(0, "array API allocation test set up");
+        goto done;
+    }
+    if (!xp3TestAllocInstall()) {
+        xp3TestSkip("this libxml2 ignores xmlMemSetup()");
+        xp3TestAllocRestore();
+        goto done;
+    }
+    for (i = 0; i < 1000; i++) {
+        xp3Error *err = NULL;
+        xp3Sequence *array;
+        xp3Sequence *got = NULL;
+        int injected;
+
+        xp3TestAllocFailAt(i);
+        array = xp3NewArraySequence(members, 3, &err);
+        if (array != NULL)
+            got = xp3SequenceArrayMember(array, 0, 2);
+        injected = xp3TestAllocFailed();
+        xp3TestAllocFailAt(-1);
+
+        if (!injected) {
+            check((array != NULL) && (xp3SequenceLength(got) == 3),
+                  "array API complete after allocation failures");
+        } else {
+            check((array != NULL) ||
+                  ((err != NULL) && (strcmp((const char *) xp3ErrorCode(err),
+                                            "NO_MEMORY") == 0)),
+                  "a failed allocation in xp3NewArraySequence is "
+                  "NO_MEMORY");
+        }
+        xp3FreeSequence(got);
+        xp3FreeSequence(array);
+        xp3ErrorFree(err);
+        if (!injected)
+            break;
+    }
+    check(i > 0 && i < 1000, "array API allocation failure points exercised");
+    xp3TestAllocRestore();
+
+done:
+    xp3FreeSequence(members[0]);
+    xp3FreeSequence(members[1]);
+    xp3FreeSequence(members[2]);
+}
+
+/*
  * Extension functions that call function items back within the
  * evaluation, with xp3FunctionCallItem()
  */
@@ -8977,6 +9843,13 @@ static const xp3EvalCase xp3CallBackCases[] = {
       "error:XPTY0004" },
     { "ex:call-item(function($x as xs:double) { $x }, 1)", "double:1" },
     { "ex:call-item(1, 2)", "error:XPTY0004" },
+    /* A map and an array are called as functions of one argument */
+    { "ex:call-item(map { 1: 'm' }, 1), ex:call-item([10, 20], 2), "
+      "ex:call-item([10, 20], xs:untypedAtomic('1'))",
+      "string:m integer:20 integer:10" },
+    { "ex:call-item([10, 20], 3)", "error:FOAY0001" },
+    { "ex:call-item([10, 20], 'a')", "error:XPTY0004" },
+    { "ex:call-item(map {}, (1, 2))", "error:XPTY0004" },
     { "ex:call-item(concat#2, 1)", "error:XPTY0004" },
     /* An error of the item is the error of the call */
     { "ex:call-item(function($x) { error(xs:QName('ex:boom')) }, 1)",
@@ -9239,6 +10112,10 @@ testExtensionAllocationFailures(void) {
                                      "ex:call-item(function($x as "
                                      "xs:integer) { $x }, 'a')",
                                      "error:XPTY0004");
+    checkExtensionAllocationFailures(xp3CallBackNames,
+                                     "ex:call-item([10, 20], 2), "
+                                     "ex:call-item(map { 'k': 'v' }, 'k')",
+                                     "integer:20 string:v");
     /* Extension functions as items, with the copy of the registry that
      * fn:function-lookup searches */
     checkExtensionAllocationFailures(xp3FNames,
@@ -9318,6 +10195,7 @@ main(void) {
     XP3_TEST_RUN(testBaseUriSteps);
     XP3_TEST_RUN(testSortKeySteps);
     XP3_TEST_RUN(testMapChains);
+    XP3_TEST_RUN(testArrayChains);
     XP3_TEST_RUN(testUserErrors);
     XP3_TEST_RUN(testTreeChange);
     XP3_TEST_RUN(testInvalidUtf8);
@@ -9328,6 +10206,8 @@ main(void) {
     XP3_TEST_RUN(testDepthLimit);
     XP3_TEST_RUN(testLimitErrorCode);
     XP3_TEST_RUN(testStringSteps);
+    XP3_TEST_RUN(testArrayMessages);
+    XP3_TEST_RUN(testCollationMessages);
     XP3_TEST_RUN(testRegexSteps);
     XP3_TEST_RUN(testRegexCache);
     XP3_TEST_RUN(testRegexCompileSteps);
@@ -9358,6 +10238,9 @@ main(void) {
     XP3_TEST_RUN(testMapApi);
     XP3_TEST_RUN(testExtensionMakesMap);
     XP3_TEST_RUN(testMapApiAllocationFailures);
+    XP3_TEST_RUN(testArrayApi);
+    XP3_TEST_RUN(testExtensionMakesArray);
+    XP3_TEST_RUN(testArrayApiAllocationFailures);
     XP3_TEST_RUN(testExtensionCallsBack);
     XP3_TEST_RUN(testSequenceRefAllocationFailures);
     XP3_TEST_RUN(testExtensionAllocationFailures);

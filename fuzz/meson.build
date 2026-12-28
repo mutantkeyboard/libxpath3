@@ -50,6 +50,14 @@ test('fuzz-replay', fuzz_replay, args: fuzz_seed)
 
 # The evaluation fuzzer compares optimized and unoptimized evaluation
 fuzz_eval_seed = files(
+    'seed-eval/arrays',
+    'seed-eval/arrays_apply_find',
+    'seed-eval/arrays_atomize',
+    'seed-eval/arrays_errors',
+    'seed-eval/arrays_functions',
+    'seed-eval/arrays_inject',
+    'seed-eval/arrays_level30',
+    'seed-eval/arrays_shared',
     'seed-eval/big_range',
     'seed-eval/constants',
     'seed-eval/context_attr',

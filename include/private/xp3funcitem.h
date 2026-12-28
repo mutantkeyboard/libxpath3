@@ -31,8 +31,10 @@ typedef enum {
     XP3_FUNC_ITEM_COERCED,      /* a function item passed where a typed
                                  * function test is expected (XPath 3.1,
                                  * 3.1.5.3) */
-    XP3_FUNC_ITEM_MAP           /* a map used as a function item, see
+    XP3_FUNC_ITEM_MAP,          /* a map used as a function item, see
                                  * xp3FuncItemFromMap() */
+    XP3_FUNC_ITEM_ARRAY         /* an array used as a function item,
+                                 * see xp3FuncItemFromArray() */
 } xp3FuncItemKind;
 
 /* The focus a context-dependent function captured where it was made */
@@ -57,7 +59,8 @@ struct _xp3FuncItem {
                                  * free (xp3PendingFree()) */
     xp3FuncItemKind kind;
     int arity;
-    xp3Expr *expr;              /* one reference; NULL for a map */
+    xp3Expr *expr;              /* one reference; NULL for a map or an
+                                 * array */
     xp3Clock clock;             /* the current dateTime and implicit
                                  * timezone where it was made: of inline
                                  * functions, and of named functions
@@ -102,6 +105,7 @@ struct _xp3FuncItem {
                                  * has the name */
         } coerced;
         xp3Map *map;            /* one reference */
+        xp3Array *array;        /* one reference */
     } u;
 };
 
@@ -137,6 +141,9 @@ xp3FuncItemFree(xp3FuncItem *func, xp3Pending *pending);
 
 xp3FuncItem *
 xp3FuncItemFromMap(xp3Map *map);
+
+xp3FuncItem *
+xp3FuncItemFromArray(xp3Array *array);
 
 xp3Item
 xp3ItemFromFunction(xp3FuncItem *func);

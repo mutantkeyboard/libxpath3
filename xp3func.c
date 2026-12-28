@@ -270,7 +270,7 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_FUNCTION_LOOKUP_2] = xp3FnFunctionLookup,
     [XP3_FN_FUNCTION_NAME_1] = xp3FnFunctionName,
     [XP3_FN_FUNCTION_ARITY_1] = xp3FnFunctionArity,
-    /* Higher-order functions (16.2); fn:apply waits for arrays */
+    /* Higher-order functions (16.2) */
     [XP3_FN_FOR_EACH_2] = xp3FnForEach,
     [XP3_FN_FILTER_2] = xp3FnFilter,
     [XP3_FN_FOLD_LEFT_3] = xp3FnFoldLeft,
@@ -279,17 +279,41 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_SORT_1] = xp3FnSort,
     [XP3_FN_SORT_2] = xp3FnSort,
     [XP3_FN_SORT_3] = xp3FnSort,
-    /* Maps (17.1); map:find waits for arrays */
+    [XP3_FN_APPLY_2] = xp3FnApply,
+    /* Maps (17.1) */
     [XP3_FN_MAP_MERGE_1] = xp3FnMapMerge,
     [XP3_FN_MAP_MERGE_2] = xp3FnMapMerge,
     [XP3_FN_MAP_SIZE_1] = xp3FnMapSize,
     [XP3_FN_MAP_KEYS_1] = xp3FnMapKeys,
     [XP3_FN_MAP_CONTAINS_2] = xp3FnMapContains,
     [XP3_FN_MAP_GET_2] = xp3FnMapGet,
+    [XP3_FN_MAP_FIND_2] = xp3FnMapFind,
     [XP3_FN_MAP_PUT_3] = xp3FnMapPut,
     [XP3_FN_MAP_ENTRY_2] = xp3FnMapEntry,
     [XP3_FN_MAP_REMOVE_2] = xp3FnMapRemove,
-    [XP3_FN_MAP_FOR_EACH_2] = xp3FnMapForEach
+    [XP3_FN_MAP_FOR_EACH_2] = xp3FnMapForEach,
+    /* Arrays (17.3) */
+    [XP3_FN_ARRAY_SIZE_1] = xp3FnArraySize,
+    [XP3_FN_ARRAY_GET_2] = xp3FnArrayGet,
+    [XP3_FN_ARRAY_PUT_3] = xp3FnArrayPut,
+    [XP3_FN_ARRAY_APPEND_2] = xp3FnArrayAppend,
+    [XP3_FN_ARRAY_SUBARRAY_2] = xp3FnArraySubarray,
+    [XP3_FN_ARRAY_SUBARRAY_3] = xp3FnArraySubarray,
+    [XP3_FN_ARRAY_REMOVE_2] = xp3FnArrayRemove,
+    [XP3_FN_ARRAY_INSERT_BEFORE_3] = xp3FnArrayInsertBefore,
+    [XP3_FN_ARRAY_HEAD_1] = xp3FnArrayHead,
+    [XP3_FN_ARRAY_TAIL_1] = xp3FnArrayTail,
+    [XP3_FN_ARRAY_REVERSE_1] = xp3FnArrayReverse,
+    [XP3_FN_ARRAY_JOIN_1] = xp3FnArrayJoin,
+    [XP3_FN_ARRAY_FOR_EACH_2] = xp3FnArrayForEach,
+    [XP3_FN_ARRAY_FILTER_2] = xp3FnArrayFilter,
+    [XP3_FN_ARRAY_FOLD_LEFT_3] = xp3FnArrayFoldLeft,
+    [XP3_FN_ARRAY_FOLD_RIGHT_3] = xp3FnArrayFoldRight,
+    [XP3_FN_ARRAY_FOR_EACH_PAIR_3] = xp3FnArrayForEachPair,
+    [XP3_FN_ARRAY_SORT_1] = xp3FnArraySort,
+    [XP3_FN_ARRAY_SORT_2] = xp3FnArraySort,
+    [XP3_FN_ARRAY_SORT_3] = xp3FnArraySort,
+    [XP3_FN_ARRAY_FLATTEN_1] = xp3FnArrayFlatten
 };
 
 /* Indexed by xp3FuncNamespace */

@@ -21,6 +21,7 @@
 #include <libxpath3/xpath3.h>
 #include "private/xp3ast.h"
 #include "private/xp3context.h"
+#include "private/xp3array.h"
 #include "private/xp3error.h"
 #include "private/xp3map.h"
 #include "private/xp3value.h"
@@ -238,6 +239,20 @@ xp3FuncMapError(xp3FuncCall *call, xp3ErrCode code);
 
 int
 xp3FuncMapWork(xp3FuncCall *call, xp3MapWork *work);
+
+void
+xp3FuncArrayBuilderInit(xp3FuncCall *call, xp3ArrayBuilder *builder);
+
+int
+xp3FuncArrayAdd(xp3FuncCall *call, xp3ArrayBuilder *builder,
+                xp3Value *member);
+
+int
+xp3FuncArrayAddMember(xp3FuncCall *call, xp3ArrayBuilder *builder,
+                      const xp3Array *array, size_t index);
+
+xp3Value *
+xp3FuncArrayFinish(xp3FuncCall *call, xp3ArrayBuilder *builder);
 
 int
 xp3FuncEnter(xp3FuncCall *call);
@@ -474,6 +489,9 @@ xp3FnMax(xp3FuncCall *call, xp3Value **args, int count);
 xp3Value *
 xp3FnSort(xp3FuncCall *call, xp3Value **args, int count);
 
+xp3Value *
+xp3FnArraySort(xp3FuncCall *call, xp3Value **args, int count);
+
 /* Implementations in xp3fnhof.c */
 xp3Value *
 xp3FnFunctionLookup(xp3FuncCall *call, xp3Value **args, int count);
@@ -499,6 +517,9 @@ xp3FnFoldRight(xp3FuncCall *call, xp3Value **args, int count);
 xp3Value *
 xp3FnForEachPair(xp3FuncCall *call, xp3Value **args, int count);
 
+xp3Value *
+xp3FnApply(xp3FuncCall *call, xp3Value **args, int count);
+
 /* Implementations in xp3fnmap.c */
 xp3Value *
 xp3FnMapMerge(xp3FuncCall *call, xp3Value **args, int count);
@@ -516,6 +537,9 @@ xp3Value *
 xp3FnMapGet(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
+xp3FnMapFind(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
 xp3FnMapPut(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
@@ -526,6 +550,58 @@ xp3FnMapRemove(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnMapForEach(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnarray.c */
+xp3Value *
+xp3FnArraySize(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayGet(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayPut(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayAppend(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArraySubarray(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayRemove(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayInsertBefore(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayHead(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayTail(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayReverse(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayJoin(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayForEach(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayFilter(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayFoldLeft(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayFoldRight(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayForEachPair(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnArrayFlatten(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnstring.c */
 xp3Value *

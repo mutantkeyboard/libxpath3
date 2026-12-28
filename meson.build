@@ -50,6 +50,7 @@ inc = include_directories('include')
 subdir('include/libxpath3')
 
 xpath3_src = files(
+    'xp3array.c',
     'xp3ast.c',
     'xp3atomic.c',
     'xp3chars.c',
@@ -59,6 +60,7 @@ xpath3_src = files(
     'xp3double.c',
     'xp3error.c',
     'xp3eval.c',
+    'xp3fnarray.c',
     'xp3fndatetime.c',
     'xp3fndoc.c',
     'xp3fnformat.c',

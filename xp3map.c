@@ -136,7 +136,7 @@ nodeDrop(xp3MapNode *node, xp3Pending *pending) {
 /* Release a reference to a trie, freeing what only it holds */
 static void
 trieUnref(xp3MapNode *root) {
-    xp3Pending pending = { NULL, NULL };
+    xp3Pending pending = { NULL, NULL, NULL };
 
     nodeDrop(root, &pending);
     xp3PendingFree(&pending);
@@ -858,7 +858,7 @@ xp3MapFree(xp3Map *map, xp3Pending *pending) {
  */
 void
 xp3MapUnref(xp3Map *map) {
-    xp3Pending pending = { NULL, NULL };
+    xp3Pending pending = { NULL, NULL, NULL };
 
     xp3MapDrop(map, &pending);
     xp3PendingFree(&pending);
@@ -1004,27 +1004,6 @@ xp3MapBuilderStart(xp3MapBuilder *builder, const xp3Map *map) {
     builder->bytes = map->bytes;
 }
 
-/* The payload bytes of a value, counted up to just past max: those of
- * its atomic values and maps */
-static size_t
-valueBytes(const xp3Value *value, size_t max) {
-    size_t bytes = 0;
-    xp3Iter iter;
-    xp3Item item;
-
-    if (value->shape == XP3_SEQ_RANGE)
-        return(0);
-    xp3IterInit(&iter, value);
-    while ((bytes <= max) && (xp3IterNext(&iter, &item) > 0)) {
-        if (item.kind == XP3_ITEM_ATOMIC)
-            bytes += xp3AtomicSize(item.u.atomic, max - bytes);
-        else if (item.kind == XP3_ITEM_MAP)
-            bytes += item.u.map->bytes;
-        xp3ItemUnref(item);
-    }
-    return(bytes);
-}
-
 /**
  * Put an entry into a map being built. Keys and values are copied out
  * of the constants of a compiled expression (xp3AtomicDetach(),
@@ -1080,7 +1059,7 @@ xp3MapBuilderPut(xp3MapBuilder *builder, xp3Atomic *key, xp3Value *value,
 
         bytes = xp3AtomicSize(key, room);
         if (bytes <= room)
-            bytes += valueBytes(value, room - bytes);
+            bytes += xp3ValueBytes(value, room - bytes);
         if (bytes > room) {
             err = XP3_ERR_LIMIT;
             goto drop;

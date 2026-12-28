@@ -4,9 +4,8 @@
  * Implementations of functions of F&O 3.1,
  * https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/, bound
  * to their signatures in xp3func.c: map:merge, map:size, map:keys,
- * map:contains, map:get, map:put, map:entry, map:remove and
- * map:for-each (17.1.2 to 17.1.6 and 17.1.8 to 17.1.11). map:find
- * (17.1.7) returns an array and waits for arrays (D85).
+ * map:contains, map:get, map:find, map:put, map:entry, map:remove and
+ * map:for-each (17.1.2 to 17.1.11).
  *
  * The maps themselves are in xp3map.c. A function that makes a map
  * builds it with a map builder, from the map it changes if there is
@@ -26,6 +25,7 @@
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
+#include "private/xp3array.h"
 #include "private/xp3decimal.h"
 #include "private/xp3error.h"
 #include "private/xp3func.h"
@@ -571,6 +571,127 @@ xp3FnMapGet(xp3FuncCall *call, xp3Value **args, int count) {
     if (found == 0)
         return(xp3ValueEmpty());
     return(value);
+}
+
+/*
+ * map:find
+ */
+
+static int
+findIn(xp3FuncCall *call, xp3ArrayBuilder *result, const xp3Value *value,
+       const xp3Atomic *key);
+
+/* Search the entries of a map, in the order of map:keys (D86, D91):
+ * the value of an entry whose key is the same key goes into the
+ * result, and then the value is searched, whatever its key. Each
+ * entry counts a step and the bytes of the keys compared; the map
+ * counts a level of the depth. Returns 0, or -1 after recording an
+ * error. */
+static int
+findInMap(xp3FuncCall *call, xp3ArrayBuilder *result, const xp3Map *map,
+          const xp3Atomic *key) {
+    xp3MapIter iter;
+    xp3Atomic *entryKey;
+    xp3Value *value;
+    int ret = 0;
+
+    if (xp3FuncEnter(call) < 0)
+        return(-1);
+    xp3MapIterInit(&iter, map);
+    while ((ret == 0) && (xp3MapIterNext(&iter, &entryKey, &value) > 0)) {
+        xp3MapWork work = { 0, 0 };
+        int same;
+
+        work.bytes = (uint64_t) xp3AtomicSize(entryKey, SIZE_MAX) +
+                     xp3AtomicSize(key, SIZE_MAX);
+        same = xp3MapSameKey(entryKey, key);
+        if (same < 0) {
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            ret = -1;
+        } else if (xp3FuncMapWork(call, &work) < 0) {
+            ret = -1;
+        } else if (same &&
+                   (xp3FuncArrayAdd(call, result, xp3ValueRef(value)) < 0)) {
+            ret = -1;
+        } else {
+            ret = findIn(call, result, value, key);
+        }
+    }
+    xp3FuncLeave(call);
+    return(ret);
+}
+
+/* Search the members of an array, in order. The array counts a level
+ * of the depth. Returns 0, or -1 after recording an error. */
+static int
+findInArray(xp3FuncCall *call, xp3ArrayBuilder *result,
+            const xp3Array *array, const xp3Atomic *key) {
+    size_t i;
+    int ret = 0;
+
+    if (xp3FuncEnter(call) < 0)
+        return(-1);
+    for (i = 0; (ret == 0) && (i < array->size); i++)
+        ret = findIn(call, result, array->members[i], key);
+    xp3FuncLeave(call);
+    return(ret);
+}
+
+/* Search the items of a value, in order, each counting a step: maps
+ * and arrays in it, at any depth. A range holds integers only. Returns
+ * 0, or -1 after recording an error. */
+static int
+findIn(xp3FuncCall *call, xp3ArrayBuilder *result, const xp3Value *value,
+       const xp3Atomic *key) {
+    xp3Iter iter;
+    xp3Item item;
+    int found;
+    int ret = 0;
+
+    if (value->shape == XP3_SEQ_RANGE)
+        return(0);
+    if (xp3FuncSteps(call, xp3ValueCount(value)) < 0)
+        return(-1);
+    xp3IterInit(&iter, value);
+    while ((ret == 0) && ((found = xp3IterNext(&iter, &item)) != 0)) {
+        if (found < 0) {
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            return(-1);
+        }
+        if (item.kind == XP3_ITEM_MAP)
+            ret = findInMap(call, result, item.u.map, key);
+        else if (item.kind == XP3_ITEM_ARRAY)
+            ret = findInArray(call, result, item.u.array, key);
+        xp3ItemUnref(item);
+    }
+    return(ret);
+}
+
+/**
+ * map:find#2 (F&O 3.1, 17.1.7): an array of the values of every entry
+ * whose key is the same key as $key, in the maps of $input and in the
+ * maps and arrays within them at any depth. The search goes through
+ * sequences and the members of arrays in order, and through the
+ * entries of a map in the order of map:keys (D86, D91): the value of
+ * an entry whose key matches goes into the result before the value is
+ * searched. The result is an array, empty if nothing matched.
+ *
+ * @param call   the call
+ * @param args   $input (item()*) and $key (xs:anyAtomicType)
+ * @param count  2
+ * @returns the array, or NULL on error
+ */
+xp3Value *
+xp3FnMapFind(xp3FuncCall *call, xp3Value **args, int count) {
+    xp3ArrayBuilder result;
+
+    (void) count;
+    xp3FuncArrayBuilderInit(call, &result);
+    if (findIn(call, &result, args[0], argKey(args[1])) < 0) {
+        xp3ArrayBuilderClear(&result);
+        return(NULL);
+    }
+    return(xp3FuncArrayFinish(call, &result));
 }
 
 /*

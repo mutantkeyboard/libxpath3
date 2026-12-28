@@ -13,8 +13,9 @@
  * limit on its own nesting, which these expressions must stay below,
  * and which must stop recursion through function items in the same
  * stack. Long chains of function items must be freed and typed in it
- * too, and so must maps nested in maps, and recursion through them in
- * fn:deep-equal and in type matching stays within the stack.
+ * too, and so must maps nested in maps and arrays nested in arrays,
+ * and recursion through them in atomization, array:flatten,
+ * fn:deep-equal, map:find and type matching stays within the stack.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -100,36 +101,38 @@ typedef struct {
     const char *pre;
     const char *leaf;
     const char *post;
-    int unsupported;            /* evaluation may raise UNSUPPORTED */
 } xp3StackShape;
 
 static const xp3StackShape xp3StackShapes[] = {
-    { "parentheses",          "", "(",            "$x", ")",        0 },
-    { "predicates",           "", "a[",           "1",  "]",        0 },
-    { "unary signs",          "", "-",            "$x", "",         0 },
-    { "folded unary signs",   "", "-",            "1",  "",         0 },
-    { "additions",            "", "$x + ",        "$x", "",         0 },
-    { "folded additions",     "", "1 + ",         "1",  "",         0 },
-    { "arrows",               "", "",             "$x", " => abs()", 0 },
-    { "folded arrows",        "", "",             "1",  " => abs()", 0 },
-    { "function calls",       "", "abs(",         "$x", ")",        0 },
-    { "if",                   "", "if ($x) then ", "$x", " else 0", 0 },
-    { "for",                  "", "for $v in $x return ", "$v", "", 0 },
-    { "let",                  "", "let $v := $x return ", "$v", "", 0 },
-    { "some",                 "", "some $v in $x satisfies ", "$v", "",
-      0 },
-    { "square arrays",        "", "[",            "$x", "]",        1 },
-    { "curly arrays",         "", "array {",      "$x", "}",        1 },
-    { "maps",                 "", "map {1: ",     "$x", "}",        0 },
-    { "lookups",              "", "map {1: ",     "$x", "}?1",      0 },
-    { "inline functions",     "", "function () {", "1", "}",        0 },
+    { "parentheses",          "", "(",            "$x", ")" },
+    { "predicates",           "", "a[",           "1",  "]" },
+    { "unary signs",          "", "-",            "$x", "" },
+    { "folded unary signs",   "", "-",            "1",  "" },
+    { "additions",            "", "$x + ",        "$x", "" },
+    { "folded additions",     "", "1 + ",         "1",  "" },
+    { "arrows",               "", "",             "$x", " => abs()" },
+    { "folded arrows",        "", "",             "1",  " => abs()" },
+    { "function calls",       "", "abs(",         "$x", ")" },
+    { "if",                   "", "if ($x) then ", "$x", " else 0" },
+    { "for",                  "", "for $v in $x return ", "$v", "" },
+    { "let",                  "", "let $v := $x return ", "$v", "" },
+    { "some",                 "", "some $v in $x satisfies ", "$v", "" },
+    { "square arrays",        "", "[",            "$x", "]" },
+    { "curly arrays",         "", "array {",      "$x", "}" },
+    { "array lookups",        "", "[",            "$x", "]?1" },
+    { "maps",                 "", "map {1: ",     "$x", "}" },
+    { "lookups",              "", "map {1: ",     "$x", "}?1" },
+    { "inline functions",     "", "function () {", "1", "}" },
     { "function types",       "$x instance of ", "function() as ",
-      "item()", "", 0 },
-    /* The deepest map type matched against a deeper map: matching
-     * recurses once per level of the type */
+      "item()", "" },
+    /* The deepest map and array types matched against a deeper map or
+     * array: matching recurses once per level of the type */
     { "map types",
       "fold-left(1 to 100000, 1, function($m, $i) { map { 1: $m } }) "
-      "instance of ", "map(xs:integer, ", "item()", ")", 0 }
+      "instance of ", "map(xs:integer, ", "item()", ")" },
+    { "array types",
+      "fold-left(1 to 100000, 1, function($a, $i) { [$a] }) "
+      "instance of ", "array(", "item()", ")" }
 };
 
 #define XP3_SHAPE_COUNT \
@@ -217,7 +220,17 @@ static const char *const xp3StackRecursions[] = {
     /* fn:deep-equal recurses through nested maps */
     "let $a := fold-left(1 to 100000, 1, function($m, $i) "
     "{ map { 1: $m } }), $b := fold-left(1 to 100000, 1, "
-    "function($m, $i) { map { 1: $m } }) return deep-equal($a, $b)"
+    "function($m, $i) { map { 1: $m } }) return deep-equal($a, $b)",
+    /* So do atomization, array:flatten, fn:deep-equal and map:find
+     * through nested arrays */
+    "data(fold-left(1 to 100000, 1, function($a, $i) { [$a] }))",
+    "array:flatten(fold-left(1 to 100000, 1, function($a, $i) "
+    "{ [$a] }))",
+    "let $a := fold-left(1 to 100000, 1, function($a, $i) { [$a] }), "
+    "$b := fold-left(1 to 100000, 1, function($a, $i) { [$a] }) "
+    "return deep-equal($a, $b)",
+    "map:find(fold-left(1 to 100000, 1, function($a, $i) "
+    "{ [map { 2: $a }] }), 1)"
 };
 
 #define XP3_RECURSION_COUNT \
@@ -268,7 +281,12 @@ static const xp3StackChain xp3StackChains[] = {
     { "nested maps", "let $m := 1", ", $m := map { 1: $m }",
       " return ($m instance of map(xs:integer, map(*)), $m)", 30000, "" },
     { "comparing nested maps", "let $m := 1", ", $m := map { 1: $m }",
-      " return deep-equal($m, $m)", 30000, "XPDY0130" }
+      " return deep-equal($m, $m)", 30000, "XPDY0130" },
+    /* Arrays nested in the members of arrays */
+    { "nested arrays", "let $a := 1", ", $a := [$a]",
+      " return ($a instance of array(array(*)), $a)", 30000, "" },
+    { "atomizing nested arrays", "let $a := 1", ", $a := [$a]",
+      " return data($a)", 30000, "XPDY0130" }
 };
 
 #define XP3_CHAIN_COUNT \
@@ -703,9 +721,7 @@ testSetUp(void) {
 
 /* Run a shape or mix in a thread, and check what it found */
 static void
-checkDeepest(xp3StackResult *result, const char *name, int unsupported) {
-    int evaluated;
-
+checkDeepest(xp3StackResult *result, const char *name) {
     if (runInThread(result) < 0) {
         xp3TestFail("%s: no thread", name);
         return;
@@ -719,10 +735,7 @@ checkDeepest(xp3StackResult *result, const char *name, int unsupported) {
         xp3TestFail("%s: %d levels don't compile", name, result->levels);
         return;
     }
-    evaluated = (result->evaluated[0] == 0) ||
-                (unsupported &&
-                 (strcmp(result->evaluated, "UNSUPPORTED") == 0));
-    if (!evaluated)
+    if (result->evaluated[0] != 0)
         xp3TestFail("%s: %d levels raise %s", name, result->levels,
                     result->evaluated);
 }
@@ -740,7 +753,7 @@ testDeepest(void) {
 
         memset(&result, 0, sizeof(result));
         result.shape = shape;
-        checkDeepest(&result, shape->name, shape->unsupported);
+        checkDeepest(&result, shape->name);
     }
 #else
     xp3TestSkip("threads are not available");
@@ -760,7 +773,7 @@ testMixes(void) {
 
         memset(&result, 0, sizeof(result));
         result.mix = mix;
-        checkDeepest(&result, mix->name, 0);
+        checkDeepest(&result, mix->name);
         if ((result.levels >= 1) && (result.byBound != mix->bound))
             xp3TestFail("%s: %d levels, then stopped by the %s", mix->name,
                         result.levels,

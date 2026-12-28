@@ -481,7 +481,8 @@ testImplementations(void) {
         { "fold-right", 3, XP3_FUNC_HIGHER_ORDER },
         { "for-each-pair", 3, XP3_FUNC_HIGHER_ORDER },
         { "sort", 1, XP3_FUNC_CONTEXT }, { "sort", 2, XP3_FUNC_CONTEXT },
-        { "sort", 3, XP3_FUNC_CONTEXT | XP3_FUNC_HIGHER_ORDER }
+        { "sort", 3, XP3_FUNC_CONTEXT | XP3_FUNC_HIGHER_ORDER },
+        { "apply", 2, XP3_FUNC_HIGHER_ORDER }
     };
     /* All of them may be folded */
     static const struct {
@@ -493,7 +494,6 @@ testImplementations(void) {
         { "cos", 1 }, { "tan", 1 }, { "asin", 1 }, { "acos", 1 },
         { "atan", 1 }, { "atan2", 2 }
     };
-    /* map:find waits for arrays */
     static const struct {
         const char *name;
         int arity;
@@ -501,9 +501,27 @@ testImplementations(void) {
     } maps[] = {
         { "merge", 1, 0 }, { "merge", 2, 0 }, { "size", 1, 0 },
         { "keys", 1, XP3_FUNC_ORDER }, { "contains", 2, 0 },
-        { "get", 2, 0 }, { "put", 3, 0 }, { "entry", 2, 0 },
-        { "remove", 2, 0 },
+        { "get", 2, 0 }, { "find", 2, 0 }, { "put", 3, 0 },
+        { "entry", 2, 0 }, { "remove", 2, 0 },
         { "for-each", 2, XP3_FUNC_HIGHER_ORDER | XP3_FUNC_ORDER }
+    };
+    static const struct {
+        const char *name;
+        int arity;
+        int flags;
+    } arrays[] = {
+        { "size", 1, 0 }, { "get", 2, 0 }, { "put", 3, 0 },
+        { "append", 2, 0 }, { "subarray", 2, 0 }, { "subarray", 3, 0 },
+        { "remove", 2, 0 }, { "insert-before", 3, 0 }, { "head", 1, 0 },
+        { "tail", 1, 0 }, { "reverse", 1, 0 }, { "join", 1, 0 },
+        { "for-each", 2, XP3_FUNC_HIGHER_ORDER },
+        { "filter", 2, XP3_FUNC_HIGHER_ORDER },
+        { "fold-left", 3, XP3_FUNC_HIGHER_ORDER },
+        { "fold-right", 3, XP3_FUNC_HIGHER_ORDER },
+        { "for-each-pair", 3, XP3_FUNC_HIGHER_ORDER },
+        { "sort", 1, XP3_FUNC_CONTEXT }, { "sort", 2, XP3_FUNC_CONTEXT },
+        { "sort", 3, XP3_FUNC_CONTEXT | XP3_FUNC_HIGHER_ORDER },
+        { "flatten", 1, 0 }
     };
     size_t count = 0;
     size_t i;
@@ -540,15 +558,24 @@ testImplementations(void) {
         check((info != NULL) && (xp3FuncImplementation(info) != NULL) &&
               (info->flags == maps[i].flags), what);
     }
-    check(xp3FuncImplementation(lookup(MAP, "find", 2, XP3_XPATH_31)) ==
-          NULL, "map:find#2 not implemented");
+    for (i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++) {
+        const xp3FuncInfo *info = lookup(ARRAY, arrays[i].name,
+                                         arrays[i].arity, XP3_XPATH_31);
+        char what[200];
+
+        snprintf(what, sizeof(what), "array:%s#%d implemented",
+                 arrays[i].name, arrays[i].arity);
+        check((info != NULL) && (xp3FuncImplementation(info) != NULL) &&
+              (info->flags == arrays[i].flags), what);
+    }
     for (i = 0; i < xp3FuncCount(); i++) {
         if (xp3FuncImplementation(xp3FuncAt(i)) != NULL)
             count++;
     }
     check(count == sizeof(implemented) / sizeof(implemented[0]) +
                    sizeof(math) / sizeof(math[0]) +
-                   sizeof(maps) / sizeof(maps[0]),
+                   sizeof(maps) / sizeof(maps[0]) +
+                   sizeof(arrays) / sizeof(arrays[0]),
           "no other function implemented");
     check(xp3FuncImplementation(lookup(FN, "analyze-string", 2,
                                        XP3_XPATH_31)) == NULL,

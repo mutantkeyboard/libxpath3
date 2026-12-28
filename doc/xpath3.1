@@ -187,8 +187,18 @@ key is printed as
 .BR ? ,
 and maps nested more than 32 deep as
 .BR map{...} .
-Functions and arrays are printed as
-.BR "(a function or array)" .
+.PP
+An array is printed on one line as
+.BR "[member, ...]" ,
+each member as a value of a map is printed, so a member of no item or
+of two or more is in parentheses:
+.BR "[1, (2, 3), [4], ()]" .
+Maps and arrays nested in each other more than 32 deep are printed as
+.B map{...}
+and
+.BR [...] .
+Other functions are printed as
+.BR "(a function)" .
 .PP
 .B fn:trace
 writes a line to standard error for each call:

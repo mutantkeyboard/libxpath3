@@ -602,15 +602,18 @@ writeNodeKind(FILE *out, xmlNodePtr node) {
     }
 }
 
-/* Maps nested deeper than this are written as map{...}, so that
- * writing one needs a bounded stack */
-#define MAX_MAP_DEPTH 32
+/* Maps and arrays nested deeper than this are written as map{...} and
+ * [...], so that writing one needs a bounded stack */
+#define MAX_NESTING 32
 
 static int
 writeTypedItem(FILE *out, const xp3Sequence *seq, size_t index);
 
 static int
 writeMap(FILE *out, const xp3Sequence *seq, size_t index, int depth);
+
+static int
+writeArray(FILE *out, const xp3Sequence *seq, size_t index, int depth);
 
 /* Write a string in double quotes, doubled within it as in an XPath
  * string literal, and control characters escaped as in C */
@@ -665,12 +668,13 @@ writeLiteral(FILE *out, const xp3Sequence *seq, size_t index) {
 }
 
 /*
- * Write a value in a map: "()" for the empty sequence, its items as
- * literals, maps and typed nodes, and two or more in parentheses,
- * separated by ", ". Returns 0, or -1 if memory ran out.
+ * Write a value in a map or a member of an array: "()" for the empty
+ * sequence, its items as literals, maps, arrays and typed nodes, and
+ * two or more in parentheses, separated by ", ". Returns 0, or -1 if
+ * memory ran out.
  */
 static int
-writeMapValue(FILE *out, const xp3Sequence *value, int depth) {
+writeValue(FILE *out, const xp3Sequence *value, int depth) {
     size_t length = xp3SequenceLength(value);
     size_t i;
     int ret = 0;
@@ -686,10 +690,12 @@ writeMapValue(FILE *out, const xp3Sequence *value, int depth) {
             ret = writeLiteral(out, value, i);
         else if (kind == XP3_ITEM_MAP)
             ret = writeMap(out, value, i, depth + 1);
+        else if (kind == XP3_ITEM_ARRAY)
+            ret = writeArray(out, value, i, depth + 1);
         else if (kind == XP3_ITEM_NODE)
             ret = writeTypedItem(out, value, i);
         else
-            fputs("(a function or array)", out);
+            fputs("(a function)", out);
     }
     if (length != 1)
         putc(')', out);
@@ -719,7 +725,7 @@ keySequence(const xp3Sequence *keys, size_t index) {
 
 /*
  * Write a map as map{key: value, ...}, keys as literals in the order
- * of map:keys, and values as writeMapValue() writes them. A value the
+ * of map:keys, and values as writeValue() writes them. A value the
  * tool can't look up, that of an xs:QName key, is written as "?".
  * Returns 0, or -1 if memory ran out.
  */
@@ -730,7 +736,7 @@ writeMap(FILE *out, const xp3Sequence *seq, size_t index, int depth) {
     size_t i;
     int ret = 0;
 
-    if (depth >= MAX_MAP_DEPTH) {
+    if (depth >= MAX_NESTING) {
         fputs("map{...}", out);
         return(0);
     }
@@ -753,7 +759,7 @@ writeMap(FILE *out, const xp3Sequence *seq, size_t index, int depth) {
         if (key != NULL)
             value = xp3SequenceMapGet(seq, index, key);
         if (value != NULL)
-            ret = writeMapValue(out, value, depth);
+            ret = writeValue(out, value, depth);
         else
             fputs("?", out);
         xp3FreeSequence(key);
@@ -765,10 +771,41 @@ writeMap(FILE *out, const xp3Sequence *seq, size_t index, int depth) {
 }
 
 /*
+ * Write an array as [member, ...], members as writeValue() writes
+ * them, so [1, (2, 3), [4], ()]. Returns 0, or -1 if memory ran out.
+ */
+static int
+writeArray(FILE *out, const xp3Sequence *seq, size_t index, int depth) {
+    size_t size = 0;
+    size_t i;
+    int ret = 0;
+
+    if (depth >= MAX_NESTING) {
+        fputs("[...]", out);
+        return(0);
+    }
+    if (xp3SequenceArraySize(seq, index, &size) < 0)
+        return(-1);
+    putc('[', out);
+    for (i = 0; (ret == 0) && (i < size); i++) {
+        xp3Sequence *member = xp3SequenceArrayMember(seq, index, i);
+
+        if (member == NULL)
+            return(-1);
+        if (i > 0)
+            fputs(", ", out);
+        ret = writeValue(out, member, depth);
+        xp3FreeSequence(member);
+    }
+    putc(']', out);
+    return(ret);
+}
+
+/*
  * Write an item with its kind or type, then its string value, quoted
  * for nodes and string types; a document node has its kind only, and
- * a map is written as writeMap() writes it. Returns 0, or -1 if memory
- * ran out.
+ * a map or an array is written as writeMap() or writeArray() writes
+ * it. Returns 0, or -1 if memory ran out.
  */
 static int
 writeTypedItem(FILE *out, const xp3Sequence *seq, size_t index) {
@@ -795,8 +832,10 @@ writeTypedItem(FILE *out, const xp3Sequence *seq, size_t index) {
             quote = 0;
     } else if (kind == XP3_ITEM_MAP) {
         return(writeMap(out, seq, index, 0));
+    } else if (kind == XP3_ITEM_ARRAY) {
+        return(writeArray(out, seq, index, 0));
     } else {
-        fputs("(a function or array)", out);
+        fputs("(a function)", out);
         return(0);
     }
 
@@ -887,8 +926,10 @@ printItem(const Options *opt, const xp3Sequence *seq, size_t index) {
 
     if (kind == XP3_ITEM_MAP) {
         ret = writeMap(stdout, seq, index, 0);
+    } else if (kind == XP3_ITEM_ARRAY) {
+        ret = writeArray(stdout, seq, index, 0);
     } else if ((kind != XP3_ITEM_NODE) && (kind != XP3_ITEM_ATOMIC)) {
-        fputs("(a function or array)", stdout);
+        fputs("(a function)", stdout);
     } else if (opt->types) {
         ret = writeTypedItem(stdout, seq, index);
     } else if (opt->text || (kind == XP3_ITEM_ATOMIC)) {

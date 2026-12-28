@@ -7,8 +7,9 @@
  * to their signatures in xp3func.c: fn:function-lookup,
  * fn:function-name and fn:function-arity (16.1.1 to 16.1.3), which
  * look function items up and read them (xp3funcitem.h), and
- * fn:for-each, fn:filter, fn:fold-left, fn:fold-right and
- * fn:for-each-pair (16.2.1 to 16.2.5), which call them.
+ * fn:for-each, fn:filter, fn:fold-left, fn:fold-right,
+ * fn:for-each-pair and fn:apply (16.2.1 to 16.2.5 and 16.2.7), which
+ * call them.
  * fn:sort (16.2.6) is in xp3fnseq.c, beside the comparisons it shares
  * with fn:min and fn:max.
  *
@@ -31,8 +32,10 @@
 #include <limits.h>
 #include <stdint.h>
 
+#include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
+#include "private/xp3array.h"
 #include "private/xp3decimal.h"
 #include "private/xp3error.h"
 #include "private/xp3func.h"
@@ -127,8 +130,9 @@ xp3FnFunctionLookup(xp3FuncCall *call, xp3Value **args, int count) {
 /**
  * fn:function-name#1 (F&O 3.1, 16.1.2): the name of a function item,
  * or the empty sequence for one without a name, an inline function, a
- * partial application or a map (17.2). A coerced function has the name
- * of the one it wraps.
+ * partial application, a map (17.2) or an array, which is no named
+ * function either (D91). A coerced function has the name of the one
+ * it wraps, and a coerced map or array none.
  *
  * @param call   the call
  * @param args   $func (function(*))
@@ -148,13 +152,8 @@ xp3FnFunctionName(xp3FuncCall *call, xp3Value **args, int count) {
         return(NULL);
     /* The argument holds the item, and so its name */
     xp3ItemUnref(func);
-    if (func.kind == XP3_ITEM_MAP)
+    if (func.kind != XP3_ITEM_FUNCTION)
         return(xp3ValueEmpty());
-    if (func.kind != XP3_ITEM_FUNCTION) {
-        xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:function-name of "
-                     "arrays is not implemented yet");
-        return(NULL);
-    }
     named = xp3FuncItemName(func.u.function, &uri, &localName, &prefix);
     if (!named)
         return(xp3ValueEmpty());
@@ -163,7 +162,8 @@ xp3FnFunctionName(xp3FuncCall *call, xp3Value **args, int count) {
 
 /**
  * fn:function-arity#1 (F&O 3.1, 16.1.3): the number of arguments a
- * function item takes, 1 for a map (17.2).
+ * function item takes, 1 for a map (17.2) or an array, whose signature
+ * is function(xs:integer) as item()* (17.3).
  *
  * @param call   the call
  * @param args   $func (function(*))
@@ -178,13 +178,8 @@ xp3FnFunctionArity(xp3FuncCall *call, xp3Value **args, int count) {
     if (argItem(call, args[0], &func) < 0)
         return(NULL);
     xp3ItemUnref(func);
-    if (func.kind == XP3_ITEM_MAP)
+    if (func.kind != XP3_ITEM_FUNCTION)
         return(xp3FuncAtomic(call, xp3AtomicNewInteger(1)));
-    if (func.kind != XP3_ITEM_FUNCTION) {
-        xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:function-arity of "
-                     "arrays is not implemented yet");
-        return(NULL);
-    }
     return(xp3FuncAtomic(call,
                          xp3AtomicNewInteger(func.u.function->arity)));
 }
@@ -513,4 +508,61 @@ error:
     xp3FuncItemUnref(func);
     xp3SeqBuilderClear(&builder);
     return(NULL);
+}
+
+/* The most arguments fn:apply passes from an array on the stack; more
+ * get an array of their own */
+#define XP3_APPLY_ARGS 8
+
+/**
+ * fn:apply#2 (F&O 3.1, 16.2.7): $function called with the members of
+ * $array as its arguments, as a dynamic call would, so each is
+ * converted by the function conversion rules to the type of its
+ * parameter. An arity other than the size of the array raises
+ * FOAP0001, before any argument is converted (D91). $function may be a
+ * map or an array, as apply([10, 20], [2]) is 20.
+ *
+ * @param call   the call
+ * @param args   $function (function(*)) and $array (array(*))
+ * @param count  2
+ * @returns the value of the call, or NULL on error
+ */
+xp3Value *
+xp3FnApply(xp3FuncCall *call, xp3Value **args, int count) {
+    /* Converted to array(*): one array */
+    const xp3Array *array = args[1]->u.single.u.array;
+    xp3Value *fixed[XP3_APPLY_ARGS];
+    xp3Value **values = fixed;
+    xp3FuncItem *func;
+    xp3Value *result;
+    size_t i;
+
+    (void) count;
+    func = xp3FuncFunctionArg(call, args[0], 1, -1, "function(*)");
+    if (func == NULL)
+        return(NULL);
+    if ((size_t) func->arity != array->size) {
+        xp3FuncError(call, XP3_ERR_FOAP0001, "fn:apply calls a function "
+                     "of arity %d with %lu arguments",
+                     func->arity, (unsigned long) array->size);
+        xp3FuncItemUnref(func);
+        return(NULL);
+    }
+    if (array->size > XP3_APPLY_ARGS) {
+        values = NULL;
+        if (array->size <= SIZE_MAX / sizeof(xp3Value *))
+            values = xmlMalloc(array->size * sizeof(xp3Value *));
+        if (values == NULL) {
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            xp3FuncItemUnref(func);
+            return(NULL);
+        }
+    }
+    for (i = 0; i < array->size; i++)
+        values[i] = xp3ValueRef(array->members[i]);
+    result = xp3FuncCallItem(call, func, values, func->arity);
+    if (values != fixed)
+        xmlFree(values);
+    xp3FuncItemUnref(func);
+    return(result);
 }

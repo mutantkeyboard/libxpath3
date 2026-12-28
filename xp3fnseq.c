@@ -1,6 +1,6 @@
 /*
  * xp3fnseq.c: the accessor, boolean, error, sequence, comparison and
- * aggregate functions, and fn:sort
+ * aggregate functions, fn:sort and array:sort
  *
  * Implementations of built-in functions of F&O 3.1,
  * https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/, bound
@@ -17,7 +17,8 @@
  *
  * fn:sort (16.2.6) is a higher-order function, but it orders values
  * as fn:min and fn:max do, so it is here, with their helpers; its key
- * function is called as those of xp3fnhof.c are (D80).
+ * function is called as those of xp3fnhof.c are (D80). array:sort
+ * (17.3.17) orders the members of an array with the same code.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -35,6 +36,7 @@
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
+#include "private/xp3array.h"
 #include "private/xp3chars.h"
 #include "private/xp3compiler.h"
 #include "private/xp3decimal.h"
@@ -253,6 +255,10 @@ xp3FnString(xp3FuncCall *call, xp3Value **args, int count) {
             break;
         case XP3_ITEM_MAP:
             xp3FuncError(call, XP3_ERR_FOTY0014, "a map has no string "
+                         "value");
+            break;
+        case XP3_ITEM_ARRAY:
+            xp3FuncError(call, XP3_ERR_FOTY0014, "an array has no string "
                          "value");
             break;
         default:
@@ -1780,12 +1786,35 @@ mapsDeepEqual(xp3FuncCall *call, const xp3Map *map1, const xp3Map *map2,
 }
 
 /*
+ * Whether two arrays are deep-equal (14.2.3): of the same size, with
+ * deep-equal members at each position, so [(1, 2)] is not [1, 2]. Each
+ * level of arrays in members counts a level of the evaluation's depth
+ * (D92). Returns 1 or 0, or -1 after recording an error.
+ */
+static int
+arraysDeepEqual(xp3FuncCall *call, const xp3Array *array1,
+                const xp3Array *array2, xp3Collation collation) {
+    size_t i;
+    int equal = 1;
+
+    if (array1->size != array2->size)
+        return(0);
+    if (xp3FuncEnter(call) < 0)
+        return(-1);
+    for (i = 0; (equal > 0) && (i < array1->size); i++)
+        equal = valuesDeepEqual(call, array1->members[i],
+                                array2->members[i], collation);
+    xp3FuncLeave(call);
+    return(equal);
+}
+
+/*
  * Whether two items are deep-equal (14.2.3): atomic values that are
- * equal, NaN equal to NaN, nodes as nodesDeepEqual() compares them, and
- * maps as mapsDeepEqual() does. Items of different kinds are not
- * equal, but a function item that isn't a map is the type error
- * FOTY0015 against any item. Returns 1 or 0, or -1 after recording an
- * error.
+ * equal, NaN equal to NaN, nodes as nodesDeepEqual() compares them,
+ * maps as mapsDeepEqual() does and arrays as arraysDeepEqual() does.
+ * Items of different kinds are not equal, but a function item that
+ * isn't a map or an array is the type error FOTY0015 against any item.
+ * Returns 1 or 0, or -1 after recording an error.
  */
 static int
 itemsDeepEqual(xp3FuncCall *call, xp3Item item1, xp3Item item2,
@@ -1793,12 +1822,7 @@ itemsDeepEqual(xp3FuncCall *call, xp3Item item1, xp3Item item2,
     if ((item1.kind == XP3_ITEM_FUNCTION) ||
         (item2.kind == XP3_ITEM_FUNCTION)) {
         xp3FuncError(call, XP3_ERR_FOTY0015, "fn:deep-equal can't compare "
-                     "function items that are not maps");
-        return(-1);
-    }
-    if ((item1.kind == XP3_ITEM_ARRAY) || (item2.kind == XP3_ITEM_ARRAY)) {
-        xp3FuncError(call, XP3_ERR_UNSUPPORTED, "fn:deep-equal of arrays "
-                     "is not implemented yet");
+                     "function items that are not maps or arrays");
         return(-1);
     }
     if (item1.kind != item2.kind)
@@ -1810,6 +1834,9 @@ itemsDeepEqual(xp3FuncCall *call, xp3Item item1, xp3Item item2,
         case XP3_ITEM_MAP:
             return(mapsDeepEqual(call, item1.u.map, item2.u.map,
                                  collation));
+        case XP3_ITEM_ARRAY:
+            return(arraysDeepEqual(call, item1.u.array, item2.u.array,
+                                   collation));
         default:
             return(nodesDeepEqual(call, item1.u.node, item2.u.node,
                                   collation));
@@ -1853,10 +1880,10 @@ valuesDeepEqual(xp3FuncCall *call, const xp3Value *value1,
 /**
  * fn:deep-equal#2 and #3 (F&O 3.1, 14.2.3): whether two sequences have
  * the same length and deep-equal items at each position
- * (itemsDeepEqual()). Comparing a function item that isn't a map with
- * any item is the type error FOTY0015, also against a map, and also in
- * the value of a map, once that value is compared. Arrays are not
- * implemented yet.
+ * (itemsDeepEqual()). Comparing a function item that isn't a map or
+ * an array with any item is the type error FOTY0015, also against a
+ * map or an array, and also in the value of a map or a member of an
+ * array, once that value or member is compared.
  *
  * @param call   the call
  * @param args   the two sequences (item()*) and the collation
@@ -2426,11 +2453,13 @@ xp3FnMax(xp3FuncCall *call, xp3Value **args, int count) {
 }
 
 /*
- * fn:sort
+ * fn:sort and array:sort
  *
- * Each item gets its sort key first, in input order: the value of the
- * key function, converted to xs:anyAtomicType*, or the item atomized
- * for fn:sort#1 and #2, as F&O 3.1, 16.2.6 defines them with
+ * fn:sort orders the items of a sequence, array:sort the members of
+ * an array, with the same code (F&O 3.1, 16.2.6 and 17.3.17). Each
+ * item or member gets its sort key first, in input order: the value of
+ * the key function, converted to xs:anyAtomicType*, or the item or
+ * member atomized without one, as both functions define it with
  * fn:data#1. The keys are kept as sequences, and a merge sort orders
  * the positions of the items by them. qsort() would not do: it isn't
  * stable, and its behaviour is undefined for a comparison that isn't
@@ -2637,23 +2666,47 @@ mergeSort(const xp3SortKeys *sort, size_t *order, size_t *buf,
     return(0);
 }
 
-/*
- * The sort key of an item: the value of the key function, converted
- * to xs:anyAtomicType*, or, without one, the item atomized, so that a
- * function item raises FOTY0013 either way. Takes over the item's
- * reference. Returns the key, or NULL after recording an error.
- */
-static xp3Value *
-sortKey(xp3FuncCall *call, xp3FuncItem *func, xp3Item item) {
-    static const xp3FuncType atomics = {
-        XP3_AST_ATOMIC_TYPE, XP3_TYPE_ANY_ATOMIC, XP3_OCC_ZERO_OR_MORE
-    };
-    xp3Value *value = xp3ValueSingle(item);
+/* What a sort orders: the items of a sequence, or the members of an
+ * array */
+typedef struct {
+    const xp3Value *seq;        /* NULL for an array */
+    const xp3Array *array;
+    uint64_t length;
+} xp3SortInput;
 
-    if (value == NULL) {
+/* The value at a position of the input of a sort, with a reference: a
+ * sequence of the item, or the member. Returns NULL after recording an
+ * error. */
+static xp3Value *
+sortElement(xp3FuncCall *call, const xp3SortInput *input, size_t index) {
+    xp3Value *value;
+    xp3Item item;
+
+    if (input->seq == NULL)
+        return(xp3ValueRef(input->array->members[index]));
+    if (xp3ValueItemAt(input->seq, index, &item) <= 0) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
         return(NULL);
     }
+    value = xp3ValueSingle(item);
+    if (value == NULL)
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+    return(value);
+}
+
+/*
+ * The sort key of an item or member: the value of the key function,
+ * converted to xs:anyAtomicType*, or, without one, the value atomized,
+ * so that a function item raises FOTY0013 either way. Takes over the
+ * reference to value. Returns the key, or NULL after recording an
+ * error.
+ */
+static xp3Value *
+sortKey(xp3FuncCall *call, xp3FuncItem *func, xp3Value *value) {
+    static const xp3FuncType atomics = {
+        XP3_AST_ATOMIC_TYPE, XP3_TYPE_ANY_ATOMIC, XP3_OCC_ZERO_OR_MORE
+    };
+
     if (func == NULL)
         return(xp3FuncAtomize(call, value));
     value = xp3FuncCallItem(call, func, &value, 1);
@@ -2674,17 +2727,18 @@ freeSortKeys(xp3Value **keys, size_t count, size_t *order) {
 }
 
 /*
- * Make the sort keys of the items of input, in order, and sort the
- * positions by them into *order. The keys and the positions, with the
- * merge buffer after them, are allocated here and count against the
- * limit on sequences, as any sequence built does, also for a range,
- * which a built sequence of its length would exceed. Returns 0, or -1
- * after recording an error.
+ * Make the sort keys of the items or members of input, in order, and
+ * sort the positions by them into *order. The keys and the positions,
+ * with the merge buffer after them, are allocated here and count
+ * against the limit on sequences, as any sequence built does, also for
+ * a range, which a built sequence of its length would exceed. Returns
+ * 0, or -1 after recording an error.
  */
 static XP3_NOINLINE int
-sortPositions(xp3FuncCall *call, const xp3Value *input, xp3FuncItem *func,
-              xp3Collation collation, size_t max, size_t **order) {
-    uint64_t length = xp3ValueCount(input);
+sortPositions(xp3FuncCall *call, const xp3SortInput *input,
+              xp3FuncItem *func, xp3Collation collation, size_t max,
+              size_t **order) {
+    uint64_t length = input->length;
     xp3Value **keys;
     xp3SortKeys sort;
     size_t count;
@@ -2714,13 +2768,11 @@ sortPositions(xp3FuncCall *call, const xp3Value *input, xp3FuncItem *func,
         return(-1);
     }
     for (made = 0; made < count; made++) {
-        xp3Item item;
+        xp3Value *element = sortElement(call, input, made);
 
-        if (xp3ValueItemAt(input, made, &item) <= 0) {
-            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+        if (element == NULL)
             break;
-        }
-        keys[made] = sortKey(call, func, item);
+        keys[made] = sortKey(call, func, element);
         if (keys[made] == NULL)
             break;
     }
@@ -2744,6 +2796,7 @@ static xp3Value *
 sortValue(xp3FuncCall *call, xp3Value *seq, xp3FuncItem *func,
           xp3Collation collation) {
     xp3SeqBuilder builder;
+    xp3SortInput input;
     size_t *order;
     size_t length;
     size_t i;
@@ -2753,8 +2806,12 @@ sortValue(xp3FuncCall *call, xp3Value *seq, xp3FuncItem *func,
     if ((func == NULL) && (seq->shape == XP3_SEQ_RANGE))
         return(xp3ValueRef(seq));
 
+    input.seq = seq;
+    input.array = NULL;
+    input.length = xp3ValueCount(seq);
     xp3FuncBuilderInit(call, &builder);
-    if (sortPositions(call, seq, func, collation, builder.max, &order) < 0)
+    if (sortPositions(call, &input, func, collation, builder.max,
+                      &order) < 0)
         return(NULL);
     /* Within the limit, so a size_t */
     length = (size_t) xp3ValueCount(seq);
@@ -2819,6 +2876,73 @@ xp3FnSort(xp3FuncCall *call, xp3Value **args, int count) {
             return(NULL);
     }
     result = sortValue(call, args[0], func, collation);
+    xp3FuncItemUnref(func);
+    return(result);
+}
+
+/* The members of an array in the order array:sort gives them, as
+ * sortValue() orders items */
+static xp3Value *
+sortArray(xp3FuncCall *call, const xp3Array *array, xp3FuncItem *func,
+          xp3Collation collation) {
+    xp3ArrayBuilder builder;
+    xp3SortInput input;
+    size_t *order = NULL;
+    size_t i;
+
+    input.seq = NULL;
+    input.array = array;
+    input.length = array->size;
+    xp3FuncArrayBuilderInit(call, &builder);
+    if ((array->size > 0) &&
+        (sortPositions(call, &input, func, collation, builder.max,
+                       &order) < 0))
+        return(NULL);
+    for (i = 0; i < array->size; i++) {
+        if (xp3FuncArrayAddMember(call, &builder, array, order[i]) < 0) {
+            xmlFree(order);
+            xp3ArrayBuilderClear(&builder);
+            return(NULL);
+        }
+    }
+    xmlFree(order);
+    return(xp3FuncArrayFinish(call, &builder));
+}
+
+/**
+ * array:sort#1, #2 and #3 (F&O 3.1, 17.3.17): the members in the order
+ * of their sort keys, as fn:sort orders items, with the same code: the
+ * keys are the values of $key on each member, or the members atomized,
+ * and members with equal keys keep their order. An unknown collation
+ * raises FOCH0002, and a key function of an arity other than 1
+ * XPTY0004, before anything else.
+ *
+ * @param call   the call
+ * @param args   $array (array(*)), $collation (xs:string?) and $key
+ *               (function(item()*) as xs:anyAtomicType*)
+ * @param count  1, 2 or 3
+ * @returns the array, or NULL on error
+ */
+xp3Value *
+xp3FnArraySort(xp3FuncCall *call, xp3Value **args, int count) {
+    const xp3Value *uri = NULL;
+    xp3FuncItem *func = NULL;
+    xp3Collation collation;
+    xp3Value *result;
+
+    if ((count > 1) && (xp3ValueCount(args[1]) > 0))
+        uri = args[1];
+    if (xp3FuncCollation(call, uri, &collation) < 0)
+        return(NULL);
+    if (count > 2) {
+        func = xp3FuncFunctionArg(call, args[2], 3, 1,
+                                  "function(item()*) as "
+                                  "xs:anyAtomicType*");
+        if (func == NULL)
+            return(NULL);
+    }
+    /* Converted to array(*): one array */
+    result = sortArray(call, args[0]->u.single.u.array, func, collation);
     xp3FuncItemUnref(func);
     return(result);
 }

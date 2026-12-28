@@ -23,6 +23,7 @@
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
+#include "private/xp3array.h"
 #include "private/xp3double.h"
 #include "private/xp3funcitem.h"
 #include "private/xp3map.h"
@@ -448,6 +449,8 @@ xp3ItemRef(xp3Item item) {
         xp3FuncItemRef(item.u.function);
     else if (item.kind == XP3_ITEM_MAP)
         xp3MapRef(item.u.map);
+    else if (item.kind == XP3_ITEM_ARRAY)
+        xp3ArrayRef(item.u.array);
     return(item);
 }
 
@@ -464,13 +467,15 @@ xp3ItemUnref(xp3Item item) {
         xp3FuncItemUnref(item.u.function);
     else if (item.kind == XP3_ITEM_MAP)
         xp3MapUnref(item.u.map);
+    else if (item.kind == XP3_ITEM_ARRAY)
+        xp3ArrayUnref(item.u.array);
 }
 
 /**
  * Release a reference to an item while another item is freed: a
- * function item or a map whose last reference goes is added to
- * *pending instead of being freed (xp3FuncItemDrop(), xp3MapDrop()),
- * so that freeing a chain of them doesn't recurse.
+ * function item, map or array whose last reference goes is added to
+ * *pending instead of being freed (xp3FuncItemDrop(), xp3MapDrop(),
+ * xp3ArrayDrop()), so that freeing a chain of them doesn't recurse.
  *
  * @param item     the item
  * @param pending  the items to free
@@ -481,29 +486,38 @@ xp3ItemDrop(xp3Item item, xp3Pending *pending) {
         xp3FuncItemDrop(item.u.function, pending);
     else if (item.kind == XP3_ITEM_MAP)
         xp3MapDrop(item.u.map, pending);
+    else if (item.kind == XP3_ITEM_ARRAY)
+        xp3ArrayDrop(item.u.array, pending);
     else
         xp3ItemUnref(item);
 }
 
 /**
- * Free the function items and maps of a pending list, and with them,
- * in the same loop, every item whose last reference they held.
+ * Free the function items, maps and arrays of a pending list, and
+ * with them, in the same loop, every item whose last reference they
+ * held.
  *
  * @param pending  the items to free, empty afterwards
  */
 void
 xp3PendingFree(xp3Pending *pending) {
-    while ((pending->funcs != NULL) || (pending->maps != NULL)) {
+    while ((pending->funcs != NULL) || (pending->maps != NULL) ||
+           (pending->arrays != NULL)) {
         if (pending->funcs != NULL) {
             xp3FuncItem *func = pending->funcs;
 
             pending->funcs = func->next;
             xp3FuncItemFree(func, pending);
-        } else {
+        } else if (pending->maps != NULL) {
             xp3Map *map = pending->maps;
 
             pending->maps = map->next;
             xp3MapFree(map, pending);
+        } else {
+            xp3Array *array = pending->arrays;
+
+            pending->arrays = array->next;
+            xp3ArrayFree(array, pending);
         }
     }
 }
@@ -1271,6 +1285,37 @@ xp3ValueDetachWork(const xp3Value *value, size_t *bytes) {
         default:
             return(0);
     }
+}
+
+/**
+ * Measure the payload bytes of a value, as a fold limits them: those
+ * of its atomic values (xp3AtomicSize()), and the bytes a map or an
+ * array counted when it was built. Ranges measure 0, because they are
+ * never expanded.
+ *
+ * @param value  the value
+ * @param max    the size that matters
+ * @returns the size, counted up to just past max
+ */
+size_t
+xp3ValueBytes(const xp3Value *value, size_t max) {
+    size_t bytes = 0;
+    xp3Iter iter;
+    xp3Item item;
+
+    if (value->shape == XP3_SEQ_RANGE)
+        return(0);
+    xp3IterInit(&iter, value);
+    while ((bytes <= max) && (xp3IterNext(&iter, &item) > 0)) {
+        if (item.kind == XP3_ITEM_ATOMIC)
+            bytes += xp3AtomicSize(item.u.atomic, max - bytes);
+        else if (item.kind == XP3_ITEM_MAP)
+            bytes += item.u.map->bytes;
+        else if (item.kind == XP3_ITEM_ARRAY)
+            bytes += item.u.array->bytes;
+        xp3ItemUnref(item);
+    }
+    return(bytes);
 }
 
 /**

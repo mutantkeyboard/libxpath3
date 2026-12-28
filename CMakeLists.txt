@@ -43,6 +43,7 @@ configure_file(
 )
 
 set(XP3_SOURCES
+    xp3array.c
     xp3ast.c
     xp3atomic.c
     xp3chars.c
@@ -52,6 +53,7 @@ set(XP3_SOURCES
     xp3double.c
     xp3error.c
     xp3eval.c
+    xp3fnarray.c
     xp3fndatetime.c
     xp3fndoc.c
     xp3fnformat.c
@@ -157,7 +159,8 @@ if(BUILD_TESTING)
     # Tests of internal functions compile the library sources directly,
     # because the shared library only exports the public API.
     foreach(name error context lexer ast parser decimal value func static nodes eval
-            unicode regex datetime fndatetime qname fnmisc fndoc fnformat map)
+            unicode regex datetime fndatetime qname fnmisc fndoc fnformat map
+            array)
         add_executable(test${name} test/test${name}.c test/testalloc.c
             test/testtap.c ${XP3_SOURCES})
         target_compile_definitions(test${name} PRIVATE XP3_STATIC)
@@ -296,6 +299,7 @@ if(XP3_BUILD_TOOLS)
         add_executable(runtool tools/test/runtool.c)
         set(XP3_TOOL_CASES
             allow-doc
+            arrays
             atomic
             atomic-types
             default-namespace

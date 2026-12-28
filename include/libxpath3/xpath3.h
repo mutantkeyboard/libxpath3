@@ -71,7 +71,8 @@ typedef enum {
     /** a map, read with xp3SequenceMapSize(), xp3SequenceMapKeys()
      * and xp3SequenceMapGet(), and made with xp3NewMapSequence() */
     XP3_ITEM_MAP,
-    /** an array */
+    /** an array, read with xp3SequenceArraySize() and
+     * xp3SequenceArrayMember(), and made with xp3NewArraySequence() */
     XP3_ITEM_ARRAY
 } xp3ItemKind;
 
@@ -559,6 +560,22 @@ XP3PUBFUN xp3Sequence *
 XP3PUBFUN xp3Sequence *
 		    xp3NewMapSequence		(xp3Sequence **keys,
 						 xp3Sequence **values,
+						 size_t count,
+						 xp3Error **error);
+
+/*
+ * Arrays
+ */
+XP3PUBFUN int
+		    xp3SequenceArraySize	(const xp3Sequence *seq,
+						 size_t index,
+						 size_t *size);
+XP3PUBFUN xp3Sequence *
+		    xp3SequenceArrayMember	(const xp3Sequence *seq,
+						 size_t index,
+						 size_t position);
+XP3PUBFUN xp3Sequence *
+		    xp3NewArraySequence		(xp3Sequence **members,
 						 size_t count,
 						 xp3Error **error);
 

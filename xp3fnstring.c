@@ -415,7 +415,8 @@ ucaRejection(const xmlChar *rest) {
 
 /*
  * The collation an absolute collation URI names. Returns 1 and sets
- * *collation if it is supported, 0 and sets *rejection to why not, or
+ * *collation if it is supported, 0 if not, with *rejection set to the
+ * reason if there is one more specific than not knowing the URI, or
  * -1 after recording LIMIT.
  */
 static int
@@ -423,7 +424,7 @@ namedCollation(xp3FuncCall *call, const xmlChar *name,
                xp3Collation *collation, const char **rejection) {
     static const size_t ucaLen = sizeof(XP3_COLLATION_URI_UCA) - 1;
 
-    *rejection = "it is not supported";
+    *rejection = NULL;
     if (xmlStrEqual(name, BAD_CAST XP3_COLLATION_URI_CODEPOINT)) {
         *collation = XP3_COLLATION_CODEPOINT;
         return(1);
@@ -447,22 +448,21 @@ namedCollation(xp3FuncCall *call, const xmlChar *name,
 
 /*
  * A relative collation URI resolved against the static base URI, as
- * fn:resolve-uri#1 resolves it. Sets *resolved to it, to be freed, or
- * to NULL if the URI is absolute, isn't a URI reference, or there is
- * no static base URI to resolve it against. Returns 0, or -1 after
+ * fn:resolve-uri#1 resolves it. Sets *relative to whether the URI is a
+ * relative reference, and *resolved to it resolved, to be freed, or to
+ * NULL if the URI is absolute, isn't a URI reference, or there is no
+ * static base URI to resolve it against. Returns 0, or -1 after
  * recording NO_MEMORY.
  */
 static int
 resolveCollationUri(xp3FuncCall *call, const xmlChar *name,
-                    xmlChar **resolved) {
+                    xmlChar **resolved, int *relative) {
     const xmlChar *base = xp3FuncBaseUri(call);
     xmlURIPtr parsed;
-    int relative;
     int ret;
 
     *resolved = NULL;
-    if (base == NULL)
-        return(0);
+    *relative = 0;
     ret = xp3UriParse(name, &parsed);
     if (ret < 0) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
@@ -470,9 +470,9 @@ resolveCollationUri(xp3FuncCall *call, const xmlChar *name,
     }
     if (ret > 0)
         return(0);
-    relative = (parsed->scheme == NULL);
+    *relative = (parsed->scheme == NULL);
     xmlFreeURI(parsed);
-    if (!relative)
+    if ((!*relative) || (base == NULL))
         return(0);
     ret = xp3UriBuild(name, base, resolved);
     if (ret < 0) {
@@ -480,6 +480,19 @@ resolveCollationUri(xp3FuncCall *call, const xmlChar *name,
         return(-1);
     }
     return(0);
+}
+
+/* Record FOCH0002 for a collation URI, with the reason if there is
+ * one more specific than not knowing the URI */
+static void
+collationError(xp3FuncCall *call, const xmlChar *uri,
+               const char *rejection) {
+    if (rejection == NULL)
+        xp3FuncError(call, XP3_ERR_FOCH0002, "the collation \"%.100s\" is "
+                     "not supported", (const char *) uri);
+    else
+        xp3FuncError(call, XP3_ERR_FOCH0002, "the collation \"%.100s\" is "
+                     "not supported: %s", (const char *) uri, rejection);
 }
 
 /**
@@ -501,28 +514,31 @@ xp3FuncCollation(xp3FuncCall *call, const xp3Value *uri,
     const char *rejection;
     const xmlChar *name;
     xmlChar *resolved;
+    int relative;
     int ret;
 
     *collation = XP3_COLLATION_CODEPOINT;
     name = (uri != NULL) ? xp3FuncString(uri) : BAD_CAST XP3_DEFAULT_COLLATION;
     ret = namedCollation(call, name, collation, &rejection);
-    if (ret < 0)
-        return(-1);
-    if (ret > 0)
-        return(0);
+    if (ret != 0)
+        return((ret > 0) ? 0 : -1);
 
-    if (resolveCollationUri(call, name, &resolved) < 0)
+    if (resolveCollationUri(call, name, &resolved, &relative) < 0)
         return(-1);
     if (resolved != NULL) {
         ret = namedCollation(call, resolved, collation, &rejection);
+        if (ret == 0)
+            collationError(call, resolved, rejection);
         xmlFree(resolved);
-        if (ret < 0)
-            return(-1);
-        if (ret > 0)
-            return(0);
+        return((ret > 0) ? 0 : -1);
     }
-    xp3FuncError(call, XP3_ERR_FOCH0002, "the collation \"%.100s\" is not "
-                 "supported: %s", (const char *) name, rejection);
+    if (relative) {
+        xp3FuncError(call, XP3_ERR_FOCH0002, "the collation \"%.100s\" is a "
+                     "relative URI, and there is no static base URI to "
+                     "resolve it against", (const char *) name);
+        return(-1);
+    }
+    collationError(call, name, rejection);
     return(-1);
 }
 
