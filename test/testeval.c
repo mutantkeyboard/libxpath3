@@ -84,6 +84,23 @@ describeFunction(const xp3FuncItem *func, char *out, size_t size) {
 static void
 describe(const xp3Sequence *seq, char *out, size_t size);
 
+/* Append text at out + used, cut where the buffer of size bytes is
+ * full and always terminated, as snprintf() would; returns used plus
+ * the length of text, so that the caller can tell it was cut */
+static size_t
+appendRaw(char *out, size_t size, size_t used, const char *text) {
+    size_t len = strlen(text);
+
+    if (used < size) {
+        size_t room = size - used - 1;
+        size_t copied = (len < room) ? len : room;
+
+        memcpy(out + used, text, copied);
+        out[used + copied] = 0;
+    }
+    return(used + len);
+}
+
 /* An array: "[member, ...]", with a member that is not one item in
  * parentheses, so [1, (2, 3), [], ()] is "[integer:1, (integer:2
  * integer:3), [], ()]" */
@@ -92,21 +109,22 @@ describeArray(const xp3Array *array, char *out, size_t size) {
     size_t used = 0;
     size_t i;
 
-    used = appendText(out, size, used, "[");
+    used = appendRaw(out, size, used, "[");
     for (i = 0; i < array->size; i++) {
         const xp3Value *member = array->members[i];
         int paren = (xp3ValueCount(member) != 1);
         char text[512];
 
         describe(member, text, sizeof(text));
-        if (used < size)
-            snprintf(out + used, size - used, "%s%s%s%s",
-                     (i > 0) ? ", " : "", paren ? "(" : "", text,
-                     paren ? ")" : "");
-        used += strlen(text) + ((i > 0) ? 2 : 0) + (paren ? 2 : 0);
+        if (i > 0)
+            used = appendRaw(out, size, used, ", ");
+        if (paren)
+            used = appendRaw(out, size, used, "(");
+        used = appendRaw(out, size, used, text);
+        if (paren)
+            used = appendRaw(out, size, used, ")");
     }
-    if (used < size)
-        snprintf(out + used, size - used, "]");
+    appendRaw(out, size, used, "]");
 }
 
 static void
