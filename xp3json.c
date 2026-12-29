@@ -60,8 +60,11 @@
 /* Room for a number on the stack; longer ones are copied to the heap */
 #define XP3_JSON_NUMBER_BUF 64
 
-/* Room for the six characters of an escape such as \uD800 and a NUL */
-#define XP3_JSON_ESCAPE_BUF 8
+/* Room for an escape and a NUL. Only BMP code points are escaped, six
+ * characters such as \uD800, but the room is for "\u" and the eight
+ * hexadecimal digits of any unsigned int, so that compilers checking
+ * snprintf() see that it fits */
+#define XP3_JSON_ESCAPE_BUF 12
 
 /* The type the result of the fallback function is converted to */
 static const xp3FuncType xp3JsonStringType = {
