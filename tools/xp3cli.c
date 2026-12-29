@@ -112,7 +112,8 @@ static const char *const helpLines[] = {
     "      --level 2.0|3.0|3.1     language level (default 3.1)",
     "  -t, --text                  print the string value of every item",
     "      --types                 print each item with its type or kind",
-    "      --allow-doc             let doc() read local files",
+    "      --allow-doc             let doc() and json-doc() read local",
+    "                              files",
     "      --max-steps N           stop an evaluation after N steps",
     "  -h, --help                  print this help and exit",
     "  -V, --version               print the version and exit",
@@ -976,6 +977,36 @@ traceValue(const xp3Sequence *value, const xmlChar *label,
 }
 
 /*
+ * The local file a file: URI of --allow-doc names: parses the URI into
+ * *parsed, which the caller frees with xmlFreeURI(), and returns its
+ * path, or NULL if the URI doesn't name a local file.
+ */
+static const char *
+localPath(const xmlChar *uri, xmlURIPtr *parsed) {
+    xmlURIPtr ret = xmlParseURI((const char *) uri);
+    const char *path;
+
+    *parsed = ret;
+    if (ret == NULL)
+        return(NULL);
+    if ((ret->scheme == NULL) ||
+        (xmlStrcasecmp(BAD_CAST ret->scheme, BAD_CAST "file") != 0) ||
+        ((ret->server != NULL) && (ret->server[0] != 0) &&
+         (strcmp(ret->server, "localhost") != 0)) ||
+        (ret->path == NULL) || (ret->query != NULL) ||
+        (ret->fragment != NULL))
+        return(NULL);
+
+    path = ret->path;
+#ifdef _WIN32
+    /* file:///C:/dir/name.xml has the path /C:/dir/name.xml */
+    if ((path[0] == '/') && (path[1] != 0) && (path[2] == ':'))
+        path++;
+#endif
+    return(path);
+}
+
+/*
  * The document resolver of --allow-doc: a file: URI names a local file,
  * read with the options of the files on the command line. Each document
  * read is kept in the list until the evaluation's result is freed.
@@ -983,26 +1014,12 @@ traceValue(const xp3Sequence *value, const xmlChar *label,
 static xmlDocPtr
 readLocalDocument(const xmlChar *uri, void *userData) {
     DocList *list = userData;
-    xmlURIPtr parsed = xmlParseURI((const char *) uri);
-    const char *path;
+    xmlURIPtr parsed;
+    const char *path = localPath(uri, &parsed);
     xmlDocPtr doc = NULL;
 
-    if (parsed == NULL)
-        return(NULL);
-    if ((parsed->scheme == NULL) ||
-        (xmlStrcasecmp(BAD_CAST parsed->scheme, BAD_CAST "file") != 0) ||
-        ((parsed->server != NULL) && (parsed->server[0] != 0) &&
-         (strcmp(parsed->server, "localhost") != 0)) ||
-        (parsed->path == NULL) || (parsed->query != NULL) ||
-        (parsed->fragment != NULL))
+    if (path == NULL)
         goto done;
-
-    path = parsed->path;
-#ifdef _WIN32
-    /* file:///C:/dir/name.xml has the path /C:/dir/name.xml */
-    if ((path[0] == '/') && (path[1] != 0) && (path[2] == ':'))
-        path++;
-#endif
 
     if (list->count == list->size) {
         size_t size = 2 * list->size + 4;
@@ -1020,6 +1037,66 @@ readLocalDocument(const xmlChar *uri, void *userData) {
 done:
     xmlFreeURI(parsed);
     return(doc);
+}
+
+/* The largest text resource --allow-doc reads, in bytes: 2 GB, the
+ * library's limit on a string. A longer file, or a device or a pipe
+ * that never ends, is refused once this much has been read. */
+#define MAX_TEXT_SIZE ((size_t) 2147483647)
+
+/*
+ * The text resolver of --allow-doc, for fn:json-doc: a file: URI names
+ * a local file, whose bytes are handed over in a buffer of xmlMalloc(),
+ * as the library takes them. A file longer than MAX_TEXT_SIZE is
+ * refused.
+ */
+static int
+readLocalText(const xmlChar *uri, void *userData, unsigned char **data,
+              size_t *size) {
+    xmlURIPtr parsed;
+    const char *path = localPath(uri, &parsed);
+    FILE *file = NULL;
+    unsigned char *text = NULL;
+    size_t cap = 4096;
+    size_t length = 0;
+    int ret = -1;
+
+    (void) userData;
+    if (path == NULL)
+        goto done;
+    file = fopen(path, "rb");
+    if (file == NULL)
+        goto done;
+    text = xmlMalloc(cap);
+    while (text != NULL) {
+        unsigned char *bigger = NULL;
+
+        length += fread(text + length, 1, cap - length, file);
+        if (length < cap)
+            break;
+        /* cap doubles from 4096 to exactly MAX_TEXT_SIZE + 1, so a
+         * full buffer of that size means the file is too long */
+        if (cap <= MAX_TEXT_SIZE) {
+            cap *= 2;
+            bigger = xmlRealloc(text, cap);
+        }
+        if (bigger == NULL)
+            xmlFree(text);
+        text = bigger;
+    }
+    if ((text == NULL) || ferror(file)) {
+        xmlFree(text);
+        goto done;
+    }
+    *data = text;
+    *size = length;
+    ret = 0;
+
+done:
+    if (file != NULL)
+        fclose(file);
+    xmlFreeURI(parsed);
+    return(ret);
 }
 
 static void
@@ -1246,6 +1323,7 @@ main(int argc, char **argv) {
         }
         xmlFree(base);
         xp3SetDocumentResolver(opt.dctx, readLocalDocument, &docs);
+        xp3SetTextResolver(opt.dctx, readLocalText, NULL);
     }
     xp3SetTraceFunc(opt.dctx, traceValue, NULL);
 

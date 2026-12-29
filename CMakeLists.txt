@@ -58,6 +58,7 @@ set(XP3_SOURCES
     xp3fndoc.c
     xp3fnformat.c
     xp3fnhof.c
+    xp3fnjson.c
     xp3fnmap.c
     xp3fnnode.c
     xp3fnnumeric.c
@@ -67,6 +68,7 @@ set(XP3_SOURCES
     xp3fnstring.c
     xp3func.c
     xp3funcitem.c
+    xp3json.c
     xp3lexer.c
     xp3map.c
     xp3nodes.c
@@ -160,7 +162,7 @@ if(BUILD_TESTING)
     # because the shared library only exports the public API.
     foreach(name error context lexer ast parser decimal value func static nodes eval
             unicode regex datetime fndatetime qname fnmisc fndoc fnformat map
-            array)
+            array json)
         add_executable(test${name} test/test${name}.c test/testalloc.c
             test/testtap.c ${XP3_SOURCES})
         target_compile_definitions(test${name} PRIVATE XP3_STATIC)
@@ -211,6 +213,19 @@ if(BUILD_TESTING)
     file(GLOB XP3_FUZZ_REGEX_SEED ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/seed-regex/*)
     add_test(NAME fuzz-regex-replay COMMAND xp3regex-replay ${XP3_FUZZ_REGEX_SEED})
 
+    # The same for the JSON fuzzer
+    add_executable(xp3json-replay fuzz/xp3json.c test/testalloc.c
+        ${XP3_SOURCES})
+    target_compile_definitions(xp3json-replay PRIVATE XP3_STATIC
+        XP3_FUZZ_DRIVER)
+    target_include_directories(xp3json-replay PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_BINARY_DIR}/include
+    )
+    target_link_libraries(xp3json-replay PRIVATE LibXml2::LibXml2 ${XP3_LIBM_LIBS})
+    file(GLOB XP3_FUZZ_JSON_SEED ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/seed-json/*)
+    add_test(NAME fuzz-json-replay COMMAND xp3json-replay ${XP3_FUZZ_JSON_SEED})
+
     # QT3 runner, and the QT3 tests if XP3_QT3_DIR points to a checkout
     add_executable(qt3run qt3/qt3run.c ${XP3_SOURCES})
     target_compile_definitions(qt3run PRIVATE XP3_STATIC)
@@ -242,6 +257,7 @@ if(XP3_BUILD_EXAMPLES)
         05-dates-times
         06-extension-functions
         07-untrusted-expressions
+        08-maps-arrays-json
     )
     foreach(name ${XP3_EXAMPLES})
         add_executable(example-${name} examples/${name}.c examples/common.c)
@@ -327,6 +343,8 @@ if(XP3_BUILD_TOOLS)
             error-unknown-option
             false-result
             help
+            json-doc
+            json-doc-refused
             level-20
             maps
             mixed-sequence

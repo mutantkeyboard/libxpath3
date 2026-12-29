@@ -107,6 +107,11 @@ fuzz_eval_seed = files(
     'seed-eval/higher_order_sort',
     'seed-eval/inject',
     'seed-eval/inject_late',
+    'seed-eval/json',
+    'seed-eval/json_errors',
+    'seed-eval/json_inject',
+    'seed-eval/json_level30',
+    'seed-eval/json_options',
     'seed-eval/level20',
     'seed-eval/maps',
     'seed-eval/maps_errors',
@@ -183,6 +188,48 @@ fuzz_regex_replay = executable(
 )
 test('fuzz-regex-replay', fuzz_regex_replay, args: fuzz_regex_seed)
 
+# The JSON fuzzer parses with fn:parse-json and fn:json-doc and checks
+# that liberal and duplicates keep their invariants
+fuzz_json_seed = files(
+    'seed-json/deep',
+    'seed-json/deep_objects',
+    'seed-json/doc_backslash_liberal',
+    'seed-json/doc_backslash_nonxml',
+    'seed-json/doc_control',
+    'seed-json/doc_malformed',
+    'seed-json/doc_utf16be',
+    'seed-json/doc_utf16le',
+    'seed-json/doc_utf32be_bom',
+    'seed-json/doc_utf32le',
+    'seed-json/doc_utf8_bom',
+    'seed-json/duplicates_last',
+    'seed-json/duplicates_reject',
+    'seed-json/duplicates_twice',
+    'seed-json/escape',
+    'seed-json/fallback',
+    'seed-json/fallback_escape',
+    'seed-json/inject',
+    'seed-json/inject_doc',
+    'seed-json/inject_fallback',
+    'seed-json/liberal',
+    'seed-json/numbers',
+    'seed-json/strings',
+    'seed-json/syntax',
+    'seed-json/values',
+)
+
+fuzz_json_replay = executable(
+    'xp3json',
+    'xp3json.c',
+    '../test/testalloc.c',
+    xpath3_src,
+    xp3version_h,
+    include_directories: inc,
+    dependencies: [libxml2_dep, m_dep],
+    c_args: ['-DXP3_STATIC', '-DXP3_FUZZ_DRIVER'],
+)
+test('fuzz-json-replay', fuzz_json_replay, args: fuzz_json_seed)
+
 if get_option('fuzzer')
     executable(
         'xp3eval-fuzz',
@@ -198,6 +245,17 @@ if get_option('fuzzer')
     executable(
         'xp3regex-fuzz',
         'xp3regex.c',
+        '../test/testalloc.c',
+        xpath3_src,
+        xp3version_h,
+        include_directories: inc,
+        dependencies: [libxml2_dep, m_dep],
+        c_args: ['-DXP3_STATIC', '-fsanitize=fuzzer'],
+        link_args: ['-fsanitize=fuzzer'],
+    )
+    executable(
+        'xp3json-fuzz',
+        'xp3json.c',
         '../test/testalloc.c',
         xpath3_src,
         xp3version_h,

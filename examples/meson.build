@@ -11,6 +11,7 @@ examples = [
     '05-dates-times',
     '06-extension-functions',
     '07-untrusted-expressions',
+    '08-maps-arrays-json',
 ]
 
 runexample = executable(

@@ -32,7 +32,11 @@
  * reference to the expression going with one of them, on whichever
  * thread comes last. A tenth builds maps and arrays from constants
  * of the expression, nodes and $v, and merges, changes, sorts, looks
- * up, atomizes and compares them. The test checks every result; under
+ * up, atomizes and compares them. An eleventh parses JSON with
+ * fn:parse-json, a fallback function among the options, and reads it
+ * with fn:json-doc, from a text resolver that each thread sets on its
+ * own dynamic context, which serves a shared buffer and counts its
+ * calls in the thread's state. The test checks every result; under
  * ThreadSanitizer (the clang:tsan CI job) it also checks that no two
  * threads write the same memory.
  *
@@ -194,6 +198,24 @@ static const char xp3ThreadMapExpected[] =
     "7 v 50 shared two three e c x1 true two three shared 4 2 80 30 true "
     "e";
 
+/* JSON from a string and from the text resolver, which is asked once
+ * per evaluation for the two calls with the same URI */
+static const char xp3ThreadJsonExpr[] =
+    "let $j := json-doc('data.json') "
+    "return ($j?a?2, map:size($j), deep-equal($j, json-doc('data.json')), "
+    "parse-json('{\"k\": [1, true, null, \"' || $v || '\"]}')?k?4, "
+    "parse-json('[\"\\u0001\"]', "
+    "map { 'fallback': function($s) { $v || $s } })?1, "
+    "parse-json('{\"x\": 1, \"x\": 2}', "
+    "map { 'duplicates': 'use-last' })?x)";
+
+static const char xp3ThreadJsonExpected[] =
+    "2.5 2 true shared shared\\u0001 2";
+
+/* The resource of the text resolver */
+static const char xp3ThreadJsonText[] =
+    "{\"a\": [1, 2.5], \"b\": \"\\u00e9\"}";
+
 /* Function items that outlive their expression: a closure, a focus
  * captured, a partial application over $v and a constructor */
 static const char xp3ThreadKeepExpr[] =
@@ -221,6 +243,7 @@ static xp3Expr *threadFormatExpr;
 static xp3Expr *threadFuncExpr;
 static xp3Expr *threadMapExpr;
 static xp3Expr *threadKeepExpr;
+static xp3Expr *threadJsonExpr;
 static char expected[4096];
 
 /* What one thread evaluates with and finds */
@@ -228,6 +251,7 @@ typedef struct {
     char label[16];             /* the user data of its dynamic context */
     int mismatches;
     int resolverCalls;          /* of the resolver of its context */
+    int textCalls;              /* of its text resolver */
     xp3Sequence *kept[XP3_KEPT]; /* results of threadKeepExpr */
 } xp3ThreadState;
 
@@ -243,6 +267,25 @@ threadResolve(const xmlChar *uri, void *userData) {
     if (xmlStrEqual(uri, BAD_CAST "http://example.com/base/threads.xml"))
         return(threadDoc);
     return(NULL);
+}
+
+/* The text resolver of a thread: the shared buffer, by its URI
+ * relative to the static base URI, copied for the library to free */
+static int
+threadResolveText(const xmlChar *uri, void *userData, unsigned char **data,
+                  size_t *size) {
+    xp3ThreadState *state = userData;
+    size_t len = sizeof(xp3ThreadJsonText) - 1;
+
+    state->textCalls++;
+    if (!xmlStrEqual(uri, BAD_CAST "http://example.com/base/data.json"))
+        return(-1);
+    *data = xmlMalloc(len);
+    if (*data == NULL)
+        return(-1);
+    memcpy(*data, xp3ThreadJsonText, len);
+    *size = len;
+    return(0);
 }
 
 /* "registration:evaluation:argument", from the two user data */
@@ -328,7 +371,8 @@ evaluateMany(void *arg) {
 
     if ((ctx == NULL) ||
         (xp3SetDynamicContextUserData(ctx, state->label) < 0) ||
-        (xp3SetDocumentResolver(ctx, threadResolve, state) < 0)) {
+        (xp3SetDocumentResolver(ctx, threadResolve, state) < 0) ||
+        (xp3SetTextResolver(ctx, threadResolveText, state) < 0)) {
         state->mismatches++;
         xp3FreeDynamicContext(ctx);
         return(NULL);
@@ -407,6 +451,12 @@ evaluateMany(void *arg) {
             state->mismatches++;
         xp3FreeSequence(result);
 
+        result = xp3Evaluate(threadJsonExpr, ctx, NULL);
+        describe(result, actual, sizeof(actual));
+        if ((result == NULL) || (strcmp(actual, xp3ThreadJsonExpected) != 0))
+            state->mismatches++;
+        xp3FreeSequence(result);
+
         if (i < XP3_KEPT) {
             state->kept[i] = xp3Evaluate(threadKeepExpr, ctx, NULL);
             if (xp3SequenceLength(state->kept[i]) != 4)
@@ -414,6 +464,8 @@ evaluateMany(void *arg) {
         }
     }
     if (state->resolverCalls != XP3_THREAD_DOC_URIS * XP3_EVALUATIONS)
+        state->mismatches++;
+    if (state->textCalls != XP3_EVALUATIONS)
         state->mismatches++;
     xp3FreeDynamicContext(ctx);
     return(NULL);
@@ -513,13 +565,14 @@ testSetUp(void) {
     threadFuncExpr = xp3Compile(sctx, BAD_CAST xp3ThreadFuncExpr, NULL);
     threadMapExpr = xp3Compile(sctx, BAD_CAST xp3ThreadMapExpr, NULL);
     threadKeepExpr = xp3Compile(sctx, BAD_CAST xp3ThreadKeepExpr, NULL);
+    threadJsonExpr = xp3Compile(sctx, BAD_CAST xp3ThreadJsonExpr, NULL);
     xp3FreeStaticContext(sctx);
     xp3TestCheck((threadExpr != NULL) && (threadExtExpr != NULL) &&
                  (threadRegexExpr != NULL) && (threadClockExpr != NULL) &&
                  (threadQNameExpr != NULL) && (threadIdExpr != NULL) &&
                  (threadDocExpr != NULL) && (threadFormatExpr != NULL) &&
                  (threadFuncExpr != NULL) && (threadMapExpr != NULL) &&
-                 (threadKeepExpr != NULL),
+                 (threadKeepExpr != NULL) && (threadJsonExpr != NULL),
                  "expression compiled");
 }
 
@@ -616,6 +669,7 @@ main(void) {
     xp3FreeExpr(threadFuncExpr);
     xp3FreeExpr(threadMapExpr);
     xp3FreeExpr(threadKeepExpr);
+    xp3FreeExpr(threadJsonExpr);
     xmlFreeDoc(threadDoc);
     xmlFreeDoc(threadOtherDoc);
     return(xp3TestDone());

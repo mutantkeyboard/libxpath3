@@ -1,0 +1,7 @@
+# json-doc() reads local files with --allow-doc, relative to the
+# current directory
+args: --allow-doc
+expr: json-doc("books.json")?books?*?title
+stdout:
+Dune
+Solaris

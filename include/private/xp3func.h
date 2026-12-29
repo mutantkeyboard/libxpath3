@@ -342,6 +342,35 @@ int
 xp3FuncDocCache(xp3FuncCall *call, xp3DocCache **cache);
 
 /*
+ * The text resources of an evaluation, in xp3fndoc.c: each absolute URI
+ * fn:json-doc asked the text resolver of the dynamic context for, with
+ * its text decoded or the reason there is none, so that the resolver is
+ * called once per URI and the same URI gives the same text (F&O 3.1,
+ * 1.7.4). The evaluation creates the table when a call first needs it,
+ * if there is a text resolver, and frees it at its end, with the texts.
+ */
+typedef struct _xp3TextCache xp3TextCache;
+
+/* The most URIs one evaluation may ask the text resolver for, past
+ * which fn:json-doc raises XPDY0130, and the steps a call of it costs
+ * besides the bytes of its URI and of its answer: as for documents */
+#define XP3_MAX_TEXT_URIS XP3_MAX_DOC_URIS
+#define XP3_TEXT_RESOLVER_STEPS XP3_DOC_RESOLVER_STEPS
+
+xp3TextCache *
+xp3TextCacheNew(xp3TextResolver resolver, void *userData);
+
+void
+xp3TextCacheFree(xp3TextCache *cache);
+
+int
+xp3FuncTextCache(xp3FuncCall *call, xp3TextCache **cache);
+
+int
+xp3FuncTextResource(xp3FuncCall *call, const xmlChar *arg,
+                    const xmlChar **text, size_t *len);
+
+/*
  * A string being built as the result of a function, in one buffer
  * that doubles as it grows, in xp3fnstring.c. Appending counts the
  * bytes as made and checks them against the byte limit of a fold.
@@ -703,6 +732,13 @@ xp3FnDocAvailable(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnCollection(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnjson.c */
+xp3Value *
+xp3FnParseJson(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnJsonDoc(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnregex.c */
 xp3Value *

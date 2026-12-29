@@ -28,7 +28,9 @@
  * environment declares one. fn:doc gets documents from a resolver that
  * serves the sources of the environment that have a uri attribute, and
  * the files below the directory of the catalog by their file: URIs,
- * and nothing else.
+ * and nothing else. fn:json-doc gets text resources the same way, from
+ * a text resolver that serves the resources of the environment and the
+ * files below the directory of the catalog.
  *
  * Usage: qt3run [-e [-c]] [-s XP20|XP30|XP31] [-t PREFIX] [-k FILE] [-v]
  *               CATALOG
@@ -67,6 +69,9 @@
 #include "private/xp3value.h"
 
 #define QT3_NS "http://www.w3.org/2010/09/qt-fots-catalog"
+
+/* The namespace of the W3C error codes */
+#define QT3_ERR_NS "http://www.w3.org/2005/xqt-errors"
 
 /* Marks a known failure of evaluation mode only */
 #define QT3_EVAL_ONLY "eval:"
@@ -339,19 +344,54 @@ isStaticCode(const xmlChar *code) {
 }
 
 /*
- * Whether an expected result accepts the outcome of compiling: code is
- * NULL if the expression compiled, otherwise the error code. dynamic
- * is set if a compiled expression can raise static error codes when
- * evaluated, through fn:error.
+ * Whether an error with the local name code and the namespace ns
+ * (NULL for none) has the code of an <error code="..."/>: "*", a
+ * plain code, compared by local name, or an EQName Q{uri}local. An
+ * empty uri means no namespace, and the W3C namespace matches as a
+ * plain code does.
  */
 static int
-accepts(xmlNodePtr expected, const xmlChar *code, int dynamic) {
+codeMatches(const xmlChar *expected, const xmlChar *code,
+            const xmlChar *ns) {
+    const xmlChar *uri;
+    const xmlChar *end;
+    int uriLength;
+
+    if (xmlStrEqual(expected, BAD_CAST "*"))
+        return(1);
+    if ((expected == NULL) || (code == NULL))
+        return(0);
+    if (xmlStrncmp(expected, BAD_CAST "Q{", 2) != 0)
+        return(xmlStrEqual(expected, code));
+    uri = expected + 2;
+    end = xmlStrchr(uri, '}');
+    if ((end == NULL) || !xmlStrEqual(end + 1, code))
+        return(0);
+    uriLength = (int) (end - uri);
+    if (uriLength == 0)
+        return((ns == NULL) || (ns[0] == 0));
+    if ((uriLength == (int) strlen(QT3_ERR_NS)) &&
+        (xmlStrncmp(uri, BAD_CAST QT3_ERR_NS, uriLength) == 0))
+        return(1);
+    return((xmlStrlen(ns) == uriLength) &&
+           (xmlStrncmp(uri, ns, uriLength) == 0));
+}
+
+/*
+ * Whether an expected result accepts the outcome of compiling: code is
+ * NULL if the expression compiled, otherwise the error code, and ns
+ * its namespace. dynamic is set if a compiled expression can raise
+ * static error codes when evaluated, through fn:error.
+ */
+static int
+accepts(xmlNodePtr expected, const xmlChar *code, const xmlChar *ns,
+        int dynamic) {
     xmlNodePtr cur;
 
     if (isElement(expected, "result") || isElement(expected, "any-of")) {
         for (cur = expected->children; cur != NULL; cur = cur->next) {
             if ((cur->type == XML_ELEMENT_NODE) &&
-                accepts(cur, code, dynamic))
+                accepts(cur, code, ns, dynamic))
                 return(1);
         }
         return(0);
@@ -359,7 +399,7 @@ accepts(xmlNodePtr expected, const xmlChar *code, int dynamic) {
     if (isElement(expected, "all-of")) {
         for (cur = expected->children; cur != NULL; cur = cur->next) {
             if ((cur->type == XML_ELEMENT_NODE) &&
-                !accepts(cur, code, dynamic))
+                !accepts(cur, code, ns, dynamic))
                 return(0);
         }
         return(1);
@@ -376,8 +416,7 @@ accepts(xmlNodePtr expected, const xmlChar *code, int dynamic) {
         if (code == NULL)
             ret = dynamic || !isStaticCode(expectedCode);
         else
-            ret = xmlStrEqual(expectedCode, BAD_CAST "*") ||
-                  xmlStrEqual(expectedCode, code);
+            ret = codeMatches(expectedCode, code, ns);
         xmlFree(expectedCode);
         return(ret);
     }
@@ -774,12 +813,12 @@ done:
 }
 
 /*
- * The file of the source of an environment whose uri attribute, resolved
- * against the file the environment is in, is the URI, or NULL. Sources
- * that need a schema are left out.
+ * The file of the source or resource of an environment, as kind names
+ * it, whose uri attribute, resolved against the file the environment
+ * is in, is the URI, or NULL. Sources that need a schema are left out.
  */
 static char *
-environmentSource(const qt3Eval *ev, const xmlChar *uri) {
+environmentFile(const qt3Eval *ev, const char *kind, const xmlChar *uri) {
     xmlChar *base;
     xmlNodePtr cur;
     char *path = NULL;
@@ -796,7 +835,7 @@ environmentSource(const qt3Eval *ev, const xmlChar *uri) {
         xmlChar *validation;
         xmlChar *resolved = NULL;
 
-        if (!isElement(cur, "source"))
+        if (!isElement(cur, kind))
             continue;
         sourceUri = xmlGetProp(cur, BAD_CAST "uri");
         file = xmlGetProp(cur, BAD_CAST "file");
@@ -850,7 +889,7 @@ resolveDocument(const xmlChar *uri, void *userData) {
     char *source;
     char *path;
 
-    source = environmentSource(ev, uri);
+    source = environmentFile(ev, "source", uri);
     if (source != NULL) {
         doc = loadSource(ev->run, source);
         free(source);
@@ -861,6 +900,40 @@ resolveDocument(const xmlChar *uri, void *userData) {
         doc = loadSource(ev->run, path);
     xmlFree(path);
     return(doc);
+}
+
+/*
+ * The text resolver of a test: the bytes of a resource of its
+ * environment with that URI, or of a file below the directory of the
+ * catalog by its file: URI. Anything else has no text resource.
+ */
+static int
+resolveText(const xmlChar *uri, void *userData, unsigned char **data,
+            size_t *size) {
+    qt3Eval *ev = userData;
+    char *canonical = NULL;
+    xmlChar *text = NULL;
+    char *source;
+    char *path;
+
+    source = environmentFile(ev, "resource", uri);
+    if (source != NULL) {
+        canonical = canonicalPath(source);
+        free(source);
+    } else {
+        path = filePath(uri);
+        if (path != NULL)
+            canonical = canonicalPath(path);
+        xmlFree(path);
+    }
+    if ((canonical != NULL) &&
+        (strncmp(canonical, ev->run->root, strlen(ev->run->root)) == 0))
+        text = readFile(canonical, size);
+    free(canonical);
+    if (text == NULL)
+        return(-1);
+    *data = text;
+    return(0);
 }
 
 /*
@@ -964,7 +1037,8 @@ done:
 /*
  * Set up the dynamic context of an environment: QT3_PASS when done,
  * QT3_NOT_JUDGED if it needs something not supported, such as
- * collections, resources or a typed source.
+ * collections or a typed source. Resources need nothing here: the text
+ * resolver of the test serves them.
  */
 static qt3Outcome
 applyDynamic(qt3Run *run, xmlNodePtr env, xp3DynamicContext *ctx) {
@@ -989,10 +1063,11 @@ applyDynamic(qt3Run *run, xmlNodePtr env, xp3DynamicContext *ctx) {
         } else if (!isElement(cur, "namespace") &&
                    !isElement(cur, "static-base-uri") &&
                    !isElement(cur, "decimal-format") &&
+                   !isElement(cur, "resource") &&
                    !isElement(cur, "description") &&
                    !isElement(cur, "created") &&
                    !isElement(cur, "modified")) {
-            /* collection, resource, context-item, schema */
+            /* collection, context-item, schema */
             ret = QT3_NOT_JUDGED;
         }
     }
@@ -1295,8 +1370,8 @@ assertError(const qt3Eval *ev, xmlNodePtr assertion) {
         xmlFree(expected);
         return(QT3_FAIL);
     }
-    ok = xmlStrEqual(expected, BAD_CAST "*") ||
-         xmlStrEqual(expected, xp3ErrorCode(ev->err));
+    ok = codeMatches(expected, xp3ErrorCode(ev->err),
+                     xp3ErrorNamespace(ev->err));
     xmlFree(expected);
     return(ok ? QT3_PASS : QT3_FAIL);
 }
@@ -1399,6 +1474,8 @@ evaluateTest(qt3Run *run, xp3Expr *compiled, xmlNodePtr expected,
         return(QT3_FAIL);
     if (xp3SetDocumentResolver(ev->ctx, resolveDocument, ev) < 0)
         return(QT3_FAIL);
+    if (xp3SetTextResolver(ev->ctx, resolveText, ev) < 0)
+        return(QT3_FAIL);
     if (ev->env != NULL) {
         ret = applyDynamic(run, ev->env, ev->ctx);
         if (ret != QT3_PASS)
@@ -1494,6 +1571,7 @@ runTestCase(qt3Run *run, const char *setName, const char *setPath,
     xp3StaticContext *ctx;
     xp3Expr *compiled;
     const xmlChar *code = NULL;
+    const xmlChar *ns = NULL;
     qt3Eval ev;
     qt3Outcome outcome;
     int known;
@@ -1543,14 +1621,16 @@ runTestCase(qt3Run *run, const char *setName, const char *setPath,
         return;
     }
     compiled = xp3Compile(ctx, expr, &err);
-    if (compiled == NULL)
+    if (compiled == NULL) {
         code = xp3ErrorCode(err);
+        ns = xp3ErrorNamespace(err);
+    }
     if (run->evaluate && (compiled != NULL)) {
         outcome = evaluateTest(run, compiled, result, &ev);
         if (run->compare)
             compareUnoptimized(run, id, ctx, expr, result, &ev, outcome);
     } else
-        outcome = accepts(result, code, (compiled != NULL) &&
+        outcome = accepts(result, code, ns, (compiled != NULL) &&
                           callsError(compiled->ast->root)) ?
                   QT3_PASS : QT3_FAIL;
     known = (run->known != NULL) &&

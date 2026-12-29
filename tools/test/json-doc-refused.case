@@ -1,0 +1,4 @@
+# Without --allow-doc, json-doc() reads nothing
+expr: json-doc("books.json")
+status: 2
+stderr: FOUT1170

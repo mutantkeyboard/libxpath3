@@ -408,6 +408,28 @@ xp3SetDocumentResolver(xp3DynamicContext *ctx, xp3DocumentResolver resolver,
     return(0);
 }
 
+/**
+ * Set the text resolver. Without one, fn:json-doc raises FOUT1170 for
+ * every URI. fn:json-doc is never evaluated while compiling, and an
+ * evaluation calls the resolver at most once per absolute URI, at most
+ * XP3_MAX_TEXT_URIS times; each call counts as steps against
+ * xp3SetMaxSteps(), and so do the bytes it returns.
+ *
+ * @param ctx       the dynamic context
+ * @param resolver  the resolver, or NULL for none
+ * @param userData  passed to the resolver
+ * @returns 0, or -1 if ctx is NULL
+ */
+int
+xp3SetTextResolver(xp3DynamicContext *ctx, xp3TextResolver resolver,
+                   void *userData) {
+    if (ctx == NULL)
+        return(-1);
+    ctx->textResolver = resolver;
+    ctx->textResolverData = userData;
+    return(0);
+}
+
 /*
  * Evaluation state
  */
@@ -427,6 +449,7 @@ typedef struct {
     xp3DocOrder *order;         /* created when first needed */
     xp3RegexCache *regexes;     /* created when first needed */
     xp3DocCache *docs;          /* created when first needed */
+    xp3TextCache *texts;        /* created when first needed */
     size_t maxItems;
     xp3LanguageLevel level;
     const xp3StaticNamespaces *namespaces; /* of the expression, for
@@ -445,6 +468,8 @@ typedef struct {
     xp3DocumentResolver docResolver; /* of the dynamic context, or
                                  * NULL */
     void *docResolverData;
+    xp3TextResolver textResolver; /* of the dynamic context, or NULL */
+    void *textResolverData;
     uint64_t operations;        /* steps taken so far */
     uint64_t maxOperations;     /* 0 for no limit */
     unsigned int depth;         /* calls of evalNode() active */
@@ -6094,6 +6119,36 @@ xp3FuncDocCache(xp3FuncCall *call, xp3DocCache **cache) {
 }
 
 /**
+ * Get the text resources of the evaluation, the table that keeps
+ * fn:json-doc stable (xp3fndoc.c), created when first needed and freed
+ * with the evaluation, as the table of documents is. Without a text
+ * resolver in the dynamic context there is no table, and while folding
+ * there is no resolver.
+ *
+ * @param call   the call
+ * @param cache  set to the table, or to NULL if there is no resolver
+ * @returns 0, or -1 after recording NO_MEMORY
+ */
+int
+xp3FuncTextCache(xp3FuncCall *call, xp3TextCache **cache) {
+    xp3Eval *ev = call->ev;
+
+    *cache = NULL;
+    if (ev->textResolver == NULL)
+        return(0);
+    if (ev->texts == NULL) {
+        ev->texts = xp3TextCacheNew(ev->textResolver,
+                                    ev->textResolverData);
+        if (ev->texts == NULL) {
+            evalNoMemory(ev);
+            return(-1);
+        }
+    }
+    *cache = ev->texts;
+    return(0);
+}
+
+/**
  * Finish a sequence being built.
  *
  * @param call     the call
@@ -6725,6 +6780,8 @@ evalSetupContexts(xp3Eval *ev, const xp3Expr *expr,
         ev->traceData = ctx->traceData;
         ev->docResolver = ctx->docResolver;
         ev->docResolverData = ctx->docResolverData;
+        ev->textResolver = ctx->textResolver;
+        ev->textResolverData = ctx->textResolverData;
         ev->clock.source = ctx->clockSource;
     }
     if ((expr != NULL) && (expr->slotCount > 0)) {
@@ -6809,6 +6866,7 @@ evalCleanup(xp3Eval *ev) {
     xp3DocOrderFree(ev->order);
     xp3RegexCacheFree(ev->regexes);
     xp3DocCacheFree(ev->docs);
+    xp3TextCacheFree(ev->texts);
 }
 
 /**

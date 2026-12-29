@@ -65,3 +65,10 @@ fuzz:regex:
     FUZZER: xp3regex-fuzz
     SEEDS: fuzz/seed-regex
     DICT: fuzz/regex.dict
+
+fuzz:json:
+  extends: .fuzz-long
+  variables:
+    FUZZER: xp3json-fuzz
+    SEEDS: fuzz/seed-json
+    DICT: fuzz/json.dict

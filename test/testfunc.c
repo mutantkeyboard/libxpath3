@@ -482,7 +482,11 @@ testImplementations(void) {
         { "for-each-pair", 3, XP3_FUNC_HIGHER_ORDER },
         { "sort", 1, XP3_FUNC_CONTEXT }, { "sort", 2, XP3_FUNC_CONTEXT },
         { "sort", 3, XP3_FUNC_CONTEXT | XP3_FUNC_HIGHER_ORDER },
-        { "apply", 2, XP3_FUNC_HIGHER_ORDER }
+        { "apply", 2, XP3_FUNC_HIGHER_ORDER },
+        /* JSON (17.5) */
+        { "parse-json", 1, 0 }, { "parse-json", 2, 0 },
+        { "json-doc", 1, XP3_FUNC_CONTEXT },
+        { "json-doc", 2, XP3_FUNC_CONTEXT }
     };
     /* All of them may be folded */
     static const struct {

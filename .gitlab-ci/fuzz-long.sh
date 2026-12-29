@@ -3,13 +3,15 @@
 # crash inputs. The CI fuzz job only runs two minutes per fuzzer; this
 # is for runs of hours, such as overnight.
 #
-# Usage: sh .gitlab-ci/fuzz-long.sh parse|eval|regex SECONDS OUTDIR
+# Usage: sh .gitlab-ci/fuzz-long.sh parse|eval|regex|json SECONDS OUTDIR
 #
 #   parse   fuzz/xp3parse.c, compiling, seeded from fuzz/seed
 #   eval    fuzz/xp3eval.c, evaluating optimized and unoptimized,
 #           seeded from fuzz/seed-eval
 #   regex   fuzz/xp3regex.c, regular expressions on both matchers,
 #           seeded from fuzz/seed-regex, with fuzz/regex.dict
+#   json    fuzz/xp3json.c, fn:parse-json and fn:json-doc, seeded from
+#           fuzz/seed-json, with fuzz/json.dict
 #
 # OUTDIR gets build.log, fuzz.log (ending in "exit=0" when nothing was
 # found) and any crash-*, leak-*, timeout-* or slow-unit-* inputs. The
@@ -23,7 +25,8 @@ case "${1:-}" in
     parse) fuzzer=xp3parse-fuzz seeds=fuzz/seed dict=fuzz/xp3.dict ;;
     eval) fuzzer=xp3eval-fuzz seeds=fuzz/seed-eval dict=fuzz/xp3.dict ;;
     regex) fuzzer=xp3regex-fuzz seeds=fuzz/seed-regex dict=fuzz/regex.dict ;;
-    *) echo "Usage: sh $0 parse|eval|regex SECONDS OUTDIR" >&2; exit 2 ;;
+    json) fuzzer=xp3json-fuzz seeds=fuzz/seed-json dict=fuzz/json.dict ;;
+    *) echo "Usage: sh $0 parse|eval|regex|json SECONDS OUTDIR" >&2; exit 2 ;;
 esac
 seconds=${2:?seconds missing}
 mkdir -p "${3:?output directory missing}"

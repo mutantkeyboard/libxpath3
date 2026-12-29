@@ -5,7 +5,7 @@
 
 libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https://gitlab.gnome.org/GNOME/libxml2). It evaluates expressions directly on libxml2's tree, so existing libxml2 code can use it without converting documents.
 
-> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, functions the application registers, and function items: inline functions, named function references, partial application, dynamic calls and the higher-order functions `for-each`, `filter`, the folds, `for-each-pair`, `sort` and `apply`, maps: constructors, lookups and the `map:` functions, and arrays: constructors, lookups and the `array:` functions. Still to come, from XPath 3.0 and 3.1, are JSON and the functions that build nodes or read text, such as `analyze-string` and `unparsed-text`. [Conformance](#conformance) has the details and the test results.
+> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, functions the application registers, and function items: inline functions, named function references, partial application, dynamic calls and the higher-order functions `for-each`, `filter`, the folds, `for-each-pair`, `sort` and `apply`, maps: constructors, lookups and the `map:` functions, arrays: constructors, lookups and the `array:` functions, and JSON: `parse-json` and `json-doc`. Still to come, from XPath 3.0 and 3.1, are the functions that build nodes or read text, such as `analyze-string`, `json-to-xml` and `unparsed-text`. [Conformance](#conformance) has the details and the test results.
 
 ## Quick start
 
@@ -172,6 +172,12 @@ The dynamic context can also have a document resolver, the only way `doc()` and 
 xp3SetDocumentResolver(dctx, myResolver, myData);  /* xmlDocPtr myResolver(const xmlChar *uri, void *data); NULL: none */
 ```
 
+`json-doc()` reads text resources from a text resolver of their own, which gets an absolute URI in the same way and returns the bytes in a buffer from `xmlMalloc()`, which the library takes over and decodes as UTF-8, UTF-16 or UTF-32. Without one, `json-doc()` raises `FOUT1170`. [Tutorial 8](doc/tutorial/08-maps-arrays-json.md) has one:
+
+```c
+xp3SetTextResolver(dctx, myTextResolver, myData);  /* int myTextResolver(const xmlChar *uri, void *data, unsigned char **bytes, size_t *size); 0 or -1; NULL: none */
+```
+
 `format-number()` with three arguments names a decimal format of the static context, which the application declares, as an XSLT processor does for `xsl:decimal-format`. Properties not listed keep their defaults, declaring a name again replaces it, NULL as the name declares the unnamed format of `format-number()` with two arguments, and expressions keep a copy of the formats they were compiled with:
 
 ```c
@@ -221,6 +227,7 @@ The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, th
 | Functions | `function-lookup`, `function-name`, `function-arity`, `for-each`, `filter`, `fold-left`, `fold-right`, `for-each-pair` (XPath 3.0 and later), `sort`, `apply` (XPath 3.1) |
 | Maps | `map:merge`, `map:size`, `map:keys`, `map:contains`, `map:get`, `map:find`, `map:put`, `map:entry`, `map:remove`, `map:for-each` (XPath 3.1) |
 | Arrays | `array:size`, `array:get`, `array:put`, `array:append`, `array:subarray`, `array:remove`, `array:insert-before`, `array:head`, `array:tail`, `array:reverse`, `array:join`, `array:for-each`, `array:filter`, `array:fold-left`, `array:fold-right`, `array:for-each-pair`, `array:sort`, `array:flatten` (XPath 3.1) |
+| JSON | `parse-json`, `json-doc` (XPath 3.1) |
 | Formatting | `format-integer`, `format-number`, `format-date`, `format-time`, `format-dateTime` (XPath 3.0 and later) |
 
 Where the specifications leave room, or where the behaviour is worth knowing before relying on it:
@@ -241,13 +248,13 @@ Where the specifications leave room, or where the behaviour is worth knowing bef
 - **Formatting.** `format-integer` handles decimal digit patterns with grouping of any size and every Unicode digit family, letters, Roman numerals up to 9999, English words up to 10^36 − 1, ordinals, Greek letters and the enclosed digits ①, ⑴ and ⒈; anything else, and a number outside a sequence's range, is written with digits. `format-date`, `format-time` and `format-dateTime` support every component and width rule of F&O 3.1, 9.8.4, with fractional seconds to the nanosecond. The limits: **English only**, so another language gets English names after the prefix `[Language: en]`; **Gregorian and ISO calendars only**, so another calendar gets `[Calendar: AD]`; and **no timezone database**, so the place argument changes nothing and `[ZN]` gives the numeric offset (`doc/DESIGN.md` 4.2). A semicolon in a date marker is an error unless the marker's picture has digits: the ordinal is `[D1o]`, not `[D1;o]`.
 - **`format-number`** follows F&O 3.1, 4.7 with the decimal formats the application declares (see Usage). Decimals are formatted exactly at any size; a double or float is first turned into the decimal with the fewest digits that reads back as it, so `format-number(2.675e0, '0.00')` is `2.68` and `xs:float('0.1')` shows as `0.1`. Percent and per-mille multiply in the type of the value, so a double can overflow to infinity. The 3.1 rules apply at XPath 3.0 too, as QT3 expects, except that 3.0 has no exponent separator, so there `e` is an ordinary character (`doc/DESIGN.md` 4.2).
 
-`qt3run -e` evaluates each test and checks its assertions; tests that need anything not implemented yet, a collection among them, are "not judged" rather than failed. Each test gets the static base URI the catalog gives it, the `file:` URI of the file that holds its expression unless its environment declares another, and a document resolver that serves the sources of its environment and the files of the test suite, and nothing else. Against the same commit:
+`qt3run -e` evaluates each test and checks its assertions; tests that need anything not implemented yet, a collection among them, are "not judged" rather than failed. Each test gets the static base URI the catalog gives it, the `file:` URI of the file that holds its expression unless its environment declares another, and a document resolver that serves the sources of its environment and the files of the test suite, and nothing else; a text resolver serves the resources of its environment and the files of the test suite in the same way. Against the same commit:
 
 | Spec | Passed | Failed | Not judged |
 |---|---|---|---|
 | XPath 2.0 | 15,174 | 4 (all known) | 114 |
 | XPath 3.0 | 18,880 | 7 (all known) | 486 |
-| XPath 3.1 | 20,848 | 84 (all known) | 1,099 |
+| XPath 3.1 | 21,080 | 84 (all known) | 867 |
 
 The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.0 and 3.1, `fn-resolve-uri/fn-resolve-uri-30` resolves an IRI with characters outside ASCII, which libxml2 doesn't parse (`doc/DESIGN.md` 6.3), and `fn-format-date/format-date-011` expects 30 January 2006 in the fifth week of January, where F&O 3.1, 9.8.4.8 puts each week in the month of its Thursday, which is 2 February, so in the first week of February (`doc/DESIGN.md` 4.2); `qt3/known-failures-*.txt` lists it as a failure of evaluation only (`eval:`), which compile-only mode leaves out. The other 79 failures at 3.1 use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
 

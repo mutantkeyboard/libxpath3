@@ -287,6 +287,43 @@ typedef xmlDocPtr (*xp3DocumentResolver)(const xmlChar *uri,
                                          void *userData);
 
 /**
+ * Returns the bytes of a text resource, for fn:json-doc (F&O 3.1,
+ * 17.5.2), which reads its resource as fn:unparsed-text does (14.6.5).
+ * The library has no file or network access of its own: this function
+ * is the only way an expression reads a text resource. It is separate
+ * from the document resolver, as F&O 3.1 keeps text resources apart
+ * from documents.
+ *
+ * The URI is absolute and has no fragment identifier: the library
+ * resolves the argument against the static base URI first, and raises
+ * FOUT1170 for a fragment identifier without calling the resolver. In
+ * one evaluation the resolver is called once per URI, and the same URI
+ * gives the same text.
+ *
+ * The library decodes the bytes as UTF-8, UTF-16 or UTF-32, told apart
+ * by a byte order mark or by the first bytes, and raises FOUT1190 for
+ * bytes that don't decode.
+ *
+ * A compiled expression can be evaluated by several threads at once,
+ * so the resolver may run concurrently; it may evaluate other
+ * expressions, but not with the dynamic context of the evaluation
+ * that called it.
+ *
+ * @param uri       the absolute URI in UTF-8; borrowed
+ * @param userData  the pointer given to xp3SetTextResolver()
+ * @param data      set to a buffer allocated with xmlMalloc() that
+ *                  holds the bytes; the library takes it over and
+ *                  frees it with xmlFree(). It may stay NULL for a
+ *                  resource of zero bytes.
+ * @param size      set to the number of bytes
+ * @returns 0, or -1 if there is no such resource or access is refused:
+ *          fn:json-doc then raises FOUT1170. After -1, *data is
+ *          ignored.
+ */
+typedef int (*xp3TextResolver)(const xmlChar *uri, void *userData,
+                               unsigned char **data, size_t *size);
+
+/**
  * The properties of a decimal format (XPath 3.1, 2.1.1, "statically
  * known decimal formats"; F&O 3.1, 4.7.1).
  */
@@ -459,6 +496,10 @@ XP3PUBFUN int
 XP3PUBFUN int
 		    xp3SetDocumentResolver	(xp3DynamicContext *ctx,
 						 xp3DocumentResolver resolver,
+						 void *userData);
+XP3PUBFUN int
+		    xp3SetTextResolver		(xp3DynamicContext *ctx,
+						 xp3TextResolver resolver,
 						 void *userData);
 
 /*

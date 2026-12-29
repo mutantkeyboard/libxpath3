@@ -341,3 +341,5 @@ environment-variable('HOME') -> ERROR XPST0017 when compiling
 8. **Restrict the language level** to `XP3_XPATH_20` if expressions must stay portable to 2.0 engines.
 9. **Parse documents safely too**: the limits above protect the evaluation, not libxml2. Don't use `XML_PARSE_NOENT` on untrusted documents without `XML_PARSE_NO_XXE`, and keep `XML_PARSE_HUGE` off.
 10. **Reuse the contexts**: an error never leaves a static or dynamic context in a broken state, as every "afterwards" line above shows.
+
+Next: [8. Maps, arrays and JSON](08-maps-arrays-json.md).

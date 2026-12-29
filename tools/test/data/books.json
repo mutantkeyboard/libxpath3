@@ -1,0 +1,6 @@
+{
+  "books": [
+    {"title": "Dune", "year": 1965},
+    {"title": "Solaris", "year": 1961}
+  ]
+}

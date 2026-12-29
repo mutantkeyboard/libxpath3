@@ -15,7 +15,9 @@
  * stack. Long chains of function items must be freed and typed in it
  * too, and so must maps nested in maps and arrays nested in arrays,
  * and recursion through them in atomization, array:flatten,
- * fn:deep-equal, map:find and type matching stays within the stack.
+ * fn:deep-equal, map:find and type matching stays within the stack,
+ * and so do JSON texts nested deeper than the limit and recursion
+ * through the fallback function of fn:parse-json.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -230,7 +232,13 @@ static const char *const xp3StackRecursions[] = {
     "$b := fold-left(1 to 100000, 1, function($a, $i) { [$a] }) "
     "return deep-equal($a, $b)",
     "map:find(fold-left(1 to 100000, 1, function($a, $i) "
-    "{ [map { 2: $a }] }), 1)"
+    "{ [map { 2: $a }] }), 1)",
+    /* A JSON text nested deeper than the limit: fn:parse-json keeps
+     * the open objects and arrays on a stack of its own */
+    "parse-json(string-join((1 to 100000) ! '[{\"a\":'))",
+    /* Recursion through the fallback function of fn:parse-json */
+    "let $f := function($f, $s) { parse-json('[\"\\u0001\"]', "
+    "map { 'fallback': $f($f, ?) })?1 } return $f($f, '')"
 };
 
 #define XP3_RECURSION_COUNT \

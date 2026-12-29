@@ -1,0 +1,51 @@
+Lookups:
+json-doc('orders.json')?shop -> xs:string "Café Bücher"
+json-doc('orders.json')?orders?*?customer -> xs:string "Zoë", xs:string "Ελένη", xs:string "Ana"
+json-doc('orders.json')?orders?3?items?*?sku -> xs:string "A1", xs:string "C3", xs:string "📖"
+json-doc('orders.json')?orders?*[?paid]?id -> xs:string "1001", xs:string "1003"
+json-doc('orders.json')?orders(1)('customer') -> xs:string "Zoë"
+json-doc('orders.json')?orders?1?gift -> ()
+json-doc('orders.json')?orders?4 -> ERROR FOAY0001
+null and duplicate keys:
+json-doc('orders.json')?orders?2?note -> ()
+json-doc('orders.json')?orders?2 ! (map:contains(., 'note'), map:contains(., 'gift')) -> xs:boolean true, xs:boolean false
+json-doc('orders.json')?orders?3?paid -> xs:boolean true
+json-doc('orders.json', map { 'duplicates': 'use-last' })?orders?3?paid -> xs:boolean false
+json-doc('orders.json', map { 'duplicates': 'reject' }) -> ERROR FOJS0003
+Numbers:
+json-doc('orders.json')?orders?1?items?1?qty -> xs:double 2
+json-doc('orders.json')?orders?3?items?2 ! (?qty * ?price) -> xs:double 0.6000000000000001
+sum(json-doc('orders.json')?orders?*?items?* ! (?qty * ?price)) -> xs:double 45.2
+format-number(sum(json-doc('orders.json')?orders?*?items?* ! (?qty * ?price)), '0.00') -> xs:string "45.20"
+json-doc('orders.json')?tracking -> xs:double 1.2345678901234567E19
+json-doc('orders.json')?orders?1?id + 1 -> ERROR XPTY0004
+Function items:
+let $total := function($o) { sum($o?items?* ! (?qty * ?price)) } return json-doc('orders.json')?orders?* ! $total(.) -> xs:double 25.1, xs:integer 0, xs:double 20.1
+let $total := function($o) { sum($o?items?* ! (?qty * ?price), 0e0) } return json-doc('orders.json')?orders?* ! $total(.) -> xs:double 25.1, xs:double 0, xs:double 20.1
+array:size(array:filter(json-doc('orders.json')?orders, function($o) { $o?paid })) -> xs:integer 2
+sort(json-doc('orders.json')?orders?*, (), function($o) { -array:size($o?items) })?id -> xs:string "1003", xs:string "1001", xs:string "1002"
+array:for-each(json-doc('orders.json')?orders, map:get(?, 'customer'))?* -> xs:string "Zoë", xs:string "Ελένη", xs:string "Ana"
+let $qty := fold-left(json-doc('orders.json')?orders?*?items?*, map {}, function($m, $i) { map:put($m, $i?sku, sum(($m($i?sku), $i?qty))) }) return sort(map:keys($qty)) ! (. || '=' || $qty(.)) -> xs:string "A1=3", xs:string "B7=1", xs:string "C3=3", xs:string "📖=1"
+parse-json and its options:
+parse-json('[1, 2,]') -> ERROR FOJS0001
+parse-json('[1, 2,]', map { 'liberal': true() })?* -> xs:double 1, xs:double 2
+parse-json('{"note": "tab\there"}')?note => string-length() -> xs:integer 8
+parse-json('{"note": "tab\there"}', map { 'escape': true() })?note => string-length() -> xs:integer 9
+parse-json('"\uFFFF"') => string-to-codepoints() -> xs:integer 65533
+parse-json('"\uFFFF"', map { 'fallback': function($s) { '[' || $s || ']' } }) -> xs:string "[\uFFFF]"
+parse-json('{"a": 1}', map { 'liberal': 'yes' }) -> ERROR XPTY0004
+Text resources:
+json-doc('labels-utf16.json')?C3 -> xs:string "Postkarte »Möwe«"
+json-doc('loans.xml') -> ERROR FOJS0001
+json-doc('../expected/08-maps-arrays-json.txt') -> ERROR FOUT1170
+json-doc('file:///etc/passwd') -> ERROR FOUT1170
+json-doc('orders.json#shop') -> ERROR FOUT1170
+json-doc('orders.json')?shop, json-doc('http://example.com/shop/orders.json')?currency, count(json-doc('orders.json')?orders?*) -> xs:string "Café Bücher", xs:string "EUR", xs:integer 3
+calls of the resolver -> 1
+Reading maps and arrays in C:
+total of Ελένη -> 0.00
+total of Zoë -> 25.10
+total of Ana -> 20.10
+member 1 -> A1 x 1
+member 2 -> C3 x 3
+member 3 -> 📖 x 1

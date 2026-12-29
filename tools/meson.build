@@ -45,6 +45,8 @@ tool_cases = [
     'error-unknown-option',
     'false-result',
     'help',
+    'json-doc',
+    'json-doc-refused',
     'level-20',
     'maps',
     'mixed-sequence',

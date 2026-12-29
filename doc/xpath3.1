@@ -90,18 +90,25 @@ described under OUTPUT.
 .TP
 .B \-\-allow\-doc
 Let
-.B fn:doc
-and
+.BR fn:doc ,
 .B fn:doc\-available
+and
+.B fn:json\-doc
 read local files, through
 .B file:
 URIs; relative URIs are resolved against the current directory, which
 becomes the static base URI. Without this option they read nothing:
 .B fn:doc
-raises an error and
+and
+.B fn:json\-doc
+raise an error and
 .B fn:doc\-available
-returns false. Only use it for expressions you trust, since it gives
-them every file that you can read.
+returns false.
+.B fn:json\-doc
+reads at most 2 GB: a longer file, or a device or pipe that goes on
+longer, raises the same error as a file that doesn't exist. Only use
+it for expressions you trust, since it gives them every file that you
+can read.
 .TP
 .BI \-\-max\-steps " N"
 Stop an evaluation with the error XPDY0130 after

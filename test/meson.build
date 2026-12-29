@@ -24,7 +24,7 @@ internal_test_args = ['-DXP3_STATIC']
 foreach name : ['error', 'context', 'lexer', 'ast', 'parser', 'decimal',
                 'value', 'func', 'static', 'nodes', 'eval', 'unicode',
                 'regex', 'datetime', 'fndatetime', 'qname', 'fnmisc',
-                'fndoc', 'fnformat', 'map', 'array']
+                'fndoc', 'fnformat', 'map', 'array', 'json']
     exe = executable(
         'test' + name,
         'test' + name + '.c',

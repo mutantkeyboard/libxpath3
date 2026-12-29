@@ -70,6 +70,8 @@ struct _xp3DynamicContext {
     xp3DocumentResolver docResolver; /* called by fn:doc and
                                  * fn:doc-available, or NULL */
     void *docResolverData;      /* passed to docResolver */
+    xp3TextResolver textResolver; /* called by fn:json-doc, or NULL */
+    void *textResolverData;     /* passed to textResolver */
 };
 
 xp3ErrCode

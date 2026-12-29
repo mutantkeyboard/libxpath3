@@ -1,0 +1,34 @@
+{
+  "shop": "Café Bücher",
+  "currency": "EUR",
+  "tracking": 12345678901234567891,
+  "orders": [
+    {
+      "id": "1001",
+      "customer": "Zoë",
+      "paid": true,
+      "items": [
+        { "sku": "A1", "qty": 2, "price": 12.50 },
+        { "sku": "B7", "qty": 1, "price": 0.1 }
+      ]
+    },
+    {
+      "id": "1002",
+      "customer": "Ελένη",
+      "paid": false,
+      "note": null,
+      "items": []
+    },
+    {
+      "id": "1003",
+      "customer": "Ana",
+      "paid": true,
+      "paid": false,
+      "items": [
+        { "sku": "A1", "qty": 1, "price": 12.5 },
+        { "sku": "C3", "qty": 3, "price": 0.2 },
+        { "sku": "📖", "qty": 1, "price": 7 }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+# Dictionary of JSON tokens for the xp3json fuzz target.
+# The format is libFuzzer's: name="value".
+
+# Structure
+object_open="{"
+object_close="}"
+array_open="["
+array_close="]"
+colon=":"
+comma=","
+quote="\""
+empty_object="{}"
+empty_array="[]"
+entry="\"k\": "
+
+# Literals
+true="true"
+false="false"
+null="null"
+
+# Numbers, the liberal forms among them
+zero="0"
+minus_zero="-0"
+fraction="0.5"
+exponent="1e400"
+exponent_minus="1E-400"
+plus="+1"
+leading_zero="01"
+leading_point=".5"
+trailing_point="1."
+inf="INF"
+nan="NaN"
+
+# Escapes
+escape_quote="\\\""
+escape_backslash="\\\\"
+escape_slash="\\/"
+escape_b="\\b"
+escape_f="\\f"
+escape_n="\\n"
+escape_r="\\r"
+escape_t="\\t"
+escape_x="\\x"
+escape_nul="\\u0000"
+escape_control="\\u0001"
+escape_del="\\u007F"
+escape_c1="\\u0085"
+escape_high="\\uD800"
+escape_low="\\uDC00"
+escape_pair="\\uD83D\\uDE00"
+escape_fffe="\\uFFFE"
+
+# Raw characters
+raw_control="\x01"
+raw_nul="\x00"
+raw_nbsp="\xC2\xA0"
+raw_astral="\xF0\x9F\x98\x80"
+raw_bad_utf8="\xC3("
+
+# Byte order marks and initial octets of json-doc
+bom_utf8="\xEF\xBB\xBF"
+bom_utf16le="\xFF\xFE"
+bom_utf16be="\xFE\xFF"
+bom_utf32le="\xFF\xFE\x00\x00"
+bom_utf32be="\x00\x00\xFE\xFF"
+utf16le_bracket="[\x00"
+utf16be_bracket="\x00["
+utf32be_bracket="\x00\x00\x00["
+utf32le_bracket="[\x00\x00\x00"

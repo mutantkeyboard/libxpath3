@@ -97,13 +97,17 @@ typedef enum
                         * date formatting function */
     XP3_ERR_FOFD1350,  /* a date formatting picture asks for a component
                         * the value doesn't have */
-    XP3_ERR_FOJS0003,  /* map:merge with duplicates reject finds one */
+    XP3_ERR_FOJS0001,  /* JSON syntax error */
+    XP3_ERR_FOJS0003,  /* duplicate keys where the option rejects
+                        * them */
     XP3_ERR_FOJS0005,  /* invalid value of an option */
     XP3_ERR_FONS0004,  /* no namespace bound to a prefix */
     XP3_ERR_FONS0005,  /* no static base URI to resolve against */
     XP3_ERR_FOTY0013,  /* atomizing a function item */
     XP3_ERR_FOTY0014,  /* the string value of a function item */
     XP3_ERR_FOTY0015,  /* fn:deep-equal of a function item */
+    XP3_ERR_FOUT1170,  /* no text resource for a URI */
+    XP3_ERR_FOUT1190,  /* a text resource can't be decoded */
     XP3_ERR_USER       /* raised by fn:error, QName stored in the object */
 } xp3ErrCode;
 

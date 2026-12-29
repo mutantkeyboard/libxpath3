@@ -313,7 +313,12 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_ARRAY_SORT_1] = xp3FnArraySort,
     [XP3_FN_ARRAY_SORT_2] = xp3FnArraySort,
     [XP3_FN_ARRAY_SORT_3] = xp3FnArraySort,
-    [XP3_FN_ARRAY_FLATTEN_1] = xp3FnArrayFlatten
+    [XP3_FN_ARRAY_FLATTEN_1] = xp3FnArrayFlatten,
+    /* JSON (17.5) */
+    [XP3_FN_PARSE_JSON_1] = xp3FnParseJson,
+    [XP3_FN_PARSE_JSON_2] = xp3FnParseJson,
+    [XP3_FN_JSON_DOC_1] = xp3FnJsonDoc,
+    [XP3_FN_JSON_DOC_2] = xp3FnJsonDoc
 };
 
 /* Indexed by xp3FuncNamespace */
