@@ -258,6 +258,11 @@ mingw:
       allow_failure: true
   before_script:
     - $Env:Path="C:\msys64\usr\bin;$Env:Path"
+    # An update of MSYS2's core packages (msys2-runtime, pacman) ends by
+    # closing every MSYS2 process, this shell included, so it runs by
+    # itself first and its exit status is ignored; the setup script then
+    # updates the rest.
+    - bash -lc 'pacman --noconfirm -Syuu'; $global:LASTEXITCODE = 0
     - bash -lc 'sh .gitlab-ci/setup-mingw.sh'
   script:
     - bash -lc 'meson setup build --werror'
