@@ -366,6 +366,8 @@ testImplementations(void) {
         { "translate", 3, 0 }, { "tokenize", 1, 0 },
         { "matches", 2, 0 }, { "matches", 3, 0 }, { "replace", 3, 0 },
         { "replace", 4, 0 }, { "tokenize", 2, 0 }, { "tokenize", 3, 0 },
+        { "analyze-string", 2, XP3_FUNC_NONDETERMINISTIC },
+        { "analyze-string", 3, XP3_FUNC_NONDETERMINISTIC },
         { "encode-for-uri", 1, 0 }, { "iri-to-uri", 1, 0 },
         { "escape-html-uri", 1, 0 },
         { "years-from-duration", 1, 0 }, { "months-from-duration", 1, 0 },
@@ -486,7 +488,14 @@ testImplementations(void) {
         /* JSON (17.5) */
         { "parse-json", 1, 0 }, { "parse-json", 2, 0 },
         { "json-doc", 1, XP3_FUNC_CONTEXT },
-        { "json-doc", 2, XP3_FUNC_CONTEXT }
+        { "json-doc", 2, XP3_FUNC_CONTEXT },
+        { "json-to-xml", 1, XP3_FUNC_CONTEXT | XP3_FUNC_NONDETERMINISTIC },
+        { "json-to-xml", 2, XP3_FUNC_CONTEXT | XP3_FUNC_NONDETERMINISTIC },
+        { "xml-to-json", 1, 0 }, { "xml-to-json", 2, 0 },
+        /* Parsing (14.7) */
+        { "parse-xml", 1, XP3_FUNC_CONTEXT | XP3_FUNC_NONDETERMINISTIC },
+        { "parse-xml-fragment", 1,
+          XP3_FUNC_CONTEXT | XP3_FUNC_NONDETERMINISTIC }
     };
     /* All of them may be folded */
     static const struct {
@@ -581,9 +590,9 @@ testImplementations(void) {
                    sizeof(maps) / sizeof(maps[0]) +
                    sizeof(arrays) / sizeof(arrays[0]),
           "no other function implemented");
-    check(xp3FuncImplementation(lookup(FN, "analyze-string", 2,
+    check(xp3FuncImplementation(lookup(FN, "serialize", 1,
                                        XP3_XPATH_31)) == NULL,
-          "fn:analyze-string#2 is not implemented yet");
+          "fn:serialize#1 is not implemented yet");
 }
 
 int

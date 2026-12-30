@@ -1035,10 +1035,32 @@ done:
 }
 
 /*
+ * Whether a schema element imports the schema of the fn namespace,
+ * which the XML representation of JSON uses (F&O 3.1, C.2). Its types
+ * serve only validate: true of fn:json-to-xml, which the library
+ * refuses with FOJS0004, so the import changes nothing and is accepted,
+ * as the catalog expects XPath drivers to do (D103).
+ */
+static int
+isFnSchemaImport(xmlNodePtr schema) {
+    xmlChar *uri = xmlGetProp(schema, BAD_CAST "uri");
+    xmlChar *role = xmlGetProp(schema, BAD_CAST "role");
+    int ret;
+
+    ret = xmlStrEqual(uri, BAD_CAST "http://www.w3.org/2005/"
+                      "xpath-functions") &&
+          xmlStrEqual(role, BAD_CAST "import");
+    xmlFree(uri);
+    xmlFree(role);
+    return(ret);
+}
+
+/*
  * Set up the dynamic context of an environment: QT3_PASS when done,
  * QT3_NOT_JUDGED if it needs something not supported, such as
- * collections or a typed source. Resources need nothing here: the text
- * resolver of the test serves them.
+ * collections, a typed source or a schema other than that of the fn
+ * namespace. Resources need nothing here: the text resolver of the
+ * test serves them.
  */
 static qt3Outcome
 applyDynamic(qt3Run *run, xmlNodePtr env, xp3DynamicContext *ctx) {
@@ -1060,6 +1082,8 @@ applyDynamic(qt3Run *run, xmlNodePtr env, xp3DynamicContext *ctx) {
                              "xpath-functions/collation/codepoint"))
                 ret = QT3_NOT_JUDGED;
             xmlFree(uri);
+        } else if (isElement(cur, "schema") && isFnSchemaImport(cur)) {
+            continue;
         } else if (!isElement(cur, "namespace") &&
                    !isElement(cur, "static-base-uri") &&
                    !isElement(cur, "decimal-format") &&
@@ -1227,10 +1251,56 @@ deepEqualNodes(xmlNodePtr first, xmlNodePtr second) {
     return((count == 0) && deepEqualChildren(first, second));
 }
 
+/* Whether a node is a text node of whitespace only */
+static int
+isSpaceText(xmlNodePtr node) {
+    xmlChar *value = NULL;
+    const xmlChar *cur;
+    int ret;
+
+    if (xp3NodeGetKind(node) != XP3_NODE_TEXT)
+        return(0);
+    xp3NodeStringValue(node, &value, NULL);
+    if (value == NULL)
+        return(0);
+    for (cur = value; (*cur == ' ') || (*cur == '\t') || (*cur == '\n') ||
+                      (*cur == '\r'); cur++)
+        ;
+    ret = (*cur == 0);
+    xmlFree(value);
+    return(ret);
+}
+
+/*
+ * The top-level nodes of the expected XML to compare: all of them but
+ * whitespace-only text before the first other node and after the last,
+ * the layout around the fragment, as in "</array>   ]]>". Whitespace
+ * between top-level nodes stays, and so does whitespace that is all
+ * there is. Sets *first to the first node to compare, NULL if there is
+ * none, and *stop to the node after the last, NULL at the end.
+ */
+static void
+expectedRange(xmlNodePtr wrapper, xmlNodePtr *first, xmlNodePtr *stop) {
+    xmlNodePtr last = NULL;
+    xmlNodePtr node = NULL;
+
+    *first = xp3AxisNext(XP3_AXIS_CHILD, wrapper, NULL);
+    *stop = NULL;
+    while ((node = xp3AxisNext(XP3_AXIS_CHILD, wrapper, node)) != NULL)
+        last = node;
+    if (*first == last)
+        return;
+    if (isSpaceText(*first))
+        *first = xp3AxisNext(XP3_AXIS_CHILD, wrapper, *first);
+    if ((last != *first) && isSpaceText(last))
+        *stop = last;
+}
+
 /*
  * <assert-xml>: the result, serialized, is the XML given. Compared
  * here as trees: the result nodes, with document nodes replaced by
- * their children, against the nodes of the expected XML.
+ * their children, against the nodes of the expected XML, without the
+ * whitespace around it (expectedRange()).
  */
 static qt3Outcome
 assertXml(const qt3Eval *ev, xmlNodePtr assertion) {
@@ -1238,7 +1308,10 @@ assertXml(const qt3Eval *ev, xmlNodePtr assertion) {
     xmlChar *xml = NULL;
     xmlChar *wrapped = NULL;
     xmlDocPtr doc = NULL;
-    xmlNodePtr expected = NULL;
+    xmlNodePtr wrapper;
+    xmlNodePtr expected;
+    xmlNodePtr next = NULL;
+    xmlNodePtr stop = NULL;
     qt3Outcome ret = QT3_NOT_JUDGED;
     size_t len;
     size_t i;
@@ -1269,6 +1342,8 @@ assertXml(const qt3Eval *ev, xmlNodePtr assertion) {
                             "expected.xml", NULL, XML_PARSE_NOENT);
     if (doc == NULL)
         goto done;
+    wrapper = xmlDocGetRootElement(doc);
+    expectedRange(wrapper, &next, &stop);
 
     ret = QT3_PASS;
     for (i = 0; (i < xp3SequenceLength(ev->result)) && (ret == QT3_PASS);
@@ -1290,17 +1365,15 @@ assertXml(const qt3Eval *ev, xmlNodePtr assertion) {
         for (; child != NULL;
              child = isDocument ? xp3AxisNext(XP3_AXIS_CHILD, node, child) :
                                   NULL) {
-            expected = xp3AxisNext(XP3_AXIS_CHILD,
-                                   xmlDocGetRootElement(doc), expected);
-            if ((expected == NULL) || !deepEqualNodes(child, expected)) {
+            expected = next;
+            if ((expected == stop) || !deepEqualNodes(child, expected)) {
                 ret = QT3_FAIL;
                 break;
             }
+            next = xp3AxisNext(XP3_AXIS_CHILD, wrapper, expected);
         }
     }
-    if ((ret == QT3_PASS) &&
-        (xp3AxisNext(XP3_AXIS_CHILD, xmlDocGetRootElement(doc), expected) !=
-         NULL))
+    if ((ret == QT3_PASS) && (next != stop))
         ret = QT3_FAIL;
 
 done:

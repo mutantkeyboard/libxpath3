@@ -50,6 +50,7 @@
 #include "private/xp3nodes.h"
 #include "private/xp3ops.h"
 #include "private/xp3static.h"
+#include "private/xp3tree.h"
 #include "private/xp3types.h"
 
 /* Room for a name in a message, longer ones are cut */
@@ -450,6 +451,11 @@ typedef struct {
     xp3RegexCache *regexes;     /* created when first needed */
     xp3DocCache *docs;          /* created when first needed */
     xp3TextCache *texts;        /* created when first needed */
+    xp3Tree **trees;            /* the trees calls built, one reference
+                                 * each, held until the evaluation ends
+                                 * (doc/DESIGN.md 4.6) */
+    size_t treeCount;
+    size_t treeCap;
     size_t maxItems;
     xp3LanguageLevel level;
     const xp3StaticNamespaces *namespaces; /* of the expression, for
@@ -755,6 +761,7 @@ xp3EffectiveBoolean(const xp3Value *value, int *result) {
     if (found == 0)
         return(XP3_ERR_OK);
     if (item.kind == XP3_ITEM_NODE) {
+        xp3ItemUnref(item);
         *result = 1;
         return(XP3_ERR_OK);
     }
@@ -2277,6 +2284,7 @@ atomizeItem(xp3Eval *ev, xp3SeqBuilder *builder, xp3Item item,
             break;
         case XP3_ITEM_NODE:
             err = xp3NodeTypedValue(item.u.node, &atomic);
+            xp3ItemUnref(item);
             if (err == XP3_ERR_LIMIT) {
                 evalError(ev, err, node, "the string value of a node is "
                           "longer than 2 GB");
@@ -3069,10 +3077,14 @@ evalSetOperation(xp3Eval *ev, const xp3AstNode *node) {
     if (node->op == XP3_OP_UNION) {
         size_t i;
 
+        /* The items move from right to left, so right keeps none */
         for (i = 0; i < right.count; i++) {
             xp3ErrCode err = xp3SeqBuilderAdd(&left, right.items[i]);
 
             if (err != XP3_ERR_OK) {
+                for (i++; i < right.count; i++)
+                    xp3ItemUnref(right.items[i]);
+                right.count = 0;
                 evalBuildError(ev, err, node);
                 goto error;
             }
@@ -3098,6 +3110,11 @@ evalSetOperation(xp3Eval *ev, const xp3AstNode *node) {
                                                 &cmp);
 
             if (err != XP3_ERR_OK) {
+                /* Keep the nodes kept and those not looked at, so
+                 * that each is released once */
+                while (leftPos < left.count)
+                    left.items[kept++] = left.items[leftPos++];
+                left.count = kept;
                 evalNoMemory(ev);
                 goto error;
             }
@@ -3110,6 +3127,8 @@ evalSetOperation(xp3Eval *ev, const xp3AstNode *node) {
         }
         if ((cmp == 0) == (node->op == XP3_OP_INTERSECT))
             left.items[kept++] = left.items[leftPos];
+        else
+            xp3ItemUnref(left.items[leftPos]);
         leftPos++;
         if (cmp == 0)
             rightPos++;
@@ -6070,6 +6089,60 @@ xp3FuncNodePosition(xp3FuncCall *call, xmlNodePtr node, size_t *position) {
 }
 
 /**
+ * Create the holder of a tree that a call builds, and keep it until
+ * the evaluation ends, so that no tree built during the evaluation is
+ * freed before it ends and none can take over the addresses of
+ * another's nodes, on which document order and fn:generate-id rely
+ * (doc/DESIGN.md 4.6). The document's URL is the static base URI, for
+ * the base URI of its nodes. The call builds the tree and returns its
+ * nodes as items, which hold references of their own; on an error,
+ * the evaluation frees what it built.
+ *
+ * @param call  the call
+ * @param doc   the document to hold, taken over also on failure, or
+ *              NULL for a new empty one
+ * @returns the tree, borrowed from the evaluation, or NULL after
+ *          recording NO_MEMORY
+ */
+xp3Tree *
+xp3FuncNewTree(xp3FuncCall *call, xmlDocPtr doc) {
+    xp3Eval *ev = call->ev;
+    xp3Tree *tree;
+
+    if (ev->treeCount == ev->treeCap) {
+        size_t cap = 8;
+        xp3Tree **trees = NULL;
+
+        if (ev->treeCap > 0)
+            cap = ev->treeCap * 2;
+        if (cap <= SIZE_MAX / sizeof(*trees))
+            trees = xmlRealloc(ev->trees, cap * sizeof(*trees));
+        if (trees == NULL) {
+            xmlFreeDoc(doc);
+            evalNoMemory(ev);
+            return(NULL);
+        }
+        ev->trees = trees;
+        ev->treeCap = cap;
+    }
+    tree = xp3TreeNew(doc);
+    if (tree == NULL) {
+        evalNoMemory(ev);
+        return(NULL);
+    }
+    if (ev->baseUri != NULL) {
+        tree->doc->URL = xmlStrdup(ev->baseUri);
+        if (tree->doc->URL == NULL) {
+            xp3TreeUnref(tree);
+            evalNoMemory(ev);
+            return(NULL);
+        }
+    }
+    ev->trees[ev->treeCount++] = tree;
+    return(tree);
+}
+
+/**
  * Get the cache of compiled regular expressions of the evaluation,
  * created when first needed and freed with the evaluation, so that a
  * pattern used in a loop is compiled once (doc/DESIGN.md 6.4).
@@ -6821,7 +6894,11 @@ evalSetup(xp3Eval *ev, const xp3Expr *expr, const xp3DynamicContext *ctx) {
                       "no longer part of the XDM tree");
             return(-1);
         }
-        ev->focus.item = xp3ItemFromNode(canonical);
+        /* Borrowed, as the focus is: the application keeps a node of
+         * a tree the library built alive while it is the context
+         * node */
+        ev->focus.item.kind = XP3_ITEM_NODE;
+        ev->focus.item.u.node = canonical;
         ev->focus.present = 1;
         ev->focus.position = 1;
         ev->focus.size = 1;
@@ -6856,6 +6933,20 @@ evalSetup(xp3Eval *ev, const xp3Expr *expr, const xp3DynamicContext *ctx) {
     return(0);
 }
 
+/* Release the trees the evaluation built. The trees whose nodes the
+ * result holds stay. */
+static void
+releaseTrees(xp3Eval *ev) {
+    size_t i;
+
+    for (i = 0; i < ev->treeCount; i++)
+        xp3TreeUnref(ev->trees[i]);
+    xmlFree(ev->trees);
+    ev->trees = NULL;
+    ev->treeCount = 0;
+    ev->treeCap = 0;
+}
+
 static void
 evalCleanup(xp3Eval *ev) {
     int i;
@@ -6867,6 +6958,7 @@ evalCleanup(xp3Eval *ev) {
     xp3RegexCacheFree(ev->regexes);
     xp3DocCacheFree(ev->docs);
     xp3TextCacheFree(ev->texts);
+    releaseTrees(ev);
 }
 
 /**
@@ -7031,7 +7123,9 @@ xp3EvalConstant(const xp3AstNode *node, xp3Value **slots, int slotCount,
  * a run of adjacent text nodes stands for the whole run. The nodes are
  * mapped to the XDM nodes they stand for now: unlike the context node,
  * the sequence is a snapshot, to be created again after a change to
- * the text around a node in it.
+ * the text around a node in it. A node of a tree the library built
+ * keeps its tree alive while the sequence lives, so the sequence may
+ * outlive the one the node came from.
  *
  * @param nodes  the nodes, may be NULL if count is 0
  * @param count  the number of nodes
@@ -7326,7 +7420,11 @@ xp3SequenceItemKind(const xp3Sequence *seq, size_t index) {
 }
 
 /**
- * Get a node of a sequence.
+ * Get a node of a sequence. A node of a tree that fn:analyze-string,
+ * fn:json-to-xml, fn:parse-xml or fn:parse-xml-fragment built stays
+ * valid while the sequence lives, and must be neither changed nor
+ * freed; keep the sequence, or one from xp3NewNodeSequence(), as long
+ * as the node is used.
  *
  * @param seq    the sequence
  * @param index  the 0-based position of the item
@@ -7340,6 +7438,8 @@ xp3SequenceNode(const xp3Sequence *seq, size_t index) {
     if ((xp3SequenceItemKind(seq, index) != XP3_ITEM_NODE) ||
         (xp3ValueItemAt(seq, index, &item) <= 0))
         return(NULL);
+    /* The sequence keeps the node's tree */
+    xp3ItemUnref(item);
     return(item.u.node);
 }
 

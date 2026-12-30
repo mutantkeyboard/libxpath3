@@ -29,11 +29,12 @@
  * sequences are reference counted and immutable once built
  * (doc/DESIGN.md 4.1). An xp3Item that holds an atomic value, a
  * function item, a map or an array owns one reference to it.
- * Functions document whether
- * they take over a reference ("takes") or add one. Nodes are borrowed
- * from libxml2 and never counted. Counts are not atomic: a value
- * belongs to one evaluation at a time, as libxml2's objects do. The
- * exception are constants (xp3ValueMakeConstant()), which compiled
+ * Functions document whether they take over a reference ("takes") or
+ * add one. Nodes are borrowed from libxml2, except those of the trees
+ * the library builds, whose items hold a reference to the tree
+ * (xp3tree.h). Counts are not atomic, apart from those of trees: a
+ * value belongs to one evaluation at a time, as libxml2's objects do.
+ * The exception are constants (xp3ValueMakeConstant()), which compiled
  * expressions share between threads: their count is XP3_REFS_CONSTANT
  * and never changes.
  */
@@ -48,9 +49,9 @@ typedef struct _xp3Map xp3Map;
 typedef struct _xp3Array xp3Array;
 
 /* An item, passed by value. Its kind is xp3ItemKind from xpath3.h:
- * nodes are borrowed xmlNode pointers, atomic values, function items
- * (xp3funcitem.h), maps (xp3map.h) and arrays (xp3array.h) are
- * counted. */
+ * nodes are xmlNode pointers, borrowed unless the library built their
+ * tree (xp3tree.h); atomic values, function items (xp3funcitem.h),
+ * maps (xp3map.h) and arrays (xp3array.h) are counted. */
 typedef struct {
     xp3ItemKind kind;
     union {

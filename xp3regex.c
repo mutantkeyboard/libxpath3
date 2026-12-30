@@ -224,6 +224,9 @@ struct _xp3Regex {
     int compileOperations;  /* the work of compiling: the instructions
                              * built, or the nodes parsed if the program
                              * was too large to build */
+    int *groupParents;      /* groupParents[n]: the capturing group that
+                             * contains group n, 0 for none; NULL
+                             * without groups */
 };
 
 /*
@@ -279,6 +282,9 @@ typedef struct {
     unsigned char *closed;  /* closed[n]: group n is closed */
     int groupCount;
     int groupCapacity;
+    int *parents;           /* parents[n]: the group containing group n */
+    int parentCapacity;
+    int openGroup;          /* the innermost group being parsed, or 0 */
     int backrefs;
     xp3Error *error;
 } xp3RegexParser;
@@ -1017,6 +1023,7 @@ static int
 parseGroup(xp3RegexParser *p, size_t offset) {
     int capturing = 1;
     int number = 0;
+    int outer = p->openGroup;
     int child;
     int node;
 
@@ -1037,6 +1044,7 @@ parseGroup(xp3RegexParser *p, size_t offset) {
     }
     if (capturing) {
         unsigned char *closed;
+        int *parents;
 
         if (checkParts(p, p->groupCount) < 0)
             return(-1);
@@ -1047,13 +1055,23 @@ parseGroup(xp3RegexParser *p, size_t offset) {
             return(-1);
         }
         p->closed = closed;
+        parents = growArray(p->parents, number, &p->parentCapacity,
+                            sizeof(int));
+        if (parents == NULL) {
+            parserNoMemory(p);
+            return(-1);
+        }
+        p->parents = parents;
         p->closed[number] = 0;
+        p->parents[number] = outer;
         p->groupCount = number;
+        p->openGroup = number;
     }
 
     child = parseRegExp(p);
     if (child < 0)
         return(-1);
+    p->openGroup = outer;
     if (peekChar(p) != ')') {
         parserError(p, XP3_ERR_FORX0002, offset, "unclosed '('");
         return(-1);
@@ -1616,6 +1634,7 @@ freeParser(xp3RegexParser *p) {
     xmlFree(p->classes);
     xmlFree(p->items);
     xmlFree(p->closed);
+    xmlFree(p->parents);
 }
 
 /* Parse the whole pattern into a tree. Returns the root, or -1. */
@@ -1659,6 +1678,8 @@ buildRegex(xp3RegexParser *p, int root, const xp3RegexFlags *flags) {
     regex->multiline = flags->multiline;
     regex->backrefs = p->backrefs;
     regex->minLength = p->nodes[root].minLength;
+    regex->groupParents = p->parents;
+    p->parents = NULL;
     if ((length > XP3_REGEX_MAX_PROGRAM) ||
         (length * slots > XP3_REGEX_MAX_CAPTURE_CELLS)) {
         regex->tooLarge = 1;
@@ -1668,6 +1689,7 @@ buildRegex(xp3RegexParser *p, int root, const xp3RegexFlags *flags) {
 
     regex->program = xmlMalloc((size_t) length * sizeof(xp3RegexInst));
     if (regex->program == NULL) {
+        xmlFree(regex->groupParents);
         xmlFree(regex);
         parserNoMemory(p);
         return(NULL);
@@ -1756,6 +1778,7 @@ xp3RegexFree(xp3Regex *regex) {
     xmlFree(regex->program);
     xmlFree(regex->classes);
     xmlFree(regex->items);
+    xmlFree(regex->groupParents);
     xmlFree(regex);
 }
 
@@ -1768,6 +1791,19 @@ xp3RegexFree(xp3Regex *regex) {
 int
 xp3RegexGroupCount(const xp3Regex *regex) {
     return(regex->groupCount);
+}
+
+/**
+ * Get the capturing group that contains a group in the pattern, as
+ * fn:analyze-string nests its elements.
+ *
+ * @param regex  the regular expression
+ * @param group  a group, from 1 to xp3RegexGroupCount()
+ * @returns the innermost capturing group around it, or 0 for none
+ */
+int
+xp3RegexGroupParent(const xp3Regex *regex, int group) {
+    return(regex->groupParents[group]);
 }
 
 /**

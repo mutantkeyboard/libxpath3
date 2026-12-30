@@ -20,6 +20,7 @@ tool_cases = [
     'arrays',
     'atomic',
     'atomic-types',
+    'created-trees',
     'default-namespace',
     'doc-refused',
     'document',

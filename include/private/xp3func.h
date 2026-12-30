@@ -24,6 +24,7 @@
 #include "private/xp3array.h"
 #include "private/xp3error.h"
 #include "private/xp3map.h"
+#include "private/xp3tree.h"
 #include "private/xp3value.h"
 
 /* Namespace of a built-in function */
@@ -295,6 +296,14 @@ xp3FuncCallItem(xp3FuncCall *call, xp3FuncItem *func, xp3Value **args,
 xp3Value *
 xp3FuncConvertResult(xp3FuncCall *call, const xp3FuncItem *func,
                      xp3Value *value, const xp3FuncType *type);
+
+/*
+ * The trees that fn:analyze-string, fn:json-to-xml, fn:parse-xml and
+ * fn:parse-xml-fragment build (xp3tree.h), which the evaluation holds
+ * until it ends (doc/DESIGN.md 4.6).
+ */
+xp3Tree *
+xp3FuncNewTree(xp3FuncCall *call, xmlDocPtr doc);
 
 /*
  * The compiled regular expressions of an evaluation, in xp3fnregex.c.
@@ -733,12 +742,25 @@ xp3FnDocAvailable(xp3FuncCall *call, xp3Value **args, int count);
 xp3Value *
 xp3FnCollection(xp3FuncCall *call, xp3Value **args, int count);
 
+/* Implementations in xp3fnparse.c */
+xp3Value *
+xp3FnParseXml(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnParseXmlFragment(xp3FuncCall *call, xp3Value **args, int count);
+
 /* Implementations in xp3fnjson.c */
 xp3Value *
 xp3FnParseJson(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnJsonDoc(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnJsonToXml(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnXmlToJson(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnregex.c */
 xp3Value *
@@ -749,6 +771,9 @@ xp3FnReplace(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnTokenizeRegex(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnAnalyzeString(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnnode.c */
 xp3Value *

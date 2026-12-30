@@ -87,6 +87,8 @@ typedef enum
     XP3_ERR_FODC0001,  /* fn:id or fn:idref outside a document */
     XP3_ERR_FODC0002,  /* no document or collection for a URI */
     XP3_ERR_FODC0005,  /* the argument of fn:doc is not a URI */
+    XP3_ERR_FODC0006,  /* the string of fn:parse-xml or
+                        * fn:parse-xml-fragment is not well-formed */
     XP3_ERR_FODF1280,  /* invalid or undeclared decimal format name */
     XP3_ERR_FODF1310,  /* invalid picture of fn:format-integer or
                         * fn:format-number */
@@ -100,7 +102,10 @@ typedef enum
     XP3_ERR_FOJS0001,  /* JSON syntax error */
     XP3_ERR_FOJS0003,  /* duplicate keys where the option rejects
                         * them */
+    XP3_ERR_FOJS0004,  /* fn:json-to-xml can't validate */
     XP3_ERR_FOJS0005,  /* invalid value of an option */
+    XP3_ERR_FOJS0006,  /* invalid XML representation of JSON */
+    XP3_ERR_FOJS0007,  /* invalid escape in fn:xml-to-json input */
     XP3_ERR_FONS0004,  /* no namespace bound to a prefix */
     XP3_ERR_FONS0005,  /* no static base URI to resolve against */
     XP3_ERR_FOTY0013,  /* atomizing a function item */

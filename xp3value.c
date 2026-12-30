@@ -27,6 +27,7 @@
 #include "private/xp3double.h"
 #include "private/xp3funcitem.h"
 #include "private/xp3map.h"
+#include "private/xp3tree.h"
 #include "private/xp3value.h"
 
 /* The empty sequence, shared and never freed */
@@ -404,9 +405,19 @@ atomicFree(xp3Atomic *atomic) {
  * Items
  */
 
+/* Add a reference to the tree of a node, if the library built it */
+static void
+nodeRef(xmlNodePtr node) {
+    xp3Tree *tree = xp3TreeOf(node);
+
+    if (tree != NULL)
+        xp3TreeRef(tree);
+}
+
 /**
- * Make an item for a node. Nodes are borrowed: the document must
- * outlive the item.
+ * Make an item for a node. A node of a tree the library built holds a
+ * reference to the tree, added here (xp3tree.h); any other node is
+ * borrowed, and its document must outlive the item.
  *
  * @param node  the node
  * @returns the item
@@ -415,6 +426,7 @@ xp3Item
 xp3ItemFromNode(xmlNodePtr node) {
     xp3Item item;
 
+    nodeRef(node);
     item.kind = XP3_ITEM_NODE;
     item.u.node = node;
     return(item);
@@ -443,7 +455,9 @@ xp3ItemFromAtomic(xp3Atomic *atomic) {
  */
 xp3Item
 xp3ItemRef(xp3Item item) {
-    if (item.kind == XP3_ITEM_ATOMIC)
+    if (item.kind == XP3_ITEM_NODE)
+        nodeRef(item.u.node);
+    else if (item.kind == XP3_ITEM_ATOMIC)
         xp3AtomicRef(item.u.atomic);
     else if (item.kind == XP3_ITEM_FUNCTION)
         xp3FuncItemRef(item.u.function);
@@ -461,7 +475,9 @@ xp3ItemRef(xp3Item item) {
  */
 void
 xp3ItemUnref(xp3Item item) {
-    if (item.kind == XP3_ITEM_ATOMIC)
+    if (item.kind == XP3_ITEM_NODE)
+        xp3TreeUnref(xp3TreeOf(item.u.node));
+    else if (item.kind == XP3_ITEM_ATOMIC)
         xp3AtomicUnref(item.u.atomic);
     else if (item.kind == XP3_ITEM_FUNCTION)
         xp3FuncItemUnref(item.u.function);

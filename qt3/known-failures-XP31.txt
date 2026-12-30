@@ -106,3 +106,16 @@ eval:fn-substring-before/fn-substring-before-34
 eval:fn-substring-before/fn-substring-before-35
 eval:fn-substring-before/fn-substring-before-37
 eval:fn-substring-before/fn-substring-before-42
+
+# Reads an external parsed entity relative to the test file. fn:parse-xml
+# reads nothing outside its string (D102): XML 1.0, 4.4.3 lets a
+# non-validating processor skip external entities, and XDM 3.1, 3.2
+# leaves no reference unexpanded, so the reference is FODC0006
+# (doc/DESIGN.md 6.3).
+eval:fn-parse-xml/parse-xml-010
+
+# Expects / escaped as \/ outside content marked escaped, after W3C bug
+# 29665. The normative text of F&O 3.1, 17.5.4 escapes the solidus only
+# in content marked escaped, and the F&O 4.0 draft keeps that text, so
+# / is written as it is (D101, doc/DESIGN.md 6.3).
+eval:fn-xml-to-json/xml-to-json-017

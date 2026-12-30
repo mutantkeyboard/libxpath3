@@ -1,13 +1,13 @@
 /*
  * xp3fnregex.c: the functions that use regular expressions
  *
- * Implementations of fn:matches, fn:replace and fn:tokenize#2 and #3
- * of F&O 3.1, 5.6,
+ * Implementations of fn:matches, fn:replace, fn:tokenize#2 and #3 and
+ * fn:analyze-string of F&O 3.1, 5.6,
  * https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/, bound
  * to their signatures in xp3func.c, with the regular expressions of
  * xp3regex.c. fn:tokenize#1 splits at whitespace without a pattern and
- * is in xp3fnstring.c; fn:analyze-string, which builds nodes, comes
- * with Part 12 (doc/DESIGN.md 6.4).
+ * is in xp3fnstring.c. fn:analyze-string builds a tree of its own for
+ * each call (xp3tree.c, doc/DESIGN.md 4.6).
  *
  * A pattern is compiled once per evaluation. The evaluation keeps a
  * small cache, keyed by the pattern and the flags, of compiled
@@ -36,15 +36,20 @@
  * Author: Antonio Nešić <nesic.antonio@gmail.com>
  */
 
+#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include <libxml/tree.h>
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
 #include "private/xp3error.h"
 #include "private/xp3func.h"
 #include "private/xp3regex.h"
+#include "private/xp3tree.h"
 #include "private/xp3types.h"
 #include "private/xp3value.h"
 
@@ -679,5 +684,368 @@ xp3FnTokenizeRegex(xp3FuncCall *call, xp3Value **args, int count) {
 
 error:
     xp3SeqBuilderClear(&builder);
+    return(NULL);
+}
+
+/*
+ * Analyzing strings
+ */
+
+/* A group that took part in a match, and the group whose element it
+ * goes in, 0 for the match element */
+typedef struct {
+    int container;
+    int number;
+    ptrdiff_t start;
+    ptrdiff_t end;
+} xp3MatchGroup;
+
+/* An element of a match being filled: its children are the groups
+ * from next up to last, and text up to end that they don't cover */
+typedef struct {
+    xmlNodePtr element;
+    size_t next;
+    size_t last;
+    ptrdiff_t pos;              /* the end of the text written so far */
+    ptrdiff_t end;
+} xp3MatchFrame;
+
+/* The state of fn:analyze-string, with room for every group */
+typedef struct {
+    xp3FuncCall *call;
+    xmlDocPtr doc;
+    xmlNsPtr ns;                /* the fn namespace, declared on the
+                                 * result element */
+    const xmlChar *input;
+    const xp3Regex *regex;
+    xp3MatchGroup *groups;      /* the groups of a match, sorted */
+    size_t *first;              /* first[n]: the first group in groups
+                                 * whose container is n or above */
+    xp3MatchFrame *frames;      /* the elements being filled */
+} xp3Analysis;
+
+/* Order groups by their container, then by position, as Saxon writes
+ * groups that are not nested in each other, then by number */
+static int
+compareMatchGroups(const void *first, const void *second) {
+    const xp3MatchGroup *a = first;
+    const xp3MatchGroup *b = second;
+
+    if (a->container != b->container)
+        return((a->container < b->container) ? -1 : 1);
+    if (a->start != b->start)
+        return((a->start < b->start) ? -1 : 1);
+    if (a->end != b->end)
+        return((a->end < b->end) ? -1 : 1);
+    if (a->number != b->number)
+        return((a->number < b->number) ? -1 : 1);
+    return(0);
+}
+
+/*
+ * The group whose element a group's element goes in: the innermost
+ * group around it in the pattern that took part in the match and
+ * whose last capture contains the group's last capture, or 0 for the
+ * match element (doc/DESIGN.md 6.3). When a repetition left the two
+ * captures apart, the groups are siblings.
+ */
+static int
+groupContainer(const xp3Regex *regex, const xp3RegexSpan *spans,
+               int group) {
+    const xp3RegexSpan *inner = &spans[group];
+    int outer = xp3RegexGroupParent(regex, group);
+
+    while (outer != 0) {
+        const xp3RegexSpan *span = &spans[outer];
+
+        if ((span->start >= 0) && (span->start <= inner->start) &&
+            (inner->end <= span->end))
+            return(outer);
+        outer = xp3RegexGroupParent(regex, outer);
+    }
+    return(0);
+}
+
+/* Add an element in the fn namespace, at a step each, so that the step
+ * limit bounds the size of the result. Returns it, or NULL after
+ * recording LIMIT or NO_MEMORY. */
+static xmlNodePtr
+addFnElement(xp3Analysis *an, xmlNodePtr parent, const char *name) {
+    xmlNodePtr element;
+
+    if (xp3FuncSteps(an->call, 1) < 0)
+        return(NULL);
+    element = xp3TreeAddElement(an->doc, parent, an->ns, name);
+    if (element == NULL)
+        xp3FuncError(an->call, XP3_ERR_NO_MEMORY, NULL);
+    return(element);
+}
+
+/* Add the text of the input from start up to end, if there is any.
+ * Returns 0, or -1 after recording NO_MEMORY. */
+static int
+addInputText(xp3Analysis *an, xmlNodePtr parent, ptrdiff_t start,
+             ptrdiff_t end) {
+    if (end <= start)
+        return(0);
+    if (xp3TreeAddText(an->doc, parent, an->input + start,
+                       (size_t) (end - start)) < 0) {
+        xp3FuncError(an->call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    return(0);
+}
+
+/* Add the element of a group, with its nr attribute. Returns it, or
+ * NULL after recording an error. */
+static xmlNodePtr
+addGroupElement(xp3Analysis *an, xmlNodePtr parent, int number) {
+    xmlNodePtr element = addFnElement(an, parent, "group");
+    char nr[16];
+
+    if (element == NULL)
+        return(NULL);
+    snprintf(nr, sizeof(nr), "%d", number);
+    if (xp3TreeSetAttribute(element, "nr", BAD_CAST nr) < 0) {
+        xp3FuncError(an->call, XP3_ERR_NO_MEMORY, NULL);
+        return(NULL);
+    }
+    return(element);
+}
+
+/* Sort the groups that took part in a match by their containers, and
+ * set an->first. Returns the number of groups. */
+static size_t
+sortMatchGroups(xp3Analysis *an, const xp3RegexSpan *spans) {
+    int groupCount = xp3RegexGroupCount(an->regex);
+    size_t count = 0;
+    size_t i;
+    int n;
+
+    for (n = 0; n <= groupCount + 1; n++)
+        an->first[n] = 0;
+    for (n = 1; n <= groupCount; n++) {
+        xp3MatchGroup *group;
+
+        if (spans[n].start < 0)
+            continue;
+        group = &an->groups[count++];
+        group->container = groupContainer(an->regex, spans, n);
+        group->number = n;
+        group->start = spans[n].start;
+        group->end = spans[n].end;
+    }
+    qsort(an->groups, count, sizeof(xp3MatchGroup), compareMatchGroups);
+
+    /* Count the children of each container, then sum them up */
+    for (i = 0; i < count; i++)
+        an->first[an->groups[i].container + 1]++;
+    for (n = 1; n <= groupCount + 1; n++)
+        an->first[n] += an->first[n - 1];
+    return(count);
+}
+
+/*
+ * Add the match element of a match, with the elements of its groups
+ * and the text between them, filled depth first with an->frames as
+ * the stack. Returns 0, or -1 after recording an error.
+ */
+static int
+addMatch(xp3Analysis *an, xmlNodePtr result, const xp3RegexSpan *spans) {
+    xmlNodePtr match = addFnElement(an, result, "match");
+    xp3MatchFrame *frame;
+    int depth = 0;
+
+    if (match == NULL)
+        return(-1);
+    sortMatchGroups(an, spans);
+    frame = &an->frames[0];
+    frame->element = match;
+    frame->next = an->first[0];
+    frame->last = an->first[1];
+    frame->pos = spans[0].start;
+    frame->end = spans[0].end;
+
+    while (depth >= 0) {
+        const xp3MatchGroup *group;
+        xp3MatchFrame *child;
+        xmlNodePtr element;
+
+        frame = &an->frames[depth];
+        if (frame->next == frame->last) {
+            if (addInputText(an, frame->element, frame->pos,
+                             frame->end) < 0)
+                return(-1);
+            depth--;
+            continue;
+        }
+        group = &an->groups[frame->next++];
+        if (addInputText(an, frame->element, frame->pos,
+                         group->start) < 0)
+            return(-1);
+        if (group->end > frame->pos)
+            frame->pos = group->end;
+        element = addGroupElement(an, frame->element, group->number);
+        if (element == NULL)
+            return(-1);
+        depth++;
+        child = &an->frames[depth];
+        child->element = element;
+        child->next = an->first[group->number];
+        child->last = an->first[group->number + 1];
+        child->pos = group->start;
+        child->end = group->end;
+    }
+    return(0);
+}
+
+/* Add a non-match element with the input from start up to end.
+ * Returns 0, or -1 after recording an error. */
+static int
+addNonMatch(xp3Analysis *an, xmlNodePtr result, ptrdiff_t start,
+            ptrdiff_t end) {
+    xmlNodePtr element = addFnElement(an, result, "non-match");
+
+    if (element == NULL)
+        return(-1);
+    return(addInputText(an, element, start, end));
+}
+
+/* Create the result element, the root of a tree of its own without a
+ * document node above it, and declare the fn namespace on it as the
+ * default. Returns it, or NULL after recording NO_MEMORY. */
+static xmlNodePtr
+newAnalysisResult(xp3Analysis *an) {
+    xp3Tree *tree = xp3FuncNewTree(an->call, NULL);
+    xmlNodePtr result;
+
+    if (tree == NULL)
+        return(NULL);
+    an->doc = tree->doc;
+    result = xp3TreeAddElement(an->doc, NULL, NULL,
+                               "analyze-string-result");
+    if (result == NULL) {
+        xp3FuncError(an->call, XP3_ERR_NO_MEMORY, NULL);
+        return(NULL);
+    }
+    tree->fragment = result;
+    an->ns = xp3TreeDeclareFnNs(result);
+    if (an->ns == NULL) {
+        xp3FuncError(an->call, XP3_ERR_NO_MEMORY, NULL);
+        return(NULL);
+    }
+    return(result);
+}
+
+/* Allocate the arrays of an analysis for every group of its regular
+ * expression. Returns 0, or -1 after recording NO_MEMORY. */
+static int
+analysisAlloc(xp3Analysis *an) {
+    size_t slots = (size_t) xp3RegexGroupCount(an->regex) + 2;
+
+    an->groups = xmlMalloc(slots * sizeof(xp3MatchGroup));
+    an->first = xmlMalloc(slots * sizeof(size_t));
+    an->frames = xmlMalloc(slots * sizeof(xp3MatchFrame));
+    if ((an->groups == NULL) || (an->first == NULL) ||
+        (an->frames == NULL)) {
+        xp3FuncError(an->call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    return(0);
+}
+
+static void
+analysisFree(xp3Analysis *an) {
+    xmlFree(an->groups);
+    xmlFree(an->first);
+    xmlFree(an->frames);
+}
+
+/**
+ * fn:analyze-string#2 and #3 (F&O 3.1, 5.6.6): an
+ * fn:analyze-string-result element, the root of a new tree, whose
+ * children are fn:match elements for the parts of the string that
+ * match the pattern, from the left and without overlaps, and
+ * fn:non-match elements for the parts between them. A match holds a
+ * fn:group element with an nr attribute for each group that took part
+ * in it, with its last capture; a group is nested in the group around
+ * it if its capture lies inside that group's (doc/DESIGN.md 6.3). The
+ * elements are in the fn namespace, declared as the default on the
+ * result, and the result's base URI is the static base URI. A pattern
+ * that matches the empty string raises FORX0003. The empty sequence is
+ * the empty string, which gives a result without children.
+ *
+ * @param call   the call
+ * @param args   the string (xs:string?), the pattern and the flags
+ *               (xs:string)
+ * @param count  2 or 3
+ * @returns the element, or NULL on error
+ */
+xp3Value *
+xp3FnAnalyzeString(xp3FuncCall *call, xp3Value **args, int count) {
+    const xmlChar *input = xp3FuncString(args[0]);
+    size_t len = strlen((const char *) input);
+    xp3RegexEntry *entry;
+    xp3RegexSteps *steps;
+    xp3Analysis an;
+    xmlNodePtr result;
+    xp3Value *value;
+    size_t pos = 0;
+
+    /* The string is read, and copied into the text of the result */
+    if (xp3FuncBytes(call, 2 * (uint64_t) len) < 0)
+        return(NULL);
+    entry = callRegex(call, xp3FuncString(args[1]),
+                      callFlags(args, count, 2), &steps);
+    if (entry == NULL)
+        return(NULL);
+    if (checkNoEmptyMatch(call, entry, steps, "fn:analyze-string") < 0)
+        return(NULL);
+
+    memset(&an, 0, sizeof(an));
+    an.call = call;
+    an.input = input;
+    an.regex = entry->regex;
+    if (analysisAlloc(&an) < 0)
+        goto error;
+    /* The evaluation holds the tree and frees it on an error */
+    result = newAnalysisResult(&an);
+    if (result == NULL)
+        goto error;
+    while (pos < len) {
+        const xp3RegexSpan *match = &entry->groups[0];
+        int found = searchFrom(call, entry, steps, input, len, pos);
+
+        if (found < 0)
+            goto error;
+        if (found == 0)
+            break;
+        /* Ruled out by checkNoEmptyMatch(), but would never end */
+        if (match->end == match->start) {
+            emptyMatchError(call, "fn:analyze-string");
+            goto error;
+        }
+        if ((size_t) match->start > pos) {
+            if (addNonMatch(&an, result, (ptrdiff_t) pos,
+                            match->start) < 0)
+                goto error;
+        }
+        if (addMatch(&an, result, entry->groups) < 0)
+            goto error;
+        pos = (size_t) match->end;
+    }
+    if (pos < len) {
+        if (addNonMatch(&an, result, (ptrdiff_t) pos, (ptrdiff_t) len) < 0)
+            goto error;
+    }
+    analysisFree(&an);
+
+    value = xp3ValueSingle(xp3ItemFromNode(result));
+    if (value == NULL)
+        xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+    return(value);
+
+error:
+    analysisFree(&an);
     return(NULL);
 }

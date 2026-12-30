@@ -62,6 +62,7 @@ set(XP3_SOURCES
     xp3fnmap.c
     xp3fnnode.c
     xp3fnnumeric.c
+    xp3fnparse.c
     xp3fnqname.c
     xp3fnregex.c
     xp3fnseq.c
@@ -76,6 +77,7 @@ set(XP3_SOURCES
     xp3parser.c
     xp3regex.c
     xp3static.c
+    xp3tree.c
     xp3types.c
     xp3unicode.c
     xp3value.c
@@ -162,7 +164,7 @@ if(BUILD_TESTING)
     # because the shared library only exports the public API.
     foreach(name error context lexer ast parser decimal value func static nodes eval
             unicode regex datetime fndatetime qname fnmisc fndoc fnformat map
-            array json)
+            array json tree nodefn)
         add_executable(test${name} test/test${name}.c test/testalloc.c
             test/testtap.c ${XP3_SOURCES})
         target_compile_definitions(test${name} PRIVATE XP3_STATIC)
@@ -318,6 +320,7 @@ if(XP3_BUILD_TOOLS)
             arrays
             atomic
             atomic-types
+            created-trees
             default-namespace
             doc-refused
             document

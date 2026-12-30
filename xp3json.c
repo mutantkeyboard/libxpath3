@@ -1,13 +1,22 @@
 /*
- * xp3json.c: parsing JSON into maps, arrays and atomic values
+ * xp3json.c: parsing JSON into maps, arrays and atomic values, or XML
  *
- * The parser of fn:parse-json and fn:json-doc (F&O 3.1, 17.5.1 and
- * 17.5.2, https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/).
+ * The parser of fn:parse-json, fn:json-doc and fn:json-to-xml (F&O
+ * 3.1, 17.5.1 to 17.5.3,
+ * https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/).
  * It reads a JSON text as RFC 7159, 2 defines it, after one optional
  * byte order mark, and makes an object a map with xs:string keys, an
  * array an array, a string an xs:string, a number an xs:double, true
  * and false xs:boolean values, and null the empty sequence, also as a
  * member of an array or the value of an entry.
+ *
+ * For fn:json-to-xml, the same parser builds the XML representation of
+ * JSON (17.4.2) instead, in a document the caller created: each value
+ * becomes an element in the fn namespace, appended to the element of
+ * the object or array it is in as soon as it is read, and a member of
+ * an object gets its key when it is complete. A number keeps its text.
+ * The map builder of an object then holds only the keys, to find
+ * duplicates.
  *
  * The parser is iterative: each object or array that is open has a
  * frame on a stack of its own, with the builder of its map or array, so
@@ -39,6 +48,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <libxml/tree.h>
 #include <libxml/xmlmemory.h>
 #include <libxml/xmlstring.h>
 
@@ -49,6 +59,7 @@
 #include "private/xp3func.h"
 #include "private/xp3json.h"
 #include "private/xp3map.h"
+#include "private/xp3tree.h"
 #include "private/xp3value.h"
 
 /* What reading a part of the text left: an error, the start of a
@@ -78,6 +89,7 @@ typedef struct {
     xp3ArrayBuilder array;      /* of an array */
     xp3Atomic *key;             /* of an object: the key whose value
                                  * comes next, one reference, or NULL */
+    xmlNodePtr element;         /* for XML: its map or array element */
 } xp3JsonFrame;
 
 typedef struct {
@@ -91,6 +103,12 @@ typedef struct {
     size_t depth;               /* frames in use */
     size_t cap;                 /* frames allocated */
     xp3StrBuf str;              /* the string being read, reused */
+    xmlDocPtr doc;              /* for XML: the document built, or NULL
+                                 * for maps and arrays */
+    xmlNsPtr ns;                /* for XML: the fn namespace, declared
+                                 * on the outermost element */
+    xmlNodePtr node;            /* for XML: the element of the value
+                                 * read last */
 } xp3JsonParser;
 
 /*
@@ -517,6 +535,117 @@ readName(xp3JsonParser *p, xp3Atomic **result) {
 }
 
 /*
+ * Elements of fn:json-to-xml
+ */
+
+/*
+ * Create the element of a value (F&O 3.1, 17.4.2) and append it to the
+ * element of the innermost object or array, or to the document as the
+ * outermost element, which declares the fn namespace as the default.
+ * Sets p->node to it. Returns 0, or -1 after recording NO_MEMORY.
+ */
+static int
+newElement(xp3JsonParser *p, const char *name) {
+    xmlNodePtr parent = (xmlNodePtr) p->doc;
+    xmlNodePtr element;
+
+    if (p->depth > 0)
+        parent = p->frames[p->depth - 1].element;
+    element = xp3TreeAddElement(p->doc, parent, p->ns, name);
+    if (element == NULL)
+        goto error;
+    if (p->ns == NULL) {
+        p->ns = xp3TreeDeclareFnNs(element);
+        if (p->ns == NULL)
+            goto error;
+    }
+    p->node = element;
+    return(0);
+
+error:
+    xp3FuncError(p->call, XP3_ERR_NO_MEMORY, NULL);
+    return(-1);
+}
+
+/* Add text to the element of the value read last, unless it is empty.
+ * Returns 0, or -1 after recording NO_MEMORY. */
+static int
+addText(xp3JsonParser *p, const xmlChar *text, size_t len) {
+    if (xp3TreeAddText(p->doc, p->node, text, len) < 0) {
+        xp3FuncError(p->call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    return(0);
+}
+
+/* Add an attribute in no namespace to an element. Returns 0, or -1
+ * after recording NO_MEMORY. */
+static int
+addAttribute(xp3JsonParser *p, xmlNodePtr element, const char *name,
+             const xmlChar *value) {
+    if (xp3TreeSetAttribute(element, name, value) < 0) {
+        xp3FuncError(p->call, XP3_ERR_NO_MEMORY, NULL);
+        return(-1);
+    }
+    return(0);
+}
+
+/*
+ * The escaped attribute of a string, or escaped-key of a key: true
+ * when the escape option kept an escape in it, that is, when it holds
+ * a backslash; never false (17.4.2). Returns 0 or -1.
+ */
+static int
+markEscaped(xp3JsonParser *p, xmlNodePtr element, const char *name,
+            const xmlChar *str) {
+    if (!p->options->escape || (xmlStrchr(str, '\\') == NULL))
+        return(0);
+    return(addAttribute(p, element, name, BAD_CAST "true"));
+}
+
+/* Make the number element of a number, with its text as it is in the
+ * JSON text (17.4.2). Returns XP3_JSON_VALUE or XP3_JSON_ERROR. */
+static int
+numberElement(xp3JsonParser *p, size_t start) {
+    if (newElement(p, "number") < 0)
+        return(XP3_JSON_ERROR);
+    if (addText(p, p->text + start, p->pos - start) < 0)
+        return(XP3_JSON_ERROR);
+    return(XP3_JSON_VALUE);
+}
+
+/* Make the element of true, false or null. Returns XP3_JSON_VALUE or
+ * XP3_JSON_ERROR. */
+static int
+literalElement(xp3JsonParser *p, const char *word) {
+    const char *name = "boolean";
+
+    if (word[0] == 'n')
+        name = "null";
+    if (newElement(p, name) < 0)
+        return(XP3_JSON_ERROR);
+    if ((word[0] != 'n') &&
+        (addText(p, BAD_CAST word, strlen(word)) < 0))
+        return(XP3_JSON_ERROR);
+    return(XP3_JSON_VALUE);
+}
+
+/* Make the string element of a string. Returns XP3_JSON_VALUE or
+ * XP3_JSON_ERROR. */
+static int
+stringElement(xp3JsonParser *p, const xp3Atomic *str) {
+    const xmlChar *text = str->u.str;
+
+    if (newElement(p, "string") < 0)
+        return(XP3_JSON_ERROR);
+    if (addText(p, text, strlen((const char *) text)) < 0)
+        return(XP3_JSON_ERROR);
+    if (markEscaped(p, p->node, "escaped", text) < 0)
+        return(XP3_JSON_ERROR);
+    return(XP3_JSON_VALUE);
+}
+
+/*
  * Values
  */
 
@@ -580,6 +709,8 @@ readNumber(xp3JsonParser *p, xp3Value **value) {
         }
     }
 
+    if (p->doc != NULL)
+        return(numberElement(p, start));
     len = p->pos - start;
     if (len >= sizeof(buf)) {
         copy = xmlMalloc(len + 1);
@@ -615,6 +746,8 @@ readLiteral(xp3JsonParser *p, const char *word, xp3Value **value) {
         return(XP3_JSON_ERROR);
     }
     p->pos += len;
+    if (p->doc != NULL)
+        return(literalElement(p, word));
     if (word[0] == 'n') {
         *value = xp3ValueEmpty();
         return(XP3_JSON_VALUE);
@@ -630,9 +763,15 @@ readLiteral(xp3JsonParser *p, const char *word, xp3Value **value) {
 static int
 readStringValue(xp3JsonParser *p, xp3Value **value) {
     xp3Atomic *str;
+    int ret;
 
     if (readString(p, &str) < 0)
         return(XP3_JSON_ERROR);
+    if (p->doc != NULL) {
+        ret = stringElement(p, str);
+        xp3AtomicUnref(str);
+        return(ret);
+    }
     *value = xp3FuncAtomic(p->call, str);
     if (*value == NULL)
         return(XP3_JSON_ERROR);
@@ -644,7 +783,8 @@ readStringValue(xp3JsonParser *p, xp3Value **value) {
  */
 
 /* Open an object or array: a frame, and a level of the evaluation's
- * depth (D97). Returns 0, or -1 after recording LIMIT or NO_MEMORY. */
+ * depth (D97). For XML, its element is the one read last. Returns 0,
+ * or -1 after recording LIMIT or NO_MEMORY. */
 static int
 pushFrame(xp3JsonParser *p, int isObject) {
     xp3JsonFrame *frame;
@@ -672,33 +812,46 @@ pushFrame(xp3JsonParser *p, int isObject) {
     p->depth++;
     frame->isObject = isObject;
     frame->key = NULL;
+    frame->element = p->node;
     xp3FuncMapBuilderInit(p->call, &frame->map);
     xp3FuncArrayBuilderInit(p->call, &frame->array);
     return(0);
 }
 
-/* Close the innermost frame. Returns its map or array, or NULL after
- * recording NO_MEMORY. */
-static xp3Value *
-popFrame(xp3JsonParser *p) {
+/* Close the innermost frame, which makes its map or array the value
+ * in *value; for XML, its element becomes the element read last.
+ * Returns XP3_JSON_VALUE, or XP3_JSON_ERROR after recording
+ * NO_MEMORY. */
+static int
+popFrame(xp3JsonParser *p, xp3Value **value) {
     xp3JsonFrame *frame;
     xp3Map *map;
-    xp3Value *value;
 
     p->depth--;
     frame = &p->frames[p->depth];
     xp3FuncLeave(p->call);
-    if (!frame->isObject)
-        return(xp3FuncArrayFinish(p->call, &frame->array));
+    if (p->doc != NULL) {
+        xp3MapBuilderClear(&frame->map);
+        p->node = frame->element;
+        return(XP3_JSON_VALUE);
+    }
+    if (!frame->isObject) {
+        *value = xp3FuncArrayFinish(p->call, &frame->array);
+        if (*value == NULL)
+            return(XP3_JSON_ERROR);
+        return(XP3_JSON_VALUE);
+    }
     map = xp3MapBuilderFinish(&frame->map);
     if (map == NULL) {
         xp3FuncError(p->call, XP3_ERR_NO_MEMORY, NULL);
-        return(NULL);
+        return(XP3_JSON_ERROR);
     }
-    value = xp3ValueSingle(xp3ItemFromMap(map));
-    if (value == NULL)
+    *value = xp3ValueSingle(xp3ItemFromMap(map));
+    if (*value == NULL) {
         xp3FuncError(p->call, XP3_ERR_NO_MEMORY, NULL);
-    return(value);
+        return(XP3_JSON_ERROR);
+    }
+    return(XP3_JSON_VALUE);
 }
 
 /* Abandon the frames that are open, after an error */
@@ -722,30 +875,30 @@ clearFrames(xp3JsonParser *p) {
  * says: keys compare as they are in the map, after escapes are
  * expanded or kept and characters replaced (D95), by op:same-key,
  * which for strings is the codepoint comparison 17.5.1 asks for.
- * Takes over key and value. Returns 0 or -1.
+ * Takes over key and value. Sets *found to whether the map had the key
+ * already. Returns 0 or -1.
  */
 static int
 putEntry(xp3JsonParser *p, xp3JsonFrame *frame, xp3Atomic *key,
-         xp3Value *value) {
+         xp3Value *value, int *found) {
     xp3JsonDuplicates duplicates = p->options->duplicates;
     xp3MapPutMode mode = XP3_MAP_KEEP;
     xp3MapWork work = { 0, 0 };
     xp3Atomic *kept = NULL;
     xp3ErrCode err;
-    int found;
     int ret = 0;
 
     if (duplicates == XP3_JSON_USE_LAST)
         mode = XP3_MAP_REPLACE;
     if (duplicates == XP3_JSON_REJECT)
         kept = xp3AtomicRef(key);
-    err = xp3MapBuilderPut(&frame->map, key, value, mode, &found, &work);
+    err = xp3MapBuilderPut(&frame->map, key, value, mode, found, &work);
     if (err != XP3_ERR_OK) {
         xp3FuncMapError(p->call, err);
         ret = -1;
     } else if (xp3FuncMapWork(p->call, &work) < 0) {
         ret = -1;
-    } else if (found && (kept != NULL)) {
+    } else if (*found && (kept != NULL)) {
         xp3FuncError(p->call, XP3_ERR_FOJS0003, "the key \"%.40s\" "
                      "appears twice in a JSON object",
                      (const char *) kept->u.str);
@@ -756,18 +909,61 @@ putEntry(xp3JsonParser *p, xp3JsonFrame *frame, xp3Atomic *key,
     return(ret);
 }
 
+/*
+ * For XML, give the element of a member of an object its key, as the
+ * duplicates option says: retain keeps every member, and otherwise the
+ * map builder of the object holds the keys seen, with no values, so
+ * that use-first drops the element of a key seen before and reject
+ * raises FOJS0003. Takes over key. Returns 0 or -1.
+ */
+static int
+keyElement(xp3JsonParser *p, xp3JsonFrame *frame, xp3Atomic *key) {
+    xmlNodePtr element = p->node;
+    int found = 0;
+    int ret;
+
+    if (p->options->duplicates != XP3_JSON_RETAIN) {
+        if (putEntry(p, frame, xp3AtomicRef(key), xp3ValueEmpty(),
+                     &found) < 0)
+            goto error;
+    }
+    if (found) {
+        xmlUnlinkNode(element);
+        xmlFreeNode(element);
+        xp3AtomicUnref(key);
+        return(0);
+    }
+    if (addAttribute(p, element, "key", key->u.str) < 0)
+        goto error;
+    ret = markEscaped(p, element, "escaped-key", key->u.str);
+    xp3AtomicUnref(key);
+    return(ret);
+
+error:
+    xp3AtomicUnref(key);
+    return(-1);
+}
+
 /* Add a complete value to the innermost object or array. Takes over
  * the value. Returns 0 or -1. */
 static int
 addValue(xp3JsonParser *p, xp3Value *value) {
     xp3JsonFrame *frame = &p->frames[p->depth - 1];
-    xp3Atomic *key;
+    xp3Atomic *key = NULL;
+    int found;
 
-    if (!frame->isObject)
+    if (frame->isObject) {
+        key = frame->key;
+        frame->key = NULL;
+    }
+    if (p->doc != NULL) {
+        if (key == NULL)
+            return(0);
+        return(keyElement(p, frame, key));
+    }
+    if (key == NULL)
         return(xp3FuncArrayAdd(p->call, &frame->array, value));
-    key = frame->key;
-    frame->key = NULL;
-    return(putEntry(p, frame, key, value));
+    return(putEntry(p, frame, key, value, &found));
 }
 
 /*
@@ -808,18 +1004,20 @@ readKey(xp3JsonParser *p) {
 static int
 readOpened(xp3JsonParser *p, int isObject, xp3Value **value) {
     int close = ']';
+    const char *name = "array";
 
-    if (isObject)
+    if (isObject) {
         close = '}';
+        name = "map";
+    }
+    if ((p->doc != NULL) && (newElement(p, name) < 0))
+        return(XP3_JSON_ERROR);
     if (pushFrame(p, isObject) < 0)
         return(XP3_JSON_ERROR);
     skipSpace(p);
     if (peek(p) == close) {
         p->pos++;
-        *value = popFrame(p);
-        if (*value == NULL)
-            return(XP3_JSON_ERROR);
-        return(XP3_JSON_VALUE);
+        return(popFrame(p, value));
     }
     if (isObject)
         return(readKey(p));
@@ -900,10 +1098,58 @@ readNext(xp3JsonParser *p, xp3Value **value) {
         return(XP3_JSON_ERROR);
     }
     p->pos++;
-    *value = popFrame(p);
-    if (*value == NULL)
-        return(XP3_JSON_ERROR);
-    return(XP3_JSON_VALUE);
+    return(popFrame(p, value));
+}
+
+/*
+ * Parse the whole text with a parser the caller set up: one value,
+ * after an optional byte order mark and with whitespace around it.
+ * Reading it counts its bytes as steps, and each value a step. Sets
+ * *result to the value, or to NULL for XML. Returns 0, or -1 after
+ * recording an error.
+ */
+static int
+parseText(xp3JsonParser *p, xp3Value **result) {
+    xp3Value *value = NULL;
+    int state;
+    int added;
+    int ret = -1;
+
+    *result = NULL;
+    if (xp3FuncBytes(p->call, p->len) < 0)
+        return(-1);
+    if ((p->len >= 3) && (memcmp(p->text, "\xEF\xBB\xBF", 3) == 0))
+        p->pos = 3;
+
+    state = readValue(p, &value);
+    for (;;) {
+        if (state == XP3_JSON_ERROR)
+            goto done;
+        if (state == XP3_JSON_MEMBER) {
+            state = readValue(p, &value);
+            continue;
+        }
+        if (p->depth == 0)
+            break;
+        added = addValue(p, value);
+        value = NULL;
+        if (added < 0)
+            goto done;
+        state = readNext(p, &value);
+    }
+    skipSpace(p);
+    if (p->pos < p->len) {
+        syntaxError(p, "the end of the text expected after the value");
+        goto done;
+    }
+    *result = value;
+    value = NULL;
+    ret = 0;
+
+done:
+    xp3ValueUnref(value);
+    clearFrames(p);
+    return(ret);
 }
 
 /**
@@ -929,10 +1175,7 @@ xp3Value *
 xp3JsonParse(xp3FuncCall *call, const xmlChar *text, size_t len,
              const xp3JsonOptions *options, const char *name) {
     xp3JsonParser p;
-    xp3Value *value = NULL;
-    xp3Value *result = NULL;
-    int state;
-    int added;
+    xp3Value *result;
 
     memset(&p, 0, sizeof(p));
     p.call = call;
@@ -940,39 +1183,45 @@ xp3JsonParse(xp3FuncCall *call, const xmlChar *text, size_t len,
     p.text = text;
     p.len = len;
     xp3StrBufInit(&p.str, name);
-    if (xp3FuncBytes(call, len) < 0)
-        return(NULL);
-    if ((len >= 3) && (memcmp(text, "\xEF\xBB\xBF", 3) == 0))
-        p.pos = 3;
-
-    state = readValue(&p, &value);
-    for (;;) {
-        if (state == XP3_JSON_ERROR)
-            goto done;
-        if (state == XP3_JSON_MEMBER) {
-            state = readValue(&p, &value);
-            continue;
-        }
-        if (p.depth == 0)
-            break;
-        added = addValue(&p, value);
-        value = NULL;
-        if (added < 0)
-            goto done;
-        state = readNext(&p, &value);
-    }
-    skipSpace(&p);
-    if (p.pos < p.len) {
-        syntaxError(&p, "the end of the text expected after the value");
-        goto done;
-    }
-    result = value;
-    value = NULL;
-
-done:
-    xp3ValueUnref(value);
-    clearFrames(&p);
+    parseText(&p, &result);
     xmlFree(p.frames);
     xmlFree(p.str.data);
     return(result);
+}
+
+/**
+ * Parse a JSON text into its XML representation (F&O 3.1, 17.4.2), as
+ * fn:json-to-xml does (17.5.3): the element of the outermost value
+ * becomes the only child of a document, and declares the fn namespace
+ * as the default. Elements, text and the key, escaped and escaped-key
+ * attributes are added as the text is read, and what is built when an
+ * error stops the parse stays in the document, which the caller frees.
+ * The text is read and checked as xp3JsonParse() reads it, with the
+ * same errors.
+ *
+ * @param call     the call of fn:json-to-xml
+ * @param text     the text in UTF-8
+ * @param len      its length in bytes
+ * @param options  the options, converted and checked
+ * @param doc      the document, empty
+ * @returns 0, or -1 after recording an error
+ */
+int
+xp3JsonParseXml(xp3FuncCall *call, const xmlChar *text, size_t len,
+                const xp3JsonOptions *options, xmlDocPtr doc) {
+    xp3JsonParser p;
+    xp3Value *result;
+    int ret;
+
+    memset(&p, 0, sizeof(p));
+    p.call = call;
+    p.options = options;
+    p.text = text;
+    p.len = len;
+    p.doc = doc;
+    xp3StrBufInit(&p.str, "fn:json-to-xml");
+    ret = parseText(&p, &result);
+    xmlFree(p.frames);
+    xmlFree(p.str.data);
+    return(ret);
 }

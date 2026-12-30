@@ -1,0 +1,9 @@
+# Trees the library builds: the element of fn:analyze-string with its
+# groups, an element of a document from fn:parse-xml with an entity of
+# its internal subset expanded, and the nodes of fn:parse-xml-fragment
+expr: analyze-string('a1b22', '([a-z])([0-9]+)'), parse-xml('<!DOCTYPE r [<!ENTITY e "&amp;x">]><r a="&e;"><s>t</s></r>')/r, parse-xml-fragment('x<y/>')/node()
+stdout:
+<analyze-string-result xmlns="http://www.w3.org/2005/xpath-functions"><match><group nr="1">a</group><group nr="2">1</group></match><match><group nr="1">b</group><group nr="2">22</group></match></analyze-string-result>
+<r a="&amp;x"><s>t</s></r>
+x
+<y/>

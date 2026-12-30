@@ -3072,8 +3072,8 @@ static const xp3EvalCase xp3Cases[] = {
       "error:FOTY0013" },
 
     /* Not implemented yet */
-    { "analyze-string('a', 'b')", "error:UNSUPPORTED" },
-    { "'a' => analyze-string('b')", "error:UNSUPPORTED" },
+    { "serialize('a')", "error:UNSUPPORTED" },
+    { "'a' => serialize()", "error:UNSUPPORTED" },
 };
 
 static xmlDocPtr
@@ -6437,13 +6437,13 @@ testErrorPositions(void) {
     check(xp3Evaluate(expr, NULL, NULL) == NULL, "no error wanted");
     xp3FreeExpr(expr);
 
-    expr = xp3Compile(NULL, BAD_CAST "analyze-string('a', 'b')", NULL);
+    expr = xp3Compile(NULL, BAD_CAST "serialize('a')", NULL);
     err = NULL;
     check((xp3Evaluate(expr, NULL, &err) == NULL) && (err != NULL) &&
           xmlStrEqual(xp3ErrorCode(err), BAD_CAST "UNSUPPORTED") &&
           (xp3ErrorNamespace(err) == NULL) &&
           (strstr((const char *) xp3ErrorMessage(err),
-                  " analyze-string#2 ") != NULL),
+                  " serialize#1 ") != NULL),
           "UNSUPPORTED names a function without its namespace");
     xp3ErrorFree(err);
     xp3FreeExpr(expr);

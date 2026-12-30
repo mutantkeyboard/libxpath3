@@ -36,7 +36,14 @@
  * fn:parse-json, a fallback function among the options, and reads it
  * with fn:json-doc, from a text resolver that each thread sets on its
  * own dynamic context, which serves a shared buffer and counts its
- * calls in the thread's state. The test checks every result; under
+ * calls in the thread's state. A twelfth builds trees with
+ * fn:parse-xml, fn:parse-xml-fragment, fn:json-to-xml and
+ * fn:analyze-string, writes one back with fn:xml-to-json, and returns
+ * nodes of a tree it built. Last, one thread reads the nodes of such a
+ * result while another reads the same nodes through a sequence made
+ * with xp3NewNodeSequence(), and each frees its own: the tree goes with
+ * whichever comes last, through a count that threads share
+ * (doc/DESIGN.md 4.6). The test checks every result; under
  * ThreadSanitizer (the clang:tsan CI job) it also checks that no two
  * threads write the same memory.
  *
@@ -216,6 +223,27 @@ static const char xp3ThreadJsonExpected[] =
 static const char xp3ThreadJsonText[] =
     "{\"a\": [1, 2.5], \"b\": \"\\u00e9\"}";
 
+/* Trees built from strings, JSON and a regular expression, one written
+ * back as JSON, and nodes of a built tree in the result */
+static const char xp3ThreadTreeExpr[] =
+    "let $p := parse-xml('<a k=\"' || $v || '\"><b>1</b><b>2</b></a>'), "
+    "$f := parse-xml-fragment('x<c/>' || $v), "
+    "$j := json-to-xml('{\"a\": [1, \"' || $v || '\"]}'), "
+    "$s := analyze-string($v, '(h)(a)?') "
+    "return (string($p/a/@k), count($f/node()), string($f), "
+    "xml-to-json($j), $s//fn:group ! string(), "
+    "$s/fn:non-match ! string(), $p/a is $p/a, "
+    "$p/a is parse-xml('<a/>')/a, $p//b)";
+
+static const char xp3ThreadTreeExpected[] =
+    "shared 3 xshared {\"a\":[1,\"shared\"]} h a s red true false 1 2";
+
+/* Read from a node of a built tree, the first b of xp3ThreadTreeExpr */
+static const char xp3ThreadReadExpr[] =
+    "(string(.), string(../@k), count(//b), string(root()/a/b[last()]))";
+
+static const char xp3ThreadReadExpected[] = "1 shared 2 2";
+
 /* Function items that outlive their expression: a closure, a focus
  * captured, a partial application over $v and a constructor */
 static const char xp3ThreadKeepExpr[] =
@@ -244,6 +272,8 @@ static xp3Expr *threadFuncExpr;
 static xp3Expr *threadMapExpr;
 static xp3Expr *threadKeepExpr;
 static xp3Expr *threadJsonExpr;
+static xp3Expr *threadTreeExpr;
+static xp3Expr *threadReadExpr;
 static char expected[4096];
 
 /* What one thread evaluates with and finds */
@@ -457,6 +487,12 @@ evaluateMany(void *arg) {
             state->mismatches++;
         xp3FreeSequence(result);
 
+        result = xp3Evaluate(threadTreeExpr, ctx, NULL);
+        describe(result, actual, sizeof(actual));
+        if ((result == NULL) || (strcmp(actual, xp3ThreadTreeExpected) != 0))
+            state->mismatches++;
+        xp3FreeSequence(result);
+
         if (i < XP3_KEPT) {
             state->kept[i] = xp3Evaluate(threadKeepExpr, ctx, NULL);
             if (xp3SequenceLength(state->kept[i]) != 4)
@@ -524,6 +560,39 @@ callManyKept(void *arg) {
     return(NULL);
 }
 
+/* A thread that reads a node of a built tree, then frees the sequence
+ * it reads the node from */
+typedef struct {
+    xp3Sequence *seq;
+    size_t index;               /* of the node in seq */
+    int mismatches;
+} xp3TreeReader;
+
+static void *
+readTree(void *arg) {
+    xp3TreeReader *reader = arg;
+    xp3DynamicContext *ctx = xp3NewDynamicContext();
+    char actual[256];
+    int i;
+
+    if ((ctx == NULL) ||
+        (xp3SetContextNode(ctx, xp3SequenceNode(reader->seq,
+                                                reader->index)) < 0))
+        reader->mismatches++;
+    for (i = 0; (reader->mismatches == 0) && (i < XP3_EVALUATIONS); i++) {
+        xp3Sequence *result = xp3Evaluate(threadReadExpr, ctx, NULL);
+
+        describe(result, actual, sizeof(actual));
+        if ((result == NULL) || (strcmp(actual, xp3ThreadReadExpected) != 0))
+            reader->mismatches++;
+        xp3FreeSequence(result);
+    }
+    xp3FreeDynamicContext(ctx);
+    xp3FreeSequence(reader->seq);
+    reader->seq = NULL;
+    return(NULL);
+}
+
 /* The shared document and expressions */
 static void
 testSetUp(void) {
@@ -566,13 +635,16 @@ testSetUp(void) {
     threadMapExpr = xp3Compile(sctx, BAD_CAST xp3ThreadMapExpr, NULL);
     threadKeepExpr = xp3Compile(sctx, BAD_CAST xp3ThreadKeepExpr, NULL);
     threadJsonExpr = xp3Compile(sctx, BAD_CAST xp3ThreadJsonExpr, NULL);
+    threadTreeExpr = xp3Compile(sctx, BAD_CAST xp3ThreadTreeExpr, NULL);
+    threadReadExpr = xp3Compile(sctx, BAD_CAST xp3ThreadReadExpr, NULL);
     xp3FreeStaticContext(sctx);
     xp3TestCheck((threadExpr != NULL) && (threadExtExpr != NULL) &&
                  (threadRegexExpr != NULL) && (threadClockExpr != NULL) &&
                  (threadQNameExpr != NULL) && (threadIdExpr != NULL) &&
                  (threadDocExpr != NULL) && (threadFormatExpr != NULL) &&
                  (threadFuncExpr != NULL) && (threadMapExpr != NULL) &&
-                 (threadKeepExpr != NULL) && (threadJsonExpr != NULL),
+                 (threadKeepExpr != NULL) && (threadJsonExpr != NULL) &&
+                 (threadTreeExpr != NULL) && (threadReadExpr != NULL),
                  "expression compiled");
 }
 
@@ -647,6 +719,57 @@ testManyThreads(void) {
     }
 }
 
+/* Two threads read the same nodes of a built tree, one through the
+ * result that holds them, one through a sequence made from them, and
+ * each frees its own */
+static void
+testSharedTree(void) {
+    xp3DynamicContext *ctx = newThreadContext();
+    xp3TreeReader readers[2];
+    pthread_t threads[2];
+    xmlNodePtr nodes[1];
+    xp3Sequence *result = NULL;
+    size_t length;
+    int created = 0;
+    int i;
+
+    if (ctx != NULL)
+        result = xp3Evaluate(threadTreeExpr, ctx, NULL);
+    xp3FreeDynamicContext(ctx);
+    /* The first b of the result, read from the result and from a
+     * sequence of its own */
+    length = xp3SequenceLength(result);
+    nodes[0] = NULL;
+    if (length >= 2)
+        nodes[0] = xp3SequenceNode(result, length - 2);
+    memset(readers, 0, sizeof(readers));
+    readers[0].seq = result;
+    readers[0].index = length - 2;
+    if (nodes[0] != NULL)
+        readers[1].seq = xp3NewNodeSequence(nodes, 1);
+    if (readers[1].seq == NULL) {
+        xp3TestFail("node sequence made");
+        xp3FreeSequence(readers[0].seq);
+        return;
+    }
+
+    for (i = 0; i < 2; i++) {
+        if (pthread_create(&threads[i], NULL, readTree, &readers[i]) != 0) {
+            xp3TestFail("thread %d not created", i);
+            break;
+        }
+        created++;
+    }
+    for (i = 0; i < created; i++)
+        pthread_join(threads[i], NULL);
+    for (i = 0; i < 2; i++) {
+        if (readers[i].mismatches > 0)
+            xp3TestFail("reader %d got %d wrong results", i,
+                        readers[i].mismatches);
+        xp3FreeSequence(readers[i].seq);
+    }
+}
+
 int
 main(void) {
     xmlInitParser();
@@ -656,6 +779,7 @@ main(void) {
     if (xp3TestFailures() == 0) {
         XP3_TEST_RUN(testOneThread);
         XP3_TEST_RUN(testManyThreads);
+        XP3_TEST_RUN(testSharedTree);
     }
 
     xp3FreeExpr(threadExpr);
@@ -670,6 +794,8 @@ main(void) {
     xp3FreeExpr(threadMapExpr);
     xp3FreeExpr(threadKeepExpr);
     xp3FreeExpr(threadJsonExpr);
+    xp3FreeExpr(threadTreeExpr);
+    xp3FreeExpr(threadReadExpr);
     xmlFreeDoc(threadDoc);
     xmlFreeDoc(threadOtherDoc);
     return(xp3TestDone());

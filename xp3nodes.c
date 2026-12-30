@@ -998,11 +998,19 @@ xp3DocOrderSort(xp3DocOrder *order, xp3Item *items, size_t *count) {
     }
     qsort(sorted, *count, sizeof(xp3OrderedNode), compareOrdered);
 
+    /* Each item holds what its node needs (xp3ItemFromNode()), and
+     * sorting keeps the nodes of each tree, so the items are rewritten
+     * as they are and only a duplicate releases its own */
     kept = 0;
     for (i = 0; i < *count; i++) {
+        xp3Item item;
+
+        item.kind = XP3_ITEM_NODE;
+        item.u.node = sorted[i].node;
         if ((kept > 0) && (sorted[i].position == sorted[i - 1].position))
-            continue;
-        items[kept++] = xp3ItemFromNode(sorted[i].node);
+            xp3ItemUnref(item);
+        else
+            items[kept++] = item;
     }
     *count = kept;
     xmlFree(sorted);

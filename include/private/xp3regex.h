@@ -108,6 +108,13 @@ int
 xp3RegexGroupCount(const xp3Regex *regex);
 
 /**
+ * The innermost capturing group whose parentheses contain a group in
+ * the pattern, or 0 for none. Group is from 1 to xp3RegexGroupCount().
+ */
+int
+xp3RegexGroupParent(const xp3Regex *regex, int group);
+
+/**
  * The work of compiling, in operations as searches count them: the
  * instructions of the program, or the nodes parsed if it was too large
  * to build. The caller charges them (xp3RegexChargeOperations()).

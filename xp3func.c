@@ -135,6 +135,8 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_REPLACE_4] = xp3FnReplace,
     [XP3_FN_TOKENIZE_2] = xp3FnTokenizeRegex,
     [XP3_FN_TOKENIZE_3] = xp3FnTokenizeRegex,
+    [XP3_FN_ANALYZE_STRING_2] = xp3FnAnalyzeString,
+    [XP3_FN_ANALYZE_STRING_3] = xp3FnAnalyzeString,
     /* URIs (6) */
     [XP3_FN_RESOLVE_URI_1] = xp3FnResolveUri,
     [XP3_FN_RESOLVE_URI_2] = xp3FnResolveUri,
@@ -257,6 +259,9 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_COLLECTION_1] = xp3FnCollection,
     [XP3_FN_URI_COLLECTION_0] = xp3FnCollection,
     [XP3_FN_URI_COLLECTION_1] = xp3FnCollection,
+    /* Parsing (14.7) */
+    [XP3_FN_PARSE_XML_1] = xp3FnParseXml,
+    [XP3_FN_PARSE_XML_FRAGMENT_1] = xp3FnParseXmlFragment,
     /* Context functions (15) */
     [XP3_FN_POSITION_0] = xp3FnPosition,
     [XP3_FN_LAST_0] = xp3FnLast,
@@ -318,7 +323,11 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_PARSE_JSON_1] = xp3FnParseJson,
     [XP3_FN_PARSE_JSON_2] = xp3FnParseJson,
     [XP3_FN_JSON_DOC_1] = xp3FnJsonDoc,
-    [XP3_FN_JSON_DOC_2] = xp3FnJsonDoc
+    [XP3_FN_JSON_DOC_2] = xp3FnJsonDoc,
+    [XP3_FN_JSON_TO_XML_1] = xp3FnJsonToXml,
+    [XP3_FN_JSON_TO_XML_2] = xp3FnJsonToXml,
+    [XP3_FN_XML_TO_JSON_1] = xp3FnXmlToJson,
+    [XP3_FN_XML_TO_JSON_2] = xp3FnXmlToJson
 };
 
 /* Indexed by xp3FuncNamespace */

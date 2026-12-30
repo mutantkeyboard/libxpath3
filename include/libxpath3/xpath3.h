@@ -55,6 +55,15 @@ typedef struct _xp3DynamicContext xp3DynamicContext;
  * A sequence of items, the value of every XPath expression. Sequences
  * are immutable and reference counted: one reference never belongs to
  * more than one thread at a time.
+ *
+ * A node of the application's documents is borrowed: the document must
+ * outlive every sequence that holds the node. A node of a tree that
+ * fn:analyze-string, fn:json-to-xml, fn:parse-xml or
+ * fn:parse-xml-fragment built is held instead: its tree outlives the
+ * expression and the dynamic context, and is freed with the last
+ * sequence that holds one of its nodes, those of xp3NewNodeSequence()
+ * and xp3SequenceRef() included. Such a tree must be neither changed
+ * nor freed by the application.
  */
 typedef struct _xp3Value xp3Sequence;
 
@@ -524,7 +533,8 @@ XP3PUBFUN int
 						 xp3AtomicType ancestor);
 
 /*
- * Sequences
+ * Sequences. A node that xp3SequenceNode() returns from a tree the
+ * library built stays valid while the sequence lives (xp3Sequence).
  */
 XP3PUBFUN xp3Sequence *
 		    xp3NewNodeSequence		(xmlNodePtr *nodes,

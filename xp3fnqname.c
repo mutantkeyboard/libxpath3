@@ -159,7 +159,8 @@ xp3FnResolveQName(xp3FuncCall *call, xp3Value **args, int count) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
         return(NULL);
     }
-    /* A node item holds no reference */
+    /* The argument keeps the node's tree */
+    xp3ItemUnref(item);
     element = item.u.node;
 
     if (parseArgument(call, lexical, &qname) < 0)

@@ -1,5 +1,6 @@
 /*
- * xp3json.c: a libFuzzer target to test fn:parse-json and fn:json-doc
+ * xp3json.c: a libFuzzer target to test fn:parse-json, fn:json-doc,
+ * fn:json-to-xml and fn:xml-to-json
  *
  * The input starts with a three-byte header. The first byte selects
  * the options and the function: bit 0 sets liberal, bits 1 and 2 pick
@@ -9,20 +10,27 @@
  * the decoder reads as UTF-8, UTF-16 or UTF-32, instead of passing it
  * to fn:parse-json as a string. Such a string ends at the first NUL
  * byte, and bytes that aren't UTF-8 are replaced by U+FFFD first, as
- * strings the API takes are UTF-8. The next two bytes are a
- * big-endian allocation-failure position, 0 for none. The rest is the
- * JSON text.
+ * strings the API takes are UTF-8. Bit 6 passes the string to
+ * fn:json-to-xml instead, whatever bit 5 says, with retain in place of
+ * use-last. The next two bytes are a big-endian allocation-failure
+ * position, 0 for none. The rest is the JSON text.
  *
  * Without an allocation failure, the call must give a result or one of
  * the errors it can raise: FOJS0001 for text that isn't JSON, FOJS0003
  * only with duplicates reject, FOJS0005 only for a fallback function
  * with escape, FOUT1190 only from fn:json-doc, and XPDY0130 at a limit.
- * Two invariants are checked as well, with fn:deep-equal:
+ * Invariants are checked as well, with fn:deep-equal:
  *
  * - a text that parses without liberal parses with liberal too, to the
  *   same value, as liberal only accepts more;
  * - a text that parses with duplicates reject has no key twice, so it
- *   gives the same value with use-first and use-last.
+ *   gives the same value with use-first and use-last;
+ * - fn:json-to-xml accepts exactly the texts fn:parse-json accepts
+ *   with the same options, and raises the same errors, a limit apart;
+ * - for a text fn:json-to-xml accepts with duplicates reject,
+ *   parse-json(xml-to-json(json-to-xml($t, $o)), $o) is deep-equal to
+ *   parse-json($t, $o), unless a number is too large for xs:double,
+ *   which fn:xml-to-json rejects with FOJS0006.
  *
  * With an allocation failure, the call is evaluated once, and the
  * failure must end in NO_MEMORY, never in a result and never in
@@ -66,14 +74,21 @@
 #define XP3_FUZZ_ESCAPE 0x08
 #define XP3_FUZZ_FALLBACK 0x10
 #define XP3_FUZZ_JSON_DOC 0x20
+#define XP3_FUZZ_JSON_TO_XML 0x40
 
-/* The values of duplicates the second and third bits pick; the fourth
- * leaves the option out */
+/* The values of duplicates the second and third bits pick, for
+ * fn:parse-json and for fn:json-to-xml; the fourth leaves the option
+ * out */
 static const char *const xp3FuzzDuplicates[] = {
     "use-first", "use-last", "reject", NULL
 };
 
+static const char *const xp3FuzzXmlDuplicates[] = {
+    "use-first", "retain", "reject", NULL
+};
+
 #define XP3_FUZZ_REJECT 2
+#define XP3_FUZZ_OMITTED 3
 
 /* The options and the function of one call */
 typedef struct {
@@ -82,6 +97,7 @@ typedef struct {
     int escape;
     int fallback;
     int jsonDoc;
+    int jsonToXml;
 } xp3FuzzCall;
 
 static xp3StaticContext *fuzzCtx;
@@ -135,18 +151,17 @@ LLVMFuzzerInitialize(int *argc, char ***argv) {
     return(0);
 }
 
-/* The expression of a call, with its options in a map constructor */
+/* The options of a call, a map constructor */
 static void
-buildExpression(const xp3FuzzCall *fc, char *out, size_t size) {
+buildOptions(const xp3FuzzCall *fc, char *out, size_t size) {
     const char *duplicates = xp3FuzzDuplicates[fc->duplicates];
-    const char *call = "parse-json($t";
     char option[64];
     const char *liberal = "false()";
     const char *escape = "false()";
     const char *fallback = "";
 
-    if (fc->jsonDoc)
-        call = "json-doc('in.json'";
+    if (fc->jsonToXml)
+        duplicates = xp3FuzzXmlDuplicates[fc->duplicates];
     if (fc->liberal)
         liberal = "true()";
     if (fc->escape)
@@ -157,8 +172,32 @@ buildExpression(const xp3FuzzCall *fc, char *out, size_t size) {
     if (duplicates != NULL)
         snprintf(option, sizeof(option), ", 'duplicates': '%s'",
                  duplicates);
-    snprintf(out, size, "%s, map { 'liberal': %s, 'escape': %s%s%s })",
-             call, liberal, escape, option, fallback);
+    snprintf(out, size, "map { 'liberal': %s, 'escape': %s%s%s }",
+             liberal, escape, option, fallback);
+}
+
+/* The expression of a call */
+static void
+buildExpression(const xp3FuzzCall *fc, char *out, size_t size) {
+    const char *call = "parse-json($t";
+    char options[192];
+
+    if (fc->jsonToXml)
+        call = "json-to-xml($t";
+    else if (fc->jsonDoc)
+        call = "json-doc('in.json'";
+    buildOptions(fc, options, sizeof(options));
+    snprintf(out, size, "%s, %s)", call, options);
+}
+
+/* The round trip of fn:json-to-xml through fn:xml-to-json, parsed */
+static void
+buildRoundTrip(const xp3FuzzCall *fc, char *out, size_t size) {
+    char options[192];
+
+    buildOptions(fc, options, sizeof(options));
+    snprintf(out, size, "parse-json(xml-to-json(json-to-xml($t, %s)), %s)",
+             options, options);
 }
 
 /* A dynamic context with $t bound to the text, or NULL if memory ran
@@ -194,22 +233,30 @@ newDynamicContext(const unsigned char *text, size_t len) {
     return(ctx);
 }
 
-/* Compile and evaluate a call. Returns its result, or NULL with the
- * error in *err. */
+/* Compile and evaluate an expression. Returns its result, or NULL
+ * with the error in *err. */
 static xp3Sequence *
-evaluateCall(const xp3FuzzCall *fc, xp3DynamicContext *ctx,
-             xp3Error **err) {
-    char expr[256];
+evaluateText(const char *expr, xp3DynamicContext *ctx, xp3Error **err) {
     xp3Expr *compiled;
     xp3Sequence *result;
 
-    buildExpression(fc, expr, sizeof(expr));
     compiled = xp3Compile(fuzzCtx, BAD_CAST expr, err);
     if (compiled == NULL)
         return(NULL);
     result = xp3Evaluate(compiled, ctx, err);
     xp3FreeExpr(compiled);
     return(result);
+}
+
+/* Compile and evaluate a call. Returns its result, or NULL with the
+ * error in *err. */
+static xp3Sequence *
+evaluateCall(const xp3FuzzCall *fc, xp3DynamicContext *ctx,
+             xp3Error **err) {
+    char expr[512];
+
+    buildExpression(fc, expr, sizeof(expr));
+    return(evaluateText(expr, ctx, err));
 }
 
 /* Whether a call may raise this error */
@@ -231,25 +278,15 @@ isExpectedError(const xp3FuzzCall *fc, const xp3Error *err) {
 }
 
 /*
- * Evaluate a call with other options, which must give a value
- * deep-equal to first, or stop at a limit
+ * Check that a value is deep-equal to first, or that comparing them
+ * stops at a limit. Takes over other.
  */
 static void
-checkSameValue(const xp3FuzzCall *fc, xp3DynamicContext *ctx,
-               xp3Sequence *first, const char *what) {
+checkDeepEqual(xp3DynamicContext *ctx, xp3Sequence *first,
+               xp3Sequence *other, const char *what) {
     xp3Error *err = NULL;
-    xp3Sequence *other = evaluateCall(fc, ctx, &err);
     xp3Sequence *equal = NULL;
 
-    if (other == NULL) {
-        if (err->code != XP3_ERR_LIMIT) {
-            fprintf(stderr, "xp3json: %s raises %s\n", what,
-                    (const char *) xp3ErrorCode(err));
-            abort();
-        }
-        xp3ErrorFree(err);
-        return;
-    }
     if ((xp3BindVariable(ctx, NULL, BAD_CAST "a", first) < 0) ||
         (xp3BindVariable(ctx, NULL, BAD_CAST "b", other) < 0)) {
         fprintf(stderr, "xp3json: out of memory\n");
@@ -268,6 +305,114 @@ checkSameValue(const xp3FuzzCall *fc, xp3DynamicContext *ctx,
     xp3FreeSequence(equal);
     xp3FreeSequence(other);
     xp3ErrorFree(err);
+}
+
+/*
+ * Evaluate a call with other options, which must give a value
+ * deep-equal to first, or stop at a limit
+ */
+static void
+checkSameValue(const xp3FuzzCall *fc, xp3DynamicContext *ctx,
+               xp3Sequence *first, const char *what) {
+    xp3Error *err = NULL;
+    xp3Sequence *other = evaluateCall(fc, ctx, &err);
+
+    if (other == NULL) {
+        if (err->code != XP3_ERR_LIMIT) {
+            fprintf(stderr, "xp3json: %s raises %s\n", what,
+                    (const char *) xp3ErrorCode(err));
+            abort();
+        }
+        xp3ErrorFree(err);
+        return;
+    }
+    checkDeepEqual(ctx, first, other, what);
+}
+
+/* Whether the result of fn:json-to-xml holds a number too large for
+ * xs:double, which fn:xml-to-json rejects */
+static int
+hasInfiniteNumber(const xp3FuzzCall *fc, xp3DynamicContext *ctx) {
+    xp3Error *err = NULL;
+    xp3Sequence *found;
+    char options[192];
+    char expr[512];
+    int ret;
+
+    buildOptions(fc, options, sizeof(options));
+    snprintf(expr, sizeof(expr), "exists(json-to-xml($t, %s)//*:number"
+             "[abs(number(.)) eq xs:double('INF')])", options);
+    found = evaluateText(expr, ctx, &err);
+    ret = (found != NULL) && (xp3SequenceBoolean(found, 0) == 1);
+    xp3FreeSequence(found);
+    xp3ErrorFree(err);
+    return(ret);
+}
+
+/*
+ * The invariants of fn:json-to-xml, whose call gave result or err:
+ * fn:parse-json with the same options accepts the same text, and with
+ * duplicates reject, the round trip through fn:xml-to-json gives what
+ * fn:parse-json gives
+ */
+static void
+checkJsonToXml(const xp3FuzzCall *fc, xp3DynamicContext *ctx,
+               const xp3Sequence *result, const xp3Error *err) {
+    xp3FuzzCall parse = *fc;
+    xp3Error *parseErr = NULL;
+    xp3Error *tripErr = NULL;
+    xp3Sequence *parsed;
+    xp3Sequence *trip;
+    char expr[512];
+
+    parse.jsonToXml = 0;
+    parse.jsonDoc = 0;
+    if (parse.duplicates == 1)
+        parse.duplicates = XP3_FUZZ_OMITTED;
+    parsed = evaluateCall(&parse, ctx, &parseErr);
+    if ((parsed == NULL) && (parseErr->code == XP3_ERR_LIMIT))
+        goto done;
+    if ((result == NULL) && (err->code == XP3_ERR_LIMIT))
+        goto done;
+    if ((parsed == NULL) != (result == NULL)) {
+        const xp3Error *raised = err;
+
+        if (parsed == NULL)
+            raised = parseErr;
+        fprintf(stderr, "xp3json: only one of json-to-xml and parse-json "
+                "accepts the text, the other raises %s\n",
+                (const char *) xp3ErrorCode(raised));
+        abort();
+    }
+    if ((parsed == NULL) && (parseErr->code != err->code)) {
+        fprintf(stderr, "xp3json: json-to-xml raises %s, parse-json %s\n",
+                (const char *) xp3ErrorCode(err),
+                (const char *) xp3ErrorCode(parseErr));
+        abort();
+    }
+    if ((parsed == NULL) || (fc->duplicates != XP3_FUZZ_REJECT))
+        goto done;
+
+    buildRoundTrip(fc, expr, sizeof(expr));
+    trip = evaluateText(expr, ctx, &tripErr);
+    if (trip == NULL) {
+        int infinite = (tripErr->code == XP3_ERR_FOJS0006) &&
+                       hasInfiniteNumber(fc, ctx);
+
+        if ((tripErr->code != XP3_ERR_LIMIT) && !infinite) {
+            fprintf(stderr, "xp3json: the round trip raises %s: %s\n",
+                    (const char *) xp3ErrorCode(tripErr),
+                    (const char *) xp3ErrorMessage(tripErr));
+            abort();
+        }
+        goto done;
+    }
+    checkDeepEqual(ctx, parsed, trip, "the round trip");
+
+done:
+    xp3FreeSequence(parsed);
+    xp3ErrorFree(parseErr);
+    xp3ErrorFree(tripErr);
 }
 
 /* Evaluate the call of the input, check its outcome and the
@@ -290,6 +435,8 @@ checkCall(const xp3FuzzCall *fc, const unsigned char *text, size_t len) {
                 (const char *) xp3ErrorMessage(err));
         abort();
     }
+    if (fc->jsonToXml)
+        checkJsonToXml(fc, ctx, result, err);
     if (result == NULL)
         goto done;
 
@@ -367,6 +514,9 @@ LLVMFuzzerTestOneInput(const char *data, size_t size) {
     fc.escape = ((bytes[0] & XP3_FUZZ_ESCAPE) != 0);
     fc.fallback = ((bytes[0] & XP3_FUZZ_FALLBACK) != 0);
     fc.jsonDoc = ((bytes[0] & XP3_FUZZ_JSON_DOC) != 0);
+    fc.jsonToXml = ((bytes[0] & XP3_FUZZ_JSON_TO_XML) != 0);
+    if (fc.jsonToXml)
+        fc.jsonDoc = 0;
     failurePos = ((size_t) bytes[1] << 8) | bytes[2];
     fuzzText = bytes + 3;
     fuzzTextSize = size - 3;

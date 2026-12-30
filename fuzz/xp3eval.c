@@ -36,7 +36,12 @@
  * other.xml; any other URI has none. Nothing is read from files. Nodes
  * of two trees are in the order in which the evaluation first indexed
  * the trees, which optimizing changes (doc/DESIGN.md 4.5), so when
- * other.xml was asked for, the results aren't compared.
+ * other.xml was asked for, the results aren't compared. The same holds
+ * for the trees that fn:analyze-string, fn:parse-xml,
+ * fn:parse-xml-fragment and fn:json-to-xml build (4.6): results aren't
+ * compared when the expression names one of them, or fn:function-lookup,
+ * which can reach them by a name it computes. Their nodes are
+ * described as "#new".
  *
  * Built with -DXP3_FUZZ_DRIVER, the file gets a main() that replays
  * files given as arguments, as xp3parse.c does.
@@ -67,6 +72,7 @@
 #include "private/xp3map.h"
 #include "private/xp3nodes.h"
 #include "private/xp3static.h"
+#include "private/xp3tree.h"
 #include "private/xp3types.h"
 #include "private/xp3value.h"
 #include "../test/testalloc.h"
@@ -95,6 +101,11 @@ static const char xp3FuzzDoc[] =
     "text<![CDATA[cdata]]><a id='i1' k='v'>one<a id='i2'><b/>two</a>"
     "<b ex:at='x'/></a><!--c--><?pi data?><b id='i3'>"
     "<a id='i4'>3</a><ex:c>4.5</ex:c></b>tail</r>";
+
+/* Names in an expression that mean it may build trees of its own */
+static const char *const xp3FuzzBuilders[] = {
+    "analyze-string", "parse-xml", "json-to-xml", "function-lookup", NULL
+};
 
 /* The second document of fn:doc */
 static const char xp3FuzzOtherDoc[] =
@@ -354,7 +365,9 @@ describeItems(xp3Description *desc, const xp3Value *value, int depth) {
 
     xp3IterInit(&iter, value);
     while (!isFull(desc) && (xp3IterNext(&iter, &item) > 0)) {
-        if (item.kind == XP3_ITEM_NODE)
+        if ((item.kind == XP3_ITEM_NODE) && (xp3TreeOf(item.u.node) != NULL))
+            put(desc, " #new");
+        else if (item.kind == XP3_ITEM_NODE)
             put(desc, " #%ld", (long) (intptr_t) item.u.node->_private);
         else if (item.kind == XP3_ITEM_ATOMIC)
             describeAtomic(desc, item.u.atomic);
@@ -395,6 +408,24 @@ isSoftError(const xp3Error *err) {
         return(0);
     return((err->code == XP3_ERR_LIMIT) ||
            (err->code == XP3_ERR_UNSUPPORTED));
+}
+
+/* Whether an expression names a function that builds a tree, or
+ * fn:function-lookup */
+static int
+buildsTrees(const char *data, size_t size) {
+    size_t i;
+    size_t pos;
+
+    for (i = 0; xp3FuzzBuilders[i] != NULL; i++) {
+        size_t len = strlen(xp3FuzzBuilders[i]);
+
+        for (pos = 0; pos + len <= size; pos++) {
+            if (memcmp(data + pos, xp3FuzzBuilders[i], len) == 0)
+                return(1);
+        }
+    }
+    return(0);
 }
 
 /* Compile and evaluate both ways, and compare */
@@ -443,7 +474,7 @@ compareBothWays(int level, xmlNodePtr contextNode, const char *data,
     optimizedResult = xp3Evaluate(optimized, ctx, &optimizedErr);
     plainResult = xp3Evaluate(plain, ctx, &plainErr);
     xp3FreeDynamicContext(ctx);
-    if (fuzzOtherServed)
+    if (fuzzOtherServed || buildsTrees(data, size))
         goto done;
 
     if ((optimizedResult != NULL) && (plainResult != NULL)) {

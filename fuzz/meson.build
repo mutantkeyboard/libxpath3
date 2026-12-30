@@ -50,6 +50,8 @@ test('fuzz-replay', fuzz_replay, args: fuzz_seed)
 
 # The evaluation fuzzer compares optimized and unoptimized evaluation
 fuzz_eval_seed = files(
+    'seed-eval/analyze_string',
+    'seed-eval/analyze_string_errors',
     'seed-eval/arrays',
     'seed-eval/arrays_apply_find',
     'seed-eval/arrays_atomize',
@@ -62,6 +64,7 @@ fuzz_eval_seed = files(
     'seed-eval/constants',
     'seed-eval/context_attr',
     'seed-eval/context_text',
+    'seed-eval/created_inject',
     'seed-eval/dates_aggregate',
     'seed-eval/dates_arith',
     'seed-eval/dates_arith_errors',
@@ -112,6 +115,7 @@ fuzz_eval_seed = files(
     'seed-eval/json_inject',
     'seed-eval/json_level30',
     'seed-eval/json_options',
+    'seed-eval/json_to_xml',
     'seed-eval/level20',
     'seed-eval/maps',
     'seed-eval/maps_errors',
@@ -124,6 +128,8 @@ fuzz_eval_seed = files(
     'seed-eval/misc_errors',
     'seed-eval/misc_inject',
     'seed-eval/mixed_depth',
+    'seed-eval/parse_xml',
+    'seed-eval/parse_xml_fragment',
     'seed-eval/paths',
     'seed-eval/pruning',
     'seed-eval/qname',
@@ -139,6 +145,7 @@ fuzz_eval_seed = files(
     'seed-eval/simple_map',
     'seed-eval/skipped_error',
     'seed-eval/unicode',
+    'seed-eval/xml_to_json',
 )
 
 fuzz_eval_replay = executable(
@@ -216,6 +223,14 @@ fuzz_json_seed = files(
     'seed-json/strings',
     'seed-json/syntax',
     'seed-json/values',
+    'seed-json/xml_deep',
+    'seed-json/xml_escape',
+    'seed-json/xml_fallback',
+    'seed-json/xml_inject',
+    'seed-json/xml_liberal',
+    'seed-json/xml_numbers',
+    'seed-json/xml_reject',
+    'seed-json/xml_retain',
 )
 
 fuzz_json_replay = executable(

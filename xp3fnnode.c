@@ -62,8 +62,10 @@ argNode(xp3FuncCall *call, xp3Value **args, int count, xmlNodePtr *node) {
     } else if (xp3ValueItemAt(args[0], 0, &item) <= 0) {
         xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
         return(-1);
+    } else {
+        /* The argument keeps the node's tree */
+        xp3ItemUnref(item);
     }
-    /* A node item holds no reference */
     *node = item.u.node;
     return(1);
 }
@@ -305,10 +307,18 @@ extremeNodes(xp3FuncCall *call, xp3Value *nodes, int innermost) {
             ret = isAncestor(call, builder.items[kept - 1].u.node, node);
         else
             ret = 0;
-        if (ret < 0)
+        if (ret < 0) {
+            /* Keep the nodes kept and those not looked at, so that
+             * each is released once */
+            while (i < builder.count)
+                builder.items[kept++] = builder.items[i++];
+            builder.count = kept;
             goto error;
+        }
         if (ret == 0)
             builder.items[kept++] = builder.items[i];
+        else
+            xp3ItemUnref(builder.items[i]);
     }
     builder.count = kept;
     return(xp3FuncBuilderFinish(call, &builder));
@@ -1059,7 +1069,9 @@ isLibxmlDocument(const xmlNode *node) {
  * fn:document-uri#0 and #1 (F&O 3.1, 2.6): the URL libxml2 keeps for a
  * document, as it is, also when it is a relative file path
  * (doc/DESIGN.md 4.5). Other nodes, a document without a URL and the
- * empty sequence give the empty sequence.
+ * empty sequence give the empty sequence, and so does a document the
+ * library built, whose URL holds only its base URI (doc/DESIGN.md
+ * 4.6).
  *
  * @param call   the call
  * @param args   the node, node()?
@@ -1075,6 +1087,8 @@ xp3FnDocumentUri(xp3FuncCall *call, xp3Value **args, int count) {
     if (ret < 0)
         return(NULL);
     if ((ret == 0) || (!isLibxmlDocument(node)))
+        return(xp3ValueEmpty());
+    if (xp3TreeOf(node) != NULL)
         return(xp3ValueEmpty());
     doc = (xmlDocPtr) node;
     if (doc->URL == NULL)

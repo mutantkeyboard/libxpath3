@@ -17,7 +17,12 @@
  * and recursion through them in atomization, array:flatten,
  * fn:deep-equal, map:find and type matching stays within the stack,
  * and so do JSON texts nested deeper than the limit and recursion
- * through the fallback function of fn:parse-json.
+ * through the fallback function of fn:parse-json. The trees the library
+ * builds and reads may be deeper than any expression, and these fit in
+ * the same stack too: fn:json-to-xml and fn:xml-to-json at the deepest
+ * nesting the default limit accepts, both on 100,000 levels with a
+ * limit above that, fn:xml-to-json of a tree that deep with the default
+ * limit, and freeing such trees.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -300,9 +305,55 @@ static const xp3StackChain xp3StackChains[] = {
 #define XP3_CHAIN_COUNT \
     (sizeof(xp3StackChains) / sizeof(xp3StackChains[0]))
 
+/*
+ * Trees deeper than any expression. fn:json-to-xml keeps the open
+ * objects and arrays on a stack of its own and fn:xml-to-json walks its
+ * input with one, each counting a level of the evaluation's nesting
+ * per level of the tree; libxml2 frees a tree without recursing. Each
+ * expression runs with the context node at the root of
+ * XP3_TREE_LEVELS fn:array elements, each inside the one before,
+ * either with the default limit on the evaluation's nesting or with
+ * one above XP3_TREE_LEVELS. $t is a JSON text as deep.
+ */
+#define XP3_TREE_LEVELS 100000
+
+#define XP3_TREE_JSON \
+    "let $t := string-join((1 to 100000) ! '[') || " \
+    "string-join((1 to 100000) ! ']') return "
+
+typedef struct {
+    const char *name;
+    const char *expr;
+    int highLimit;              /* the limit above XP3_TREE_LEVELS */
+    const char *expected;       /* the string value, or "error:CODE" */
+} xp3StackTree;
+
+static const xp3StackTree xp3StackTrees[] = {
+    { "a deep JSON text", XP3_TREE_JSON "json-to-xml($t)", 0,
+      "error:XPDY0130" },
+    { "a deep JSON text, high limit",
+      XP3_TREE_JSON "count(json-to-xml($t)//fn:array)", 1, "100000" },
+    { "a deep JSON text and back, high limit",
+      XP3_TREE_JSON "string-length(xml-to-json(json-to-xml($t)))", 1,
+      "200000" },
+    { "a deep tree to JSON", "xml-to-json(.)", 0, "error:XPDY0130" },
+    { "a deep tree to JSON, high limit",
+      "string-length(xml-to-json(.))", 1, "200000" },
+    /* libxml2's own limit on nesting, never XML_PARSE_HUGE */
+    { "a deep XML text, high limit",
+      "parse-xml(string-join((1 to 100000) ! '<a>') || "
+      "string-join((1 to 100000) ! '</a>'))", 1, "error:FODC0006" }
+};
+
+#define XP3_TREE_COUNT \
+    (sizeof(xp3StackTrees) / sizeof(xp3StackTrees[0]))
+
 static xp3StaticContext *staticCtx;
 static xp3DynamicContext *dynamicCtx;
 static xmlDocPtr stackDoc;
+static xmlDocPtr treeDoc;
+static xp3DynamicContext *treeCtx;
+static xp3DynamicContext *treeHighCtx;
 
 /* ex:recurse($f, $n): $f($f, $n), within the evaluation */
 static xp3Sequence *
@@ -342,11 +393,14 @@ typedef struct {
     const xp3StackMix *mix;     /* or the mix, or NULL */
     const char *recursion;      /* or a recursion, or NULL */
     const xp3StackChain *chain; /* or a chain, or NULL */
+    const xp3StackTree *tree;   /* or a tree, or NULL */
+    int json;                   /* or the deepest fn:json-to-xml */
     int levels;                 /* the deepest accepted, or -1 */
     char deeper[32];            /* the error one level deeper */
     int byBound;                /* that error is from the tree bound */
     int compiled;
-    char evaluated[32];         /* "" or the error code */
+    char evaluated[32];         /* "" or the error code; for a tree,
+                                 * the string value or "error:CODE" */
 } xp3StackResult;
 
 static void
@@ -598,13 +652,121 @@ runChain(xp3StackResult *result) {
     xp3FreeExpr(expr);
 }
 
-/* In the thread: run a shape, a mix, a recursion or a chain */
+/*
+ * Evaluate str with ctx, and describe the result in out: its string
+ * value, "error:CODE", or "" if it doesn't compile. Returns 0, or -1
+ * if it didn't compile.
+ */
+static int
+evaluateString(const char *str, xp3DynamicContext *ctx, char *out,
+               size_t size) {
+    xp3Expr *expr;
+    xp3Error *err = NULL;
+    xp3Sequence *seq;
+    xmlChar *value;
+
+    out[0] = 0;
+    expr = xp3Compile(staticCtx, BAD_CAST str, &err);
+    if (expr == NULL) {
+        xp3ErrorFree(err);
+        return(-1);
+    }
+    seq = xp3Evaluate(expr, ctx, &err);
+    if (err != NULL) {
+        snprintf(out, size, "error:%s", (const char *) xp3ErrorCode(err));
+    } else {
+        value = xp3SequenceStringValue(seq, 0);
+        if (value != NULL)
+            snprintf(out, size, "%s", (const char *) value);
+        xmlFree(value);
+    }
+    xp3FreeSequence(seq);
+    xp3ErrorFree(err);
+    xp3FreeExpr(expr);
+    return(0);
+}
+
+/* In the thread: evaluate the expression of a tree */
+static void
+runTree(xp3StackResult *result) {
+    xp3DynamicContext *ctx = treeCtx;
+
+    if (result->tree->highLimit)
+        ctx = treeHighCtx;
+    if (evaluateString(result->tree->expr, ctx, result->evaluated,
+                       sizeof(result->evaluated)) == 0)
+        result->compiled = 1;
+}
+
+/* fn:json-to-xml of a text levels deep, written back with
+ * fn:xml-to-json: the length of the JSON text */
+static int
+evaluateJson(int levels, char *out, size_t size) {
+    char str[160];
+
+    snprintf(str, sizeof(str), "string-length(xml-to-json(json-to-xml("
+             "string-join((1 to %d) ! '[') || string-join((1 to %d) ! "
+             "']'))))", levels, levels);
+    return(evaluateString(str, dynamicCtx, out, size));
+}
+
+/*
+ * In the thread: find the deepest JSON text that fn:json-to-xml reads
+ * and fn:xml-to-json writes back with the default limit, as runShape()
+ * finds the deepest expression, and keep what it gives.
+ */
+static void
+runDeepestJson(xp3StackResult *result) {
+    char out[32];
+    int good = 0;
+    int bad = 1;
+
+    result->levels = -1;
+    for (;;) {
+        if (evaluateJson(bad, out, sizeof(out)) < 0)
+            return;
+        if (strncmp(out, "error:", 6) == 0)
+            break;
+        good = bad;
+        snprintf(result->evaluated, sizeof(result->evaluated), "%s", out);
+        if (bad >= XP3_MAX_LEVELS)
+            return;
+        bad *= 2;
+    }
+    snprintf(result->deeper, sizeof(result->deeper), "%s", out);
+    if (strcmp(out, "error:XPDY0130") != 0)
+        return;
+    while (bad - good > 1) {
+        int middle = good + (bad - good) / 2;
+
+        if (evaluateJson(middle, out, sizeof(out)) < 0)
+            return;
+        if (strncmp(out, "error:", 6) != 0) {
+            good = middle;
+            snprintf(result->evaluated, sizeof(result->evaluated), "%s",
+                     out);
+        } else if (strcmp(out, "error:XPDY0130") == 0) {
+            bad = middle;
+        } else {
+            snprintf(result->deeper, sizeof(result->deeper), "%s", out);
+            return;
+        }
+    }
+    result->levels = good;
+    result->compiled = 1;
+}
+
+/* In the thread: run a shape, a mix, a recursion, a chain or a tree */
 static void
 runResult(xp3StackResult *result) {
     if (result->recursion != NULL)
         runRecursion(result);
     else if (result->chain != NULL)
         runChain(result);
+    else if (result->tree != NULL)
+        runTree(result);
+    else if (result->json)
+        runDeepestJson(result);
     else
         runShape(result);
 }
@@ -691,6 +853,60 @@ buildDocument(void) {
     return(doc);
 }
 
+/* A document of XP3_TREE_LEVELS fn:array elements, each inside the one
+ * before. Returns NULL if memory allocation failed. */
+static xmlDocPtr
+buildTreeDocument(void) {
+    xmlDocPtr doc = xmlNewDoc(BAD_CAST "1.0");
+    xmlNodePtr node;
+    xmlNsPtr ns;
+    int i;
+
+    if (doc == NULL)
+        return(NULL);
+    node = xmlNewDocNode(doc, NULL, BAD_CAST "array", NULL);
+    if (node == NULL) {
+        xmlFreeDoc(doc);
+        return(NULL);
+    }
+    xmlDocSetRootElement(doc, node);
+    ns = xmlNewNs(node, BAD_CAST "http://www.w3.org/2005/xpath-functions",
+                  NULL);
+    if (ns == NULL) {
+        xmlFreeDoc(doc);
+        return(NULL);
+    }
+    xmlSetNs(node, ns);
+    for (i = 1; i < XP3_TREE_LEVELS; i++) {
+        node = xmlNewChild(node, ns, BAD_CAST "array", NULL);
+        if (node == NULL) {
+            xmlFreeDoc(doc);
+            return(NULL);
+        }
+    }
+    return(doc);
+}
+
+/* The contexts of the trees: the context node at the root of treeDoc,
+ * and the default limit or one above XP3_TREE_LEVELS */
+static void
+treeSetUp(void) {
+    xmlNodePtr root;
+
+    treeDoc = buildTreeDocument();
+    treeCtx = xp3NewDynamicContext();
+    treeHighCtx = xp3NewDynamicContext();
+    if ((treeDoc == NULL) || (treeCtx == NULL) || (treeHighCtx == NULL)) {
+        check(0, "tree contexts created");
+        return;
+    }
+    root = xmlDocGetRootElement(treeDoc);
+    check((xp3SetContextNode(treeCtx, root) == 0) &&
+          (xp3SetContextNode(treeHighCtx, root) == 0) &&
+          (xp3SetMaxDepth(treeHighCtx, 2 * XP3_TREE_LEVELS) == 0),
+          "tree contexts set up");
+}
+
 static void
 testSetUp(void) {
     const int64_t one = 1;
@@ -723,6 +939,7 @@ testSetUp(void) {
     check(xp3BindVariable(dynamicCtx, NULL, BAD_CAST "x", value) == 0,
           "$x bound");
     xp3FreeSequence(value);
+    treeSetUp();
 }
 
 #ifdef XP3_STACK_THREADS
@@ -847,6 +1064,60 @@ testChains(void) {
 #endif
 }
 
+/* Trees deeper than any expression are built, read and freed */
+static void
+testTrees(void) {
+#ifdef XP3_STACK_THREADS
+    size_t i;
+
+    for (i = 0; i < XP3_TREE_COUNT; i++) {
+        const xp3StackTree *tree = &xp3StackTrees[i];
+        xp3StackResult result;
+
+        memset(&result, 0, sizeof(result));
+        result.tree = tree;
+        if (runInThread(&result) < 0) {
+            xp3TestFail("%s: no thread", tree->name);
+            continue;
+        }
+        if (!result.compiled)
+            xp3TestFail("%s: doesn't compile", tree->name);
+        else if (strcmp(result.evaluated, tree->expected) != 0)
+            xp3TestFail("%s: gives \"%s\"", tree->name, result.evaluated);
+    }
+#else
+    xp3TestSkip("threads are not available");
+#endif
+}
+
+/* fn:json-to-xml and fn:xml-to-json at the deepest nesting the default
+ * limit accepts, and XPDY0130 one level deeper */
+static void
+testDeepestJson(void) {
+#ifdef XP3_STACK_THREADS
+    xp3StackResult result;
+    char expected[32];
+
+    memset(&result, 0, sizeof(result));
+    result.json = 1;
+    if (runInThread(&result) < 0) {
+        xp3TestFail("deepest JSON text: no thread");
+        return;
+    }
+    if (result.levels < 1) {
+        xp3TestFail("deepest JSON text: none found below the limit, "
+                    "then %s", result.deeper);
+        return;
+    }
+    snprintf(expected, sizeof(expected), "%d", 2 * result.levels);
+    if (!result.compiled || (strcmp(result.evaluated, expected) != 0))
+        xp3TestFail("deepest JSON text: %d levels give \"%s\"",
+                    result.levels, result.evaluated);
+#else
+    xp3TestSkip("threads are not available");
+#endif
+}
+
 int
 main(void) {
     /*
@@ -865,10 +1136,15 @@ main(void) {
         XP3_TEST_RUN(testMixes);
         XP3_TEST_RUN(testRecursions);
         XP3_TEST_RUN(testChains);
+        XP3_TEST_RUN(testTrees);
+        XP3_TEST_RUN(testDeepestJson);
     }
 
     xp3FreeDynamicContext(dynamicCtx);
+    xp3FreeDynamicContext(treeCtx);
+    xp3FreeDynamicContext(treeHighCtx);
     xp3FreeStaticContext(staticCtx);
     xmlFreeDoc(stackDoc);
+    xmlFreeDoc(treeDoc);
     return(xp3TestDone());
 }
