@@ -740,6 +740,86 @@ xp3FnCodepointEqual(xp3FuncCall *call, xp3Value **args, int count) {
         xp3CompareChars(str1, str2, 0) == 0)));
 }
 
+/*
+ * The key of a string under a collation, as fn:collation-key makes it,
+ * written into key if it isn't NULL. Returns its length in bytes.
+ */
+static size_t
+collationKey(xp3Collation collation, const xmlChar *str, size_t len,
+             unsigned char *key) {
+    unsigned char bytes[4];
+    size_t keyLen = 0;
+    size_t pos = 0;
+
+    while (pos < len) {
+        int c = xp3NextChar(str, len, &pos);
+        int n;
+
+        if ((collation == XP3_COLLATION_HTML_ASCII) && (c >= 'A') &&
+            (c <= 'Z'))
+            c = c - 'A' + 'a';
+        n = xp3EncodeChar(c, bytes);
+        if (key != NULL)
+            memcpy(key + keyLen, bytes, (size_t) n);
+        keyLen += (size_t) n;
+    }
+    return(keyLen);
+}
+
+/**
+ * fn:collation-key#1 and #2 (F&O 3.1, 5.3.8): a key whose octets
+ * compare, as xs:base64Binary values do (11.1.2), as the string does
+ * under the collation (D107). It is the UTF-8 of the characters, which
+ * orders as code points do, with A to Z as a to z for the HTML ASCII
+ * case-insensitive collation, as xp3CollationCompare() folds them, and
+ * U+FFFD for each byte that isn't UTF-8, as compare reads it; the UCA
+ * collations fall back to the codepoint collation (D20). Every
+ * collation makes keys, so FOCH0004 is never raised; FOCH0002 for a
+ * collation that isn't supported, as for every collation argument.
+ *
+ * @param call   the call
+ * @param args   the string (xs:string) and the collation (xs:string)
+ * @param count  1 or 2
+ * @returns an xs:base64Binary, or NULL on error
+ */
+xp3Value *
+xp3FnCollationKey(xp3FuncCall *call, xp3Value **args, int count) {
+    const xmlChar *str = xp3FuncString(args[0]);
+    size_t len = strlen((const char *) str);
+    xp3Collation collation;
+    unsigned char *key = NULL;
+    size_t keyLen;
+    xp3Value *result;
+
+    if (callCollation(call, args, count, 1, &collation) < 0)
+        return(NULL);
+    if (xp3FuncBytes(call, len) < 0)
+        return(NULL);
+    /* Only bytes that aren't UTF-8 make the key longer than the
+     * string, up to three times */
+    keyLen = collationKey(collation, str, len, NULL);
+    if (keyLen > XP3_STRING_MAX) {
+        xp3FuncError(call, XP3_ERR_LIMIT, "the collation key of a string "
+                     "would be longer than 2 GB");
+        return(NULL);
+    }
+    if ((xp3FuncBytes(call, keyLen) < 0) ||
+        (xp3FuncStringFits(call, keyLen) < 0))
+        return(NULL);
+    if (keyLen > 0) {
+        key = xmlMalloc(keyLen);
+        if (key == NULL) {
+            xp3FuncError(call, XP3_ERR_NO_MEMORY, NULL);
+            return(NULL);
+        }
+        collationKey(collation, str, len, key);
+    }
+    result = xp3FuncAtomic(call, xp3AtomicNewBinary(XP3_TYPE_BASE64_BINARY,
+                                                    key, keyLen));
+    xmlFree(key);
+    return(result);
+}
+
 /* Whether str holds token between whitespace, under a collation */
 static int
 hasToken(xp3Collation collation, const xmlChar *str, const xmlChar *token,

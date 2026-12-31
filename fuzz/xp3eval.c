@@ -41,7 +41,9 @@
  * fn:parse-xml-fragment and fn:json-to-xml build (4.6): results aren't
  * compared when the expression names one of them, or fn:function-lookup,
  * which can reach them by a name it computes. Their nodes are
- * described as "#new".
+ * described as "#new". Nor are they compared when the expression names
+ * fn:random-number-generator, which draws a seed for each evaluation
+ * when it is given none (doc/DESIGN.md 6.3).
  *
  * Built with -DXP3_FUZZ_DRIVER, the file gets a main() that replays
  * files given as arguments, as xp3parse.c does.
@@ -102,9 +104,11 @@ static const char xp3FuzzDoc[] =
     "<b ex:at='x'/></a><!--c--><?pi data?><b id='i3'>"
     "<a id='i4'>3</a><ex:c>4.5</ex:c></b>tail</r>";
 
-/* Names in an expression that mean it may build trees of its own */
-static const char *const xp3FuzzBuilders[] = {
-    "analyze-string", "parse-xml", "json-to-xml", "function-lookup", NULL
+/* Names in an expression that mean the two evaluations may differ:
+ * it may build trees of its own, or draw a random seed */
+static const char *const xp3FuzzUncompared[] = {
+    "analyze-string", "parse-xml", "json-to-xml", "function-lookup",
+    "random-number-generator", NULL
 };
 
 /* The second document of fn:doc */
@@ -410,18 +414,17 @@ isSoftError(const xp3Error *err) {
            (err->code == XP3_ERR_UNSUPPORTED));
 }
 
-/* Whether an expression names a function that builds a tree, or
- * fn:function-lookup */
+/* Whether an expression names a function of xp3FuzzUncompared */
 static int
-buildsTrees(const char *data, size_t size) {
+uncompared(const char *data, size_t size) {
     size_t i;
     size_t pos;
 
-    for (i = 0; xp3FuzzBuilders[i] != NULL; i++) {
-        size_t len = strlen(xp3FuzzBuilders[i]);
+    for (i = 0; xp3FuzzUncompared[i] != NULL; i++) {
+        size_t len = strlen(xp3FuzzUncompared[i]);
 
         for (pos = 0; pos + len <= size; pos++) {
-            if (memcmp(data + pos, xp3FuzzBuilders[i], len) == 0)
+            if (memcmp(data + pos, xp3FuzzUncompared[i], len) == 0)
                 return(1);
         }
     }
@@ -474,7 +477,7 @@ compareBothWays(int level, xmlNodePtr contextNode, const char *data,
     optimizedResult = xp3Evaluate(optimized, ctx, &optimizedErr);
     plainResult = xp3Evaluate(plain, ctx, &plainErr);
     xp3FreeDynamicContext(ctx);
-    if (fuzzOtherServed || buildsTrees(data, size))
+    if (fuzzOtherServed || uncompared(data, size))
         goto done;
 
     if ((optimizedResult != NULL) && (plainResult != NULL)) {

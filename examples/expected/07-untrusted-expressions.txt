@@ -29,9 +29,9 @@ Bytes that are not text:
 Outside the process:
 doc('file:///etc/passwd') -> ERROR FODC0002
   afterwards count(//book) -> xs:integer 6
-unparsed-text('file:///etc/passwd') -> ERROR UNSUPPORTED
+unparsed-text('file:///etc/passwd') -> ERROR FOUT1170
   afterwards count(//book) -> xs:integer 6
-environment-variable('HOME') -> ERROR UNSUPPORTED
+environment-variable('HOME') -> ()
   afterwards count(//book) -> xs:integer 6
 Documents from a resolver:
 doc('loans.xml')//loan/@book/string() -> xs:string "b3", xs:string "b1", xs:string "b9"

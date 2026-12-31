@@ -25,7 +25,7 @@ foreach name : ['error', 'context', 'lexer', 'ast', 'parser', 'decimal',
                 'value', 'func', 'static', 'nodes', 'eval', 'unicode',
                 'regex', 'datetime', 'fndatetime', 'qname', 'fnmisc',
                 'fndoc', 'fnformat', 'map', 'array', 'json', 'tree',
-                'nodefn']
+                'nodefn', 'envfn']
     exe = executable(
         'test' + name,
         'test' + name + '.c',

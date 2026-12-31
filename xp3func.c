@@ -95,12 +95,17 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_MATH_ACOS_1] = xp3MathAcos,
     [XP3_FN_MATH_ATAN_1] = xp3MathAtan,
     [XP3_FN_MATH_ATAN2_2] = xp3MathAtan2,
+    /* Random numbers (4.9) */
+    [XP3_FN_RANDOM_NUMBER_GENERATOR_0] = xp3FnRandomNumberGenerator,
+    [XP3_FN_RANDOM_NUMBER_GENERATOR_1] = xp3FnRandomNumberGenerator,
     /* Strings (5) */
     [XP3_FN_CODEPOINTS_TO_STRING_1] = xp3FnCodepointsToString,
     [XP3_FN_STRING_TO_CODEPOINTS_1] = xp3FnStringToCodepoints,
     [XP3_FN_COMPARE_2] = xp3FnCompare,
     [XP3_FN_COMPARE_3] = xp3FnCompare,
     [XP3_FN_CODEPOINT_EQUAL_2] = xp3FnCodepointEqual,
+    [XP3_FN_COLLATION_KEY_1] = xp3FnCollationKey,
+    [XP3_FN_COLLATION_KEY_2] = xp3FnCollationKey,
     [XP3_FN_CONTAINS_TOKEN_2] = xp3FnContainsToken,
     [XP3_FN_CONTAINS_TOKEN_3] = xp3FnContainsToken,
     [XP3_FN_CONCAT_2] = xp3FnConcat,
@@ -259,6 +264,15 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_COLLECTION_1] = xp3FnCollection,
     [XP3_FN_URI_COLLECTION_0] = xp3FnCollection,
     [XP3_FN_URI_COLLECTION_1] = xp3FnCollection,
+    [XP3_FN_UNPARSED_TEXT_1] = xp3FnUnparsedText,
+    [XP3_FN_UNPARSED_TEXT_2] = xp3FnUnparsedText,
+    [XP3_FN_UNPARSED_TEXT_LINES_1] = xp3FnUnparsedTextLines,
+    [XP3_FN_UNPARSED_TEXT_LINES_2] = xp3FnUnparsedTextLines,
+    [XP3_FN_UNPARSED_TEXT_AVAILABLE_1] = xp3FnUnparsedTextAvailable,
+    [XP3_FN_UNPARSED_TEXT_AVAILABLE_2] = xp3FnUnparsedTextAvailable,
+    [XP3_FN_ENVIRONMENT_VARIABLE_1] = xp3FnEnvironmentVariable,
+    [XP3_FN_AVAILABLE_ENVIRONMENT_VARIABLES_0] =
+        xp3FnAvailableEnvironmentVariables,
     /* Parsing (14.7) */
     [XP3_FN_PARSE_XML_1] = xp3FnParseXml,
     [XP3_FN_PARSE_XML_FRAGMENT_1] = xp3FnParseXmlFragment,
@@ -270,6 +284,7 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_CURRENT_TIME_0] = xp3FnCurrentTime,
     [XP3_FN_IMPLICIT_TIMEZONE_0] = xp3FnImplicitTimezone,
     [XP3_FN_DEFAULT_COLLATION_0] = xp3FnDefaultCollation,
+    [XP3_FN_DEFAULT_LANGUAGE_0] = xp3FnDefaultLanguage,
     [XP3_FN_STATIC_BASE_URI_0] = xp3FnStaticBaseUri,
     /* Functions on functions (16.1) */
     [XP3_FN_FUNCTION_LOOKUP_2] = xp3FnFunctionLookup,
@@ -328,6 +343,38 @@ static const xp3FuncImpl xp3FuncImpls[XP3_FUNC_ID_COUNT] = {
     [XP3_FN_JSON_TO_XML_2] = xp3FnJsonToXml,
     [XP3_FN_XML_TO_JSON_1] = xp3FnXmlToJson,
     [XP3_FN_XML_TO_JSON_2] = xp3FnXmlToJson
+};
+
+/*
+ * The hidden functions, indexed by xp3HiddenFunc: the next and permute
+ * functions of fn:random-number-generator (D106), with the state of
+ * the generator, eight bytes, as their first parameter. Partial
+ * application fixes it, so the items they become have the signatures
+ * F&O 3.1, 4.9.1 gives: () as map(xs:string, item()), which the table's
+ * types keep as map(*) and xp3FuncResultTest() gives in full, and
+ * (item()*) as item()*.
+ */
+static const xp3FuncType xp3HiddenParams[] = {
+    { XP3_AST_ATOMIC_TYPE, XP3_TYPE_HEX_BINARY, XP3_OCC_ONE },
+    { XP3_AST_ANY_ITEM_TYPE, 0, XP3_OCC_ZERO_OR_MORE }
+};
+
+static const xp3FuncInfo xp3HiddenFunctions[] = {
+    { XP3_FUNC_NS_FN, "random-number-generator next", 1, XP3_XPATH_31,
+      XP3_FUNC_HIDDEN | XP3_FUNC_HIGHER_ORDER,
+      "next($state as xs:hexBinary) as map(xs:string, item())",
+      { XP3_AST_MAP_TEST, 0, XP3_OCC_ONE },
+      xp3HiddenParams },
+    { XP3_FUNC_NS_FN, "random-number-generator permute", 2, XP3_XPATH_31,
+      XP3_FUNC_HIDDEN,
+      "permute($state as xs:hexBinary, $arg as item()*) as item()*",
+      { XP3_AST_ANY_ITEM_TYPE, 0, XP3_OCC_ZERO_OR_MORE },
+      xp3HiddenParams }
+};
+
+static const xp3FuncImpl xp3HiddenImpls[] = {
+    xp3FnRandomNext,
+    xp3FnRandomPermute
 };
 
 /* Indexed by xp3FuncNamespace */
@@ -481,14 +528,29 @@ xp3FuncNamespaceUri(xp3FuncNamespace ns) {
  */
 xp3FuncImpl
 xp3FuncImplementation(const xp3FuncInfo *info) {
+    if (info->flags & XP3_FUNC_HIDDEN)
+        return(xp3HiddenImpls[info - xp3HiddenFunctions]);
     /* The ids are in the order of the table */
     return(xp3FuncImpls[info - xp3Functions]);
 }
 
-/* The id of a signature, or -1 for an extension function */
+/**
+ * Get a hidden function: one the library makes function items of, but
+ * that isn't in the table, so that no name and no call of
+ * fn:function-lookup reaches it.
+ *
+ * @param id  the function
+ * @returns its signature, with XP3_FUNC_HIDDEN
+ */
+const xp3FuncInfo *
+xp3FuncHidden(xp3HiddenFunc id) {
+    return(&xp3HiddenFunctions[id]);
+}
+
+/* The id of a signature, or -1 for an extension or a hidden function */
 static int
 signatureId(const xp3FuncInfo *info) {
-    if (info->flags & XP3_FUNC_EXTENSION)
+    if (info->flags & (XP3_FUNC_EXTENSION | XP3_FUNC_HIDDEN))
         return(-1);
     /* The ids are in the order of the table */
     return((int) (info - xp3Functions));
@@ -562,6 +624,63 @@ xp3FuncNeedsDecimalFormats(const xp3FuncInfo *info) {
 int
 xp3FuncNeedsExtensions(const xp3FuncInfo *info) {
     return(signatureId(info) == XP3_FN_FUNCTION_LOOKUP_2);
+}
+
+/*
+ * The item type map(xs:string, item()), as the parser and static
+ * analysis would leave it in a tree: a typed MAP_TEST whose children
+ * are the key type, with its type as op, and the value type. The nodes
+ * are const, so the library keeps no mutable global state; the casts
+ * only fill the links of a node, which nothing writes through.
+ */
+static const xp3AstNode xp3AnyItemNode = {
+    .kind = XP3_AST_ANY_ITEM_TYPE
+};
+
+static const xp3AstNode xp3OneItemNode = {
+    .kind = XP3_AST_SEQUENCE_TYPE,
+    .op = XP3_OCC_ONE,
+    .first = (xp3AstNode *) &xp3AnyItemNode,
+    .last = (xp3AstNode *) &xp3AnyItemNode
+};
+
+static const xp3AstNode xp3StringKeyNode = {
+    .kind = XP3_AST_ATOMIC_TYPE,
+    .op = XP3_TYPE_STRING,
+    .text = (const xmlChar *) "string",
+    .uri = (const xmlChar *) XP3_NS_XS,
+    .next = (xp3AstNode *) &xp3OneItemNode
+};
+
+static const xp3AstNode xp3StringItemMapNode = {
+    .kind = XP3_AST_MAP_TEST,
+    .op = 1,
+    .first = (xp3AstNode *) &xp3StringKeyNode,
+    .last = (xp3AstNode *) &xp3OneItemNode
+};
+
+/**
+ * Get the result type of a signature in full where the table keeps
+ * only its kind: map(xs:string, item()) for fn:random-number-generator
+ * (F&O 3.1, 4.9.1) and its hidden next function. They are the only
+ * signatures of F&O 3.1 with a typed map or array test, which
+ * function tests compare (XPath 3.1, 2.5.6.2), so that the result of
+ * random-number-generator#0 is an instance of
+ * function() as map(xs:string, item()).
+ *
+ * @param info  the signature
+ * @returns the item type, a node that is never freed, or NULL if the
+ *          table's type is the whole type
+ */
+const xp3AstNode *
+xp3FuncResultTest(const xp3FuncInfo *info) {
+    int id = signatureId(info);
+
+    if ((id == XP3_FN_RANDOM_NUMBER_GENERATOR_0) ||
+        (id == XP3_FN_RANDOM_NUMBER_GENERATOR_1) ||
+        (info == xp3FuncHidden(XP3_HIDDEN_RANDOM_NEXT)))
+        return(&xp3StringItemMapNode);
+    return(NULL);
 }
 
 /**

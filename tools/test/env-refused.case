@@ -1,0 +1,5 @@
+# Without --allow-env, an expression sees no environment variables
+expr: count(available-environment-variables()), empty(environment-variable("PATH"))
+stdout:
+0
+true

@@ -117,8 +117,9 @@ struct _xp3FuncItem {
  */
 typedef struct {
     xp3FuncType type;
-    const xp3AstNode *node;     /* NULL for a type of the table, and for
-                                 * the default item()* */
+    const xp3AstNode *node;     /* NULL for a type of the table, unless
+                                 * xp3FuncResultTest() gives it in
+                                 * full, and for the default item()* */
     const xp3Expr *expr;        /* whose tree holds node, for function
                                  * items coerced to it; NULL if not
                                  * known */

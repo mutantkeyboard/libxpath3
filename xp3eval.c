@@ -97,6 +97,7 @@ xp3FreeDynamicContext(xp3DynamicContext *ctx) {
         xp3ValueUnref(ctx->variables[i].value);
     }
     xmlFree(ctx->variables);
+    xp3EnvironmentUnref(ctx->environment);
     xmlFree(ctx);
 }
 
@@ -410,11 +411,15 @@ xp3SetDocumentResolver(xp3DynamicContext *ctx, xp3DocumentResolver resolver,
 }
 
 /**
- * Set the text resolver. Without one, fn:json-doc raises FOUT1170 for
- * every URI. fn:json-doc is never evaluated while compiling, and an
- * evaluation calls the resolver at most once per absolute URI, at most
+ * Set the text resolver, which fn:unparsed-text,
+ * fn:unparsed-text-lines, fn:unparsed-text-available and fn:json-doc
+ * read text resources from. Without one, there are none: they raise
+ * FOUT1170, or return false, for every URI. These functions are never
+ * evaluated while compiling, and an evaluation calls the resolver at
+ * most once per absolute URI, whichever of them asks, at most
  * XP3_MAX_TEXT_URIS times; each call counts as steps against
- * xp3SetMaxSteps(), and so do the bytes it returns.
+ * xp3SetMaxSteps(), and so do the bytes it returns and each text
+ * decoded from them.
  *
  * @param ctx       the dynamic context
  * @param resolver  the resolver, or NULL for none
@@ -428,6 +433,43 @@ xp3SetTextResolver(xp3DynamicContext *ctx, xp3TextResolver resolver,
         return(-1);
     ctx->textResolver = resolver;
     ctx->textResolverData = userData;
+    return(0);
+}
+
+/**
+ * Set the environment variables that fn:environment-variable and
+ * fn:available-environment-variables see (XPath 3.1, 2.1.2). By default
+ * there are none, so an expression reads nothing of the process
+ * environment unless the application passes it, for example environ.
+ *
+ * The strings are copied, so the caller may free or change them after
+ * the call. Each evaluation sees the list as it was when it started,
+ * even if it is set again meanwhile, as F&O 3.1, 14.6.8 requires of a
+ * snapshot. An entry without '=' is skipped, and so is a later entry
+ * with the name of an earlier one: names are unique, compared by code
+ * point on every platform. A name ends at the first '=' after its first
+ * character, so the per-drive entries of Windows, whose names start
+ * with '=' (such as "=C:"), keep their names.
+ * fn:available-environment-variables gives the names in the order of
+ * the list.
+ *
+ * @param ctx  the dynamic context
+ * @param env  a NULL-terminated array of "NAME=VALUE" strings in UTF-8,
+ *             the format of environ; NULL for none
+ * @returns 0, or -1 if ctx is NULL, an entry isn't UTF-8 or is longer
+ *          than the maximum string length, or memory allocation
+ *          failed; the list set before then stays
+ */
+int
+xp3SetEnvironment(xp3DynamicContext *ctx, const char *const *env) {
+    xp3Environment *list = NULL;
+
+    if (ctx == NULL)
+        return(-1);
+    if ((env != NULL) && (xp3EnvironmentNew(env, &list) < 0))
+        return(-1);
+    xp3EnvironmentUnref(ctx->environment);
+    ctx->environment = list;
     return(0);
 }
 
@@ -476,6 +518,11 @@ typedef struct {
     void *docResolverData;
     xp3TextResolver textResolver; /* of the dynamic context, or NULL */
     void *textResolverData;
+    xp3Environment *environment; /* of the dynamic context, one
+                                 * reference held until the evaluation
+                                 * ends, or NULL */
+    xp3RandomSeed randomSeed;   /* of fn:random-number-generator
+                                 * without a seed */
     uint64_t operations;        /* steps taken so far */
     uint64_t maxOperations;     /* 0 for no limit */
     unsigned int depth;         /* calls of evalNode() active */
@@ -6222,6 +6269,31 @@ xp3FuncTextCache(xp3FuncCall *call, xp3TextCache **cache) {
 }
 
 /**
+ * Get the environment variables of the evaluation: the list of its
+ * dynamic context as it was when the evaluation started.
+ *
+ * @param call  the call
+ * @returns the list, or NULL for none
+ */
+const xp3Environment *
+xp3FuncEnvironment(xp3FuncCall *call) {
+    return(call->ev->environment);
+}
+
+/**
+ * Get the seed of fn:random-number-generator without a seed, which the
+ * caller draws if it isn't drawn yet; it stays the same for the rest of
+ * the evaluation.
+ *
+ * @param call  the call
+ * @returns the seed of the evaluation
+ */
+xp3RandomSeed *
+xp3FuncRandomSeed(xp3FuncCall *call) {
+    return(&call->ev->randomSeed);
+}
+
+/**
  * Finish a sequence being built.
  *
  * @param call     the call
@@ -6507,6 +6579,55 @@ xp3FuncFunctionArg(xp3FuncCall *call, const xp3Value *value, int index,
         xp3FuncItemUnref(func);
         return(NULL);
     }
+    return(func);
+}
+
+/**
+ * Make an anonymous function item that calls a hidden function
+ * (xp3FuncHidden()) with its first argument fixed: a partial
+ * application (XPath 3.1, 3.1.5.1) of a named function item without a
+ * name, so that fn:function-name gives the empty sequence and the
+ * arity and parameter types are those of the other parameters. Counts
+ * a step per parameter, as a partial application does.
+ *
+ * @param call   the call that makes it
+ * @param info   the hidden function, of one parameter or more
+ * @param first  its first argument, of the type of its first
+ *               parameter, which the item takes a reference to
+ * @returns the item with one reference, or NULL after recording an
+ *          error
+ */
+xp3FuncItem *
+xp3FuncBoundItem(xp3FuncCall *call, const xp3FuncInfo *info,
+                 xp3Value *first) {
+    xp3Eval *ev = call->ev;
+    xp3FuncItem *target;
+    xp3FuncItem *func;
+    xp3Value **fixed;
+    size_t size = (size_t) info->arity * sizeof(xp3Value *);
+
+    if (evalSteps(ev, call->node, (uint64_t) info->arity) < 0)
+        return(NULL);
+    target = newNamedItem(ev, info, info->arity, 0, NULL, NULL, NULL, NULL);
+    if (target == NULL)
+        return(NULL);
+    target->u.named.prefix = NULL;
+    fixed = xmlMalloc(size);
+    if (fixed == NULL) {
+        evalNoMemory(ev);
+        xp3FuncItemUnref(target);
+        return(NULL);
+    }
+    memset(fixed, 0, size);
+    func = newFuncItem(ev, XP3_FUNC_ITEM_PARTIAL, ev->expr, info->arity - 1);
+    if (func == NULL) {
+        xmlFree(fixed);
+        xp3FuncItemUnref(target);
+        return(NULL);
+    }
+    fixed[0] = xp3ValueRef(first);
+    func->u.partial.target = target;
+    func->u.partial.args = fixed;
     return(func);
 }
 
@@ -6855,6 +6976,8 @@ evalSetupContexts(xp3Eval *ev, const xp3Expr *expr,
         ev->docResolverData = ctx->docResolverData;
         ev->textResolver = ctx->textResolver;
         ev->textResolverData = ctx->textResolverData;
+        if (ctx->environment != NULL)
+            ev->environment = xp3EnvironmentRef(ctx->environment);
         ev->clock.source = ctx->clockSource;
     }
     if ((expr != NULL) && (expr->slotCount > 0)) {
@@ -6958,6 +7081,7 @@ evalCleanup(xp3Eval *ev) {
     xp3RegexCacheFree(ev->regexes);
     xp3DocCacheFree(ev->docs);
     xp3TextCacheFree(ev->texts);
+    xp3EnvironmentUnref(ev->environment);
     releaseTrees(ev);
 }
 

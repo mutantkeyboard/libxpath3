@@ -535,23 +535,24 @@ hashNumberKey(uint64_t *hash, const xp3Atomic *key) {
 }
 
 /**
- * Compute the hash of a key, which is the same on every platform and
- * in every run (D86). It agrees with xp3MapSameKey(): it starts from
- * the class of the key, and adds exactly what the comparison of that
- * class looks at, in a form that is the same for every type of the
- * class: the codepoints of a string, the exact value of a number
- * (hashNumberKey()), the months and seconds of a duration, the
- * namespace and local name of a QName, and for a date or time whether
- * it has a timezone and its instant in UTC, which is how eq compares
- * values of one primitive type. So keys that are the same have the
- * same hash, whatever their types.
+ * Compute the hash of a key in 64 bits, which is the same on every
+ * platform and in every run (D86). It agrees with xp3MapSameKey(): it
+ * starts from the class of the key, and adds exactly what the
+ * comparison of that class looks at, in a form that is the same for
+ * every type of the class: the codepoints of a string, the exact value
+ * of a number (hashNumberKey()), the months and seconds of a duration,
+ * the namespace and local name of a QName, and for a date or time
+ * whether it has a timezone and its instant in UTC, which is how eq
+ * compares values of one primitive type. So keys that are the same have
+ * the same hash, whatever their types. fn:random-number-generator
+ * seeds with it (D106).
  *
  * @param key   the key
  * @param hash  set to the hash
  * @returns 0, or -1 if memory allocation failed
  */
 int
-xp3MapHash(const xp3Atomic *key, uint32_t *hash) {
+xp3MapHash64(const xp3Atomic *key, uint64_t *hash) {
     uint64_t value = mix64((uint64_t) keyClass(key));
     xp3Instant instant;
 
@@ -589,6 +590,25 @@ xp3MapHash(const xp3Atomic *key, uint32_t *hash) {
         default:
             break;
     }
+    *hash = value;
+    return(0);
+}
+
+/**
+ * Compute the hash of a key that maps use: xp3MapHash64() folded to 32
+ * bits, so the same on every platform and in every run, and the same
+ * for keys that are the same.
+ *
+ * @param key   the key
+ * @param hash  set to the hash
+ * @returns 0, or -1 if memory allocation failed
+ */
+int
+xp3MapHash(const xp3Atomic *key, uint32_t *hash) {
+    uint64_t value;
+
+    if (xp3MapHash64(key, &value) < 0)
+        return(-1);
     *hash = (uint32_t) (value ^ (value >> 32));
     return(0);
 }

@@ -29,6 +29,9 @@
   #include <direct.h>
   #include <fcntl.h>
   #include <io.h>
+  #include <wchar.h>
+  #define WIN32_LEAN_AND_MEAN
+  #include <windows.h>
   #define fileno _fileno
 #else
   #include <unistd.h>
@@ -86,6 +89,7 @@ typedef struct {
     int text;
     int types;
     int allowDoc;
+    int allowEnv;
 } Options;
 
 /* What parseArguments() found */
@@ -112,8 +116,11 @@ static const char *const helpLines[] = {
     "      --level 2.0|3.0|3.1     language level (default 3.1)",
     "  -t, --text                  print the string value of every item",
     "      --types                 print each item with its type or kind",
-    "      --allow-doc             let doc() and json-doc() read local",
+    "      --allow-doc             let doc(), json-doc() and the",
+    "                              unparsed-text functions read local",
     "                              files",
+    "      --allow-env             let environment-variable() read the",
+    "                              environment",
     "      --max-steps N           stop an evaluation after N steps",
     "  -h, --help                  print this help and exit",
     "  -V, --version               print the version and exit",
@@ -416,6 +423,8 @@ parseArguments(Options *opt, int argc, char **argv) {
             opt->types = 1;
         } else if (strcmp(arg, "--allow-doc") == 0) {
             opt->allowDoc = 1;
+        } else if (strcmp(arg, "--allow-env") == 0) {
+            opt->allowEnv = 1;
         } else if (takesValue(arg)) {
             if (i + 1 >= argc)
                 return(usageError("missing value for", arg));
@@ -1045,10 +1054,10 @@ done:
 #define MAX_TEXT_SIZE ((size_t) 2147483647)
 
 /*
- * The text resolver of --allow-doc, for fn:json-doc: a file: URI names
- * a local file, whose bytes are handed over in a buffer of xmlMalloc(),
- * as the library takes them. A file longer than MAX_TEXT_SIZE is
- * refused.
+ * The text resolver of --allow-doc, for fn:json-doc and the
+ * unparsed-text functions: a file: URI names a local file, whose bytes
+ * are handed over in a buffer of xmlMalloc(), as the library takes
+ * them. A file longer than MAX_TEXT_SIZE is refused.
  */
 static int
 readLocalText(const xmlChar *uri, void *userData, unsigned char **data,
@@ -1281,8 +1290,181 @@ run(const Options *opt, const xp3Expr *expr, DocList *docs) {
     return(STATUS_EMPTY);
 }
 
+/*
+ * The environment of --allow-env
+ *
+ * xp3SetEnvironment() refuses the whole list if one entry isn't UTF-8,
+ * so the tool leaves out the entries that aren't, and one stray
+ * variable doesn't hide all the others from an expression.
+ */
+
+/* Free a list of environmentList(); NULL is ignored */
+static void
+freeEnvironmentList(char **list) {
+#ifdef _WIN32
+    size_t i;
+
+    for (i = 0; (list != NULL) && (list[i] != NULL); i++)
+        free(list[i]);
+#endif
+    free(list);
+}
+
+#ifdef _WIN32
+
+/*
+ * On Windows, main's environment is in the code page of the process,
+ * so the list is made from the UTF-16 environment of the process
+ * instead, each entry converted to UTF-8. An entry that doesn't
+ * convert, such as one with a lone surrogate, is left out, and so are
+ * the entries whose name starts with '=', the current directories of
+ * the drives, which the C runtime leaves out of its environment too.
+ * Returns a NULL-terminated array of strings, to free with
+ * freeEnvironmentList(), or NULL if memory ran out.
+ */
+static char **
+environmentList(char **envp) {
+    wchar_t *block = GetEnvironmentStringsW();
+    const wchar_t *entry;
+    size_t count = 0;
+    size_t kept = 0;
+    char **list;
+
+    (void) envp;
+    if (block == NULL)
+        return(NULL);
+    for (entry = block; *entry != 0; entry += wcslen(entry) + 1)
+        count++;
+    list = malloc((count + 1) * sizeof(*list));
+    if (list == NULL)
+        goto done;
+    for (entry = block; *entry != 0; entry += wcslen(entry) + 1) {
+        char *utf8;
+        int size;
+
+        if (entry[0] == L'=')
+            continue;
+        size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, entry, -1,
+                                   NULL, 0, NULL, NULL);
+        if (size <= 0)
+            continue;
+        utf8 = malloc((size_t) size);
+        if (utf8 == NULL) {
+            list[kept] = NULL;
+            freeEnvironmentList(list);
+            list = NULL;
+            goto done;
+        }
+        if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, entry, -1,
+                                utf8, size, NULL, NULL) != size) {
+            free(utf8);
+            continue;
+        }
+        list[kept++] = utf8;
+    }
+    list[kept] = NULL;
+
+done:
+    FreeEnvironmentStringsW(block);
+    return(list);
+}
+
+#else /* !_WIN32 */
+
+/*
+ * Whether a string is UTF-8 as the library reads it: no overlong
+ * forms, no surrogates and nothing above U+10FFFF (RFC 3629, 3).
+ */
+static int
+isUTF8(const char *str) {
+    const unsigned char *cur = (const unsigned char *) str;
+
+    while (*cur != 0) {
+        unsigned long c = *cur++;
+        unsigned long min;
+        int follow;
+
+        if (c < 0x80)
+            continue;
+        if ((c & 0xE0) == 0xC0) {
+            c &= 0x1F;
+            min = 0x80;
+            follow = 1;
+        } else if ((c & 0xF0) == 0xE0) {
+            c &= 0x0F;
+            min = 0x800;
+            follow = 2;
+        } else if ((c & 0xF8) == 0xF0) {
+            c &= 0x07;
+            min = 0x10000;
+            follow = 3;
+        } else {
+            return(0);
+        }
+        /* The NUL at the end is no continuation byte, so this stops
+         * there */
+        for (; follow > 0; follow--) {
+            if ((*cur & 0xC0) != 0x80)
+                return(0);
+            c = (c << 6) | (*cur++ & 0x3F);
+        }
+        if ((c < min) || (c > 0x10FFFF) || ((c >= 0xD800) && (c <= 0xDFFF)))
+            return(0);
+    }
+    return(1);
+}
+
+/*
+ * The entries of main's environment that are UTF-8. The strings stay
+ * main's. Returns a NULL-terminated array, to free with
+ * freeEnvironmentList(), or NULL if memory ran out.
+ */
+static char **
+environmentList(char **envp) {
+    size_t count = 0;
+    size_t kept = 0;
+    char **list;
+    size_t i;
+
+    while (envp[count] != NULL)
+        count++;
+    list = malloc((count + 1) * sizeof(*list));
+    if (list == NULL)
+        return(NULL);
+    for (i = 0; i < count; i++) {
+        if (isUTF8(envp[i]))
+            list[kept++] = envp[i];
+    }
+    list[kept] = NULL;
+    return(list);
+}
+
+#endif /* !_WIN32 */
+
+/*
+ * Pass the environment to the dynamic context, as --allow-env asks.
+ * Returns 0, or -1 if memory ran out.
+ */
+static int
+passEnvironment(xp3DynamicContext *dctx, char **envp) {
+    char **list = environmentList(envp);
+    int ret = -1;
+
+    /* The library copies the strings */
+    if (list != NULL)
+        ret = xp3SetEnvironment(dctx, (const char *const *) list);
+    freeEnvironmentList(list);
+    return(ret);
+}
+
+/*
+ * The environment comes as main's third argument, which every platform
+ * the tool is built on passes: environ would need a declaration of the
+ * program's own on POSIX systems, and MSVC deprecates _environ. Windows
+ * reads its own instead (environmentList()).
+ */
 int
-main(int argc, char **argv) {
+main(int argc, char **argv, char **envp) {
     Options opt;
     DocList docs;
     xp3Error *error = NULL;
@@ -1324,6 +1506,10 @@ main(int argc, char **argv) {
         xmlFree(base);
         xp3SetDocumentResolver(opt.dctx, readLocalDocument, &docs);
         xp3SetTextResolver(opt.dctx, readLocalText, NULL);
+    }
+    if (opt.allowEnv && (passEnvironment(opt.dctx, envp) < 0)) {
+        reportError(NULL, NULL);
+        goto done;
     }
     xp3SetTraceFunc(opt.dctx, traceValue, NULL);
 

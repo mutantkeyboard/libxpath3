@@ -5,7 +5,7 @@
 
 libxpath3 is an XPath 3.1 engine in C for documents parsed with [libxml2](https://gitlab.gnome.org/GNOME/libxml2). It evaluates expressions directly on libxml2's tree, so existing libxml2 code can use it without converting documents.
 
-> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, functions the application registers, and function items: inline functions, named function references, partial application, dynamic calls and the higher-order functions `for-each`, `filter`, the folds, `for-each-pair`, `sort` and `apply`, maps: constructors, lookups and the `map:` functions, arrays: constructors, lookups and the `array:` functions, JSON: `parse-json`, `json-doc`, `json-to-xml` and `xml-to-json`, and the functions that build nodes, `analyze-string`, `parse-xml` and `parse-xml-fragment`. Still to come, from XPath 3.0 and 3.1, are the functions that read text or serialize, such as `unparsed-text` and `serialize`. [Conformance](#conformance) has the details and the test results.
+> **Status: 0.x, and the API may still change before 1.0.** libxpath3 evaluates paths, operators and most of the XPath 2.0 function library: strings, regular expressions, sequences, numbers, nodes, dates, times and durations, the formatting functions of XPath 3.0, functions the application registers, and function items: inline functions, named function references, partial application, dynamic calls and the higher-order functions `for-each`, `filter`, the folds, `for-each-pair`, `sort` and `apply`, maps: constructors, lookups and the `map:` functions, arrays: constructors, lookups and the `array:` functions, JSON: `parse-json`, `json-doc`, `json-to-xml` and `xml-to-json`, the functions that build nodes, `analyze-string`, `parse-xml` and `parse-xml-fragment`, and the functions that read the environment: `unparsed-text` and its companions, the environment variables, `random-number-generator`, `collation-key` and `default-language`. Still to come, from XPath 3.0 and 3.1, is `serialize`. [Conformance](#conformance) has the details and the test results.
 
 ## Quick start
 
@@ -62,7 +62,7 @@ xs:double 0.3333333333333333
 xs:date 2027-01-09
 ```
 
-The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`, and with a caret under its place in the expression. `-f FILE` reads the expression from a file, `--text` prints string values only, and `--allow-doc` lets `doc()` read local files. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out. [Installing](#installing) shows how to make `xpath3` available from any shell on Linux, macOS and Windows.
+The exit status is 0 if a result was not empty, 1 if every result was empty, and 2 on an error, which is reported with its code, such as `XPTY0004`, and with a caret under its place in the expression. `-f FILE` reads the expression from a file, `--text` prints string values only, `--allow-doc` lets `doc()` and `unparsed-text()` read local files, and `--allow-env` lets `environment-variable()` read the environment. The manual page, [`doc/xpath3.1`](doc/xpath3.1), has every option; `meson setup -Dtools=disabled` and CMake's `XP3_BUILD_TOOLS=OFF` leave the tool out. [Installing](#installing) shows how to make `xpath3` available from any shell on Linux, macOS and Windows.
 
 ### In scripts
 
@@ -172,10 +172,17 @@ The dynamic context can also have a document resolver, the only way `doc()` and 
 xp3SetDocumentResolver(dctx, myResolver, myData);  /* xmlDocPtr myResolver(const xmlChar *uri, void *data); NULL: none */
 ```
 
-`json-doc()` reads text resources from a text resolver of their own, which gets an absolute URI in the same way and returns the bytes in a buffer from `xmlMalloc()`, which the library takes over and decodes as UTF-8, UTF-16 or UTF-32. Without one, `json-doc()` raises `FOUT1170`. [Tutorial 8](doc/tutorial/08-maps-arrays-json.md) has one:
+`json-doc()` and `unparsed-text()` with its companions read text resources from a text resolver of their own, which gets an absolute URI in the same way and returns the bytes in a buffer from `xmlMalloc()`, which the library takes over and decodes. Without one, they raise `FOUT1170`, and `unparsed-text-available()` returns false. [Tutorial 8](doc/tutorial/08-maps-arrays-json.md) has one:
 
 ```c
 xp3SetTextResolver(dctx, myTextResolver, myData);  /* int myTextResolver(const xmlChar *uri, void *data, unsigned char **bytes, size_t *size); 0 or -1; NULL: none */
+```
+
+`environment-variable()` and `available-environment-variables()` see the variables the application passes, as `NAME=VALUE` strings in UTF-8 in a NULL-terminated array, the format of `environ`. The library copies them, and each evaluation sees the list as it was when it started. Without a list there are none, so an expression reads nothing of the process environment unless the application allows it:
+
+```c
+static const char *const env[] = { "LANG=en_US.UTF-8", "STAGE=test", NULL };
+xp3SetEnvironment(dctx, env);  /* or environ; NULL: none; -1 for a string that isn't UTF-8 */
 ```
 
 `format-number()` with three arguments names a decimal format of the static context, which the application declares, as an XSLT processor does for `xsl:decimal-format`. Properties not listed keep their defaults, declaring a name again replaces it, NULL as the name declares the unnamed format of `format-number()` with two arguments, and expressions keep a copy of the formats they were compiled with:
@@ -205,7 +212,7 @@ The gate is compile-only mode: each expression is compiled with the namespaces a
 |---|---|---|---|
 | XPath 2.0 | 15,292 | 0 | 16,529 |
 | XPath 3.0 | 19,372 | 1 (known) | 12,448 |
-| XPath 3.1 | 22,030 | 1 (known) | 9,790 |
+| XPath 3.1 | 21,999 | 1 (known) | 9,821 |
 
 The known failure, `fn-serialize/serialize-xml-012`, uses the namespace axis without declaring that it needs it. Without the namespace axis, the specification requires the static error XPST0010, which libxpath3 raises; the test expects the error of serializing a namespace node instead. `qt3/known-failures-*.txt` lists it with that explanation.
 
@@ -215,7 +222,7 @@ The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, th
 |---|---|
 | Booleans and sequences | `true`, `false`, `not`, `boolean`, `exists`, `empty`, `count`, `sum`, `avg`, `min`, `max`, `distinct-values`, `index-of`, `deep-equal`, `exactly-one`, `zero-or-one`, `one-or-more`, `position`, `last`, `head`, `tail`, `reverse`, `subsequence`, `remove`, `insert-before`, `unordered` |
 | Accessors, errors and tracing | `string`, `data`, `number`, `nilled`, `error`, `trace` |
-| Strings | `concat`, `string-join`, `string-length`, `substring`, `substring-before`, `substring-after`, `contains`, `starts-with`, `ends-with`, `normalize-space`, `normalize-unicode` (NFC, NFD, NFKC and NFKD), `upper-case`, `lower-case`, `translate`, `compare`, `codepoint-equal`, `codepoints-to-string`, `string-to-codepoints`, `contains-token`, `tokenize` with one argument, `default-collation` |
+| Strings | `concat`, `string-join`, `string-length`, `substring`, `substring-before`, `substring-after`, `contains`, `starts-with`, `ends-with`, `normalize-space`, `normalize-unicode` (NFC, NFD, NFKC and NFKD), `upper-case`, `lower-case`, `translate`, `compare`, `codepoint-equal`, `codepoints-to-string`, `string-to-codepoints`, `contains-token`, `tokenize` with one argument, `default-collation`, `collation-key` (XPath 3.1) |
 | Regular expressions | `matches`, `replace`, `tokenize` with a pattern, `analyze-string` (XPath 3.0 and later) |
 | URIs | `resolve-uri`, `static-base-uri`, `encode-for-uri`, `iri-to-uri`, `escape-html-uri` |
 | Documents | `doc`, `doc-available`; `collection` and `uri-collection` raise an error, as there are no collections; `parse-xml`, `parse-xml-fragment` (XPath 3.0 and later) |
@@ -228,11 +235,14 @@ The evaluator handles paths, predicates, `for`, `let`, `some`, `every`, `if`, th
 | Maps | `map:merge`, `map:size`, `map:keys`, `map:contains`, `map:get`, `map:find`, `map:put`, `map:entry`, `map:remove`, `map:for-each` (XPath 3.1) |
 | Arrays | `array:size`, `array:get`, `array:put`, `array:append`, `array:subarray`, `array:remove`, `array:insert-before`, `array:head`, `array:tail`, `array:reverse`, `array:join`, `array:for-each`, `array:filter`, `array:fold-left`, `array:fold-right`, `array:for-each-pair`, `array:sort`, `array:flatten` (XPath 3.1) |
 | JSON | `parse-json`, `json-doc`, `json-to-xml`, `xml-to-json` (XPath 3.1) |
+| Text resources and the environment | `unparsed-text`, `unparsed-text-lines`, `unparsed-text-available`, `environment-variable`, `available-environment-variables` (XPath 3.0 and later), `random-number-generator`, `default-language` (XPath 3.1) |
 | Formatting | `format-integer`, `format-number`, `format-date`, `format-time`, `format-dateTime` (XPath 3.0 and later) |
 
 Where the specifications leave room, or where the behaviour is worth knowing before relying on it:
 
-- **Collations.** The Unicode codepoint collation and the HTML ASCII case-insensitive collation are supported. UCA collation URIs fall back to the codepoint collation. A relative collation URI is resolved against the static base URI.
+- **Collations.** The Unicode codepoint collation and the HTML ASCII case-insensitive collation are supported. UCA collation URIs fall back to the codepoint collation. A relative collation URI is resolved against the static base URI. `collation-key` gives the UTF-8 bytes of the string, with A to Z as a to z for the HTML ASCII collation, so keys compare as `compare` does (`doc/DESIGN.md` 5, 6.3).
+- **Text resources.** `unparsed-text`, `unparsed-text-lines` and `unparsed-text-available` ask the text resolver of the dynamic context, once per URI and evaluation for them and `json-doc` together. Without an encoding argument, a byte order mark or the first bytes choose UTF-8, UTF-16 or UTF-32, and UTF-8 is the default; with one, it wins over a byte order mark. The encodings are UTF-8, UTF-16 and UTF-32 with their byte orders, ISO-8859-1 and US-ASCII, decoded by the library on every platform; any other name raises `FOUT1190`. Bytes that don't decode raise `FOUT1190`, with or without an encoding argument, and so do characters XML doesn't allow (`doc/DESIGN.md` 6.3).
+- **The environment.** `environment-variable` and `available-environment-variables` see only the variables the application passes with `xp3SetEnvironment()`, none by default. `default-language` is `en`, the only language of the formatting functions. `random-number-generator` is SplitMix64, so a seed gives the same numbers in every run and on every platform, and `1`, `1.0` and `1e0` are the same seed; without a seed, one is drawn per evaluation (`doc/DESIGN.md` 5, 6.3).
 - **`resolve-uri`** resolves with libxml2, so it takes URIs, not IRIs: a reference or base with characters outside ASCII raises `FORG0002`. Where libxml2 resolves differently from RFC 3986, as for `..` above the root, the result is libxml2's (`doc/DESIGN.md` 6.3).
 - **Documents.** `doc` and `doc-available` ask the resolver of the dynamic context, once per URI and evaluation, and keep its answer for the evaluation. Relative URIs are resolved with libxml2, as for `resolve-uri`, so an IRI with characters outside ASCII raises `FODC0005`. One evaluation asks for at most 1,000 different URIs, and each call of the resolver counts 1,000 steps (`doc/DESIGN.md` 6.3, 7.3). There is no collection resolver: `collection` and `uri-collection` raise `FODC0002`. These functions behave as F&O 3.1 defines them at every level, so `collection` raises `FODC0002` also where F&O 1.0 named `FODC0004`, and `doc-available` returns false for an argument that isn't a URI also where F&O 1.0 and 3.0 named `FODC0005` (`doc/DESIGN.md` 5.1, 6.3).
 - **Built trees.** `analyze-string`, `json-to-xml`, `parse-xml` and `parse-xml-fragment` build a new tree on every call, so two calls never give the same node. A result holds the trees of its nodes: they outlive the expression and the dynamic context, and are freed with the last sequence that holds one of their nodes, which the application must neither change nor free (`doc/DESIGN.md` 4.6, 8).
@@ -257,10 +267,10 @@ Where the specifications leave room, or where the behaviour is worth knowing bef
 | Spec | Passed | Failed | Not judged |
 |---|---|---|---|
 | XPath 2.0 | 15,174 | 4 (all known) | 114 |
-| XPath 3.0 | 18,951 | 8 (all known) | 414 |
-| XPath 3.1 | 21,317 | 86 (all known) | 628 |
+| XPath 3.0 | 19,107 | 8 (all known) | 258 |
+| XPath 3.1 | 21,565 | 63 (all known) | 372 |
 
-The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.0 and 3.1, `fn-resolve-uri/fn-resolve-uri-30` resolves an IRI with characters outside ASCII, which libxml2 doesn't parse (`doc/DESIGN.md` 6.3), and `fn-format-date/format-date-011` expects 30 January 2006 in the fifth week of January, where F&O 3.1, 9.8.4.8 puts each week in the month of its Thursday, which is 2 February, so in the first week of February (`doc/DESIGN.md` 4.2); `qt3/known-failures-*.txt` lists it as a failure of evaluation only (`eval:`), which compile-only mode leaves out. At 3.0 and 3.1, `fn-parse-xml/parse-xml-010` reads an external entity, which `fn:parse-xml` never does: it reads nothing outside its string (`doc/DESIGN.md` 6.3). At 3.1, `fn-xml-to-json/xml-to-json-017` expects `/` written as `\/`, which F&O 3.1, 17.5.4 asks for only in strings marked as escaped. The other 79 failures at 3.1 use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
+The failures are the known one above, two ranges of millions of integers beyond 64 bits, which hit the sequence length limit (`doc/DESIGN.md` 4.1), and at 2.0 and 3.0 `fn-error/K-ErrorFunc-4` and `fn-string-join/fn-string-join-27`: `fn:error(())` raises FOER0000 as F&O 3.1 defines it, while F&O 1.0 and 3.0 required a QName, and `fn:string-join` takes any atomic values as in F&O 3.1, while F&O 1.0 and 3.0 took strings only, so the tests expect XPTY0004 there; the 3.1 signatures apply at every level (`doc/DESIGN.md` 6.3). At 3.0 and 3.1, `fn-resolve-uri/fn-resolve-uri-30` resolves an IRI with characters outside ASCII, which libxml2 doesn't parse (`doc/DESIGN.md` 6.3), and `fn-format-date/format-date-011` expects 30 January 2006 in the fifth week of January, where F&O 3.1, 9.8.4.8 puts each week in the month of its Thursday, which is 2 February, so in the first week of February (`doc/DESIGN.md` 4.2); `qt3/known-failures-*.txt` lists it as a failure of evaluation only (`eval:`), which compile-only mode leaves out. At 3.0 and 3.1, `fn-parse-xml/parse-xml-010` reads an external entity, which `fn:parse-xml` never does: it reads nothing outside its string (`doc/DESIGN.md` 6.3). At 3.1, `fn-xml-to-json/xml-to-json-017` expects `/` written as `\/`, which F&O 3.1, 17.5.4 asks for only in strings marked as escaped. The other 56 failures at 3.1 use UCA collations with tailorings such as `strength=primary` or `numeric=yes`: without a UCA implementation they fall back to the codepoint collation, as F&O 3.1, 5.3.3 allows (`doc/DESIGN.md` 5), so the results differ from the expected ones. CI runs this as a report, which doesn't fail the pipeline yet. It also evaluates every test a second time without constant folding and path rewrites (`qt3run -e -c`), and any test whose outcome differs fails the pipeline.
 
 To run it yourself, check out the test suite at the same commit and pass its directory to Meson. `meson test --suite qt3` then runs all three levels:
 

@@ -17,6 +17,8 @@ runtool = executable(
 
 tool_cases = [
     'allow-doc',
+    'allow-env',
+    'allow-env-not-utf8',
     'arrays',
     'atomic',
     'atomic-types',
@@ -27,6 +29,7 @@ tool_cases = [
     'document-text',
     'document-types',
     'empty-result',
+    'env-refused',
     'error-malformed-file',
     'error-max-steps',
     'error-missing-file',
@@ -63,6 +66,8 @@ tool_cases = [
     'stdin',
     'trace',
     'two-files',
+    'unparsed-text',
+    'unparsed-text-refused',
     'var',
     'version',
 ]

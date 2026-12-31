@@ -1,0 +1,8 @@
+# environment-variable() and available-environment-variables() read the
+# environment of the tool with --allow-env; the tests always run with
+# some variables set
+args: --allow-env
+expr: exists(available-environment-variables()), every $n in available-environment-variables() satisfies exists(environment-variable($n))
+stdout:
+true
+true

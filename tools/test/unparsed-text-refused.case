@@ -1,0 +1,4 @@
+# Without --allow-doc, unparsed-text() reads nothing
+expr: unparsed-text("two-lines.xpath")
+status: 2
+stderr: FOUT1170

@@ -158,7 +158,10 @@ static const struct {
      * functions changes nothing (DESIGN.md, D52) */
     { "feature", "olson-timezone" },
     /* Only the Gregorian and ISO calendars (D52) */
-    { "calendar", NULL }
+    { "calendar", NULL },
+    /* The UCA collations fall back to the codepoint collation (D20),
+     * so a test of what the fallback keeps of UCA order can't pass */
+    { "feature", "advanced-uca-fallback" }
 };
 
 /* Languages for date and number formatting */
@@ -1055,6 +1058,63 @@ isFnSchemaImport(xmlNodePtr schema) {
     return(ret);
 }
 
+/* Whether the library supports a collation URI: compare() accepts it */
+static int
+collationSupported(const xmlChar *uri) {
+    const xmlChar *strs[1];
+    xp3StaticContext *sctx = xp3NewStaticContext();
+    xp3DynamicContext *dctx = xp3NewDynamicContext();
+    xp3Sequence *value = NULL;
+    xp3Expr *expr = NULL;
+    int ret = 0;
+
+    strs[0] = uri;
+    if ((sctx == NULL) || (dctx == NULL) ||
+        (xp3DeclareVariable(sctx, NULL, BAD_CAST "uri") < 0))
+        goto done;
+    value = xp3NewStringSequence(strs, 1);
+    if ((value == NULL) ||
+        (xp3BindVariable(dctx, NULL, BAD_CAST "uri", value) < 0))
+        goto done;
+    expr = xp3Compile(sctx, BAD_CAST "compare('', '', $uri) eq 0", NULL);
+    if (expr != NULL)
+        ret = (xp3EvaluateBoolean(expr, dctx, NULL) > 0);
+
+done:
+    xp3FreeExpr(expr);
+    xp3FreeSequence(value);
+    xp3FreeDynamicContext(dctx);
+    xp3FreeStaticContext(sctx);
+    return(ret);
+}
+
+/*
+ * <collation uri="..." default="...">: a collation the test uses. The
+ * library supports the codepoint collation as the default, and any
+ * collation it knows when the test names it (D107).
+ */
+static qt3Outcome
+applyCollation(xmlNodePtr collation) {
+    xmlChar *uri = xmlGetProp(collation, BAD_CAST "uri");
+    xmlChar *isDefault = xmlGetProp(collation, BAD_CAST "default");
+    qt3Outcome ret = QT3_NOT_JUDGED;
+
+    if (uri == NULL)
+        goto done;
+    if (xmlStrEqual(isDefault, BAD_CAST "true")) {
+        if (xmlStrEqual(uri, BAD_CAST "http://www.w3.org/2005/"
+                        "xpath-functions/collation/codepoint"))
+            ret = QT3_PASS;
+    } else if (collationSupported(uri)) {
+        ret = QT3_PASS;
+    }
+
+done:
+    xmlFree(uri);
+    xmlFree(isDefault);
+    return(ret);
+}
+
 /*
  * Set up the dynamic context of an environment: QT3_PASS when done,
  * QT3_NOT_JUDGED if it needs something not supported, such as
@@ -1076,12 +1136,7 @@ applyDynamic(qt3Run *run, xmlNodePtr env, xp3DynamicContext *ctx) {
         } else if (isElement(cur, "param")) {
             ret = applyParam(env, ctx, cur);
         } else if (isElement(cur, "collation")) {
-            xmlChar *uri = xmlGetProp(cur, BAD_CAST "uri");
-
-            if (!xmlStrEqual(uri, BAD_CAST "http://www.w3.org/2005/"
-                             "xpath-functions/collation/codepoint"))
-                ret = QT3_NOT_JUDGED;
-            xmlFree(uri);
+            ret = applyCollation(cur);
         } else if (isElement(cur, "schema") && isFnSchemaImport(cur)) {
             continue;
         } else if (!isElement(cur, "namespace") &&

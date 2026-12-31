@@ -1,0 +1,8 @@
+# The unparsed-text functions read local files with --allow-doc,
+# relative to the current directory
+args: --allow-doc
+expr: unparsed-text-lines("two-lines.xpath"), unparsed-text-available("nothing.txt")
+stdout:
+for $n in //note
+return $n + ]
+false

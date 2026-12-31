@@ -495,7 +495,23 @@ testImplementations(void) {
         /* Parsing (14.7) */
         { "parse-xml", 1, XP3_FUNC_CONTEXT | XP3_FUNC_NONDETERMINISTIC },
         { "parse-xml-fragment", 1,
-          XP3_FUNC_CONTEXT | XP3_FUNC_NONDETERMINISTIC }
+          XP3_FUNC_CONTEXT | XP3_FUNC_NONDETERMINISTIC },
+        /* Text resources and the environment (14.6) */
+        { "unparsed-text", 1, XP3_FUNC_CONTEXT },
+        { "unparsed-text", 2, XP3_FUNC_CONTEXT },
+        { "unparsed-text-lines", 1, XP3_FUNC_CONTEXT },
+        { "unparsed-text-lines", 2, XP3_FUNC_CONTEXT },
+        { "unparsed-text-available", 1, XP3_FUNC_CONTEXT },
+        { "unparsed-text-available", 2, XP3_FUNC_CONTEXT },
+        { "environment-variable", 1, XP3_FUNC_CONTEXT },
+        { "available-environment-variables", 0, XP3_FUNC_CONTEXT },
+        /* random-number-generator (4.9.1), collation-key (5.3.8) and
+         * default-language (15.8) */
+        { "random-number-generator", 0, XP3_FUNC_HIGHER_ORDER },
+        { "random-number-generator", 1, XP3_FUNC_HIGHER_ORDER },
+        { "collation-key", 1, XP3_FUNC_CONTEXT },
+        { "collation-key", 2, XP3_FUNC_CONTEXT },
+        { "default-language", 0, XP3_FUNC_CONTEXT }
     };
     /* All of them may be folded */
     static const struct {

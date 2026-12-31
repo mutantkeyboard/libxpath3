@@ -296,22 +296,31 @@ typedef xmlDocPtr (*xp3DocumentResolver)(const xmlChar *uri,
                                          void *userData);
 
 /**
- * Returns the bytes of a text resource, for fn:json-doc (F&O 3.1,
- * 17.5.2), which reads its resource as fn:unparsed-text does (14.6.5).
- * The library has no file or network access of its own: this function
- * is the only way an expression reads a text resource. It is separate
- * from the document resolver, as F&O 3.1 keeps text resources apart
- * from documents.
+ * Returns the bytes of a text resource, for fn:unparsed-text,
+ * fn:unparsed-text-lines and fn:unparsed-text-available (F&O 3.1,
+ * 14.6.5 to 14.6.7), and for fn:json-doc (17.5.2), which reads its
+ * resource as fn:unparsed-text does. The library has no file or network
+ * access of its own: this function is the only way an expression reads
+ * a text resource. It is separate from the document resolver, as F&O
+ * 3.1 keeps text resources apart from documents.
  *
  * The URI is absolute and has no fragment identifier: the library
  * resolves the argument against the static base URI first, and raises
  * FOUT1170 for a fragment identifier without calling the resolver. In
- * one evaluation the resolver is called once per URI, and the same URI
- * gives the same text.
+ * one evaluation the resolver is called once per URI, whichever of
+ * these functions asks, and the same URI and encoding give the same
+ * text.
  *
- * The library decodes the bytes as UTF-8, UTF-16 or UTF-32, told apart
- * by a byte order mark or by the first bytes, and raises FOUT1190 for
- * bytes that don't decode.
+ * The library decodes the bytes itself, the same way on every
+ * platform. Without an encoding argument, and always for fn:json-doc,
+ * it reads UTF-8, UTF-16 or UTF-32, told apart by a byte order mark or
+ * by the first bytes. The encoding argument of the unparsed-text
+ * functions may name UTF-8, UTF-16, UTF-16LE, UTF-16BE, UTF-32,
+ * UTF-32LE, UTF-32BE, ISO-8859-1 (also latin1 and l1) and US-ASCII
+ * (also ascii), in any case; it wins over a byte order mark. Bytes that
+ * don't decode raise FOUT1190, with or without an encoding argument,
+ * and the unparsed-text functions also raise FOUT1190 for characters
+ * XML 1.0 doesn't allow.
  *
  * A compiled expression can be evaluated by several threads at once,
  * so the resolver may run concurrently; it may evaluate other
@@ -326,8 +335,9 @@ typedef xmlDocPtr (*xp3DocumentResolver)(const xmlChar *uri,
  *                  resource of zero bytes.
  * @param size      set to the number of bytes
  * @returns 0, or -1 if there is no such resource or access is refused:
- *          fn:json-doc then raises FOUT1170. After -1, *data is
- *          ignored.
+ *          the functions then raise FOUT1170, and
+ *          fn:unparsed-text-available returns false. After -1, *data
+ *          is ignored.
  */
 typedef int (*xp3TextResolver)(const xmlChar *uri, void *userData,
                                unsigned char **data, size_t *size);
@@ -510,6 +520,9 @@ XP3PUBFUN int
 		    xp3SetTextResolver		(xp3DynamicContext *ctx,
 						 xp3TextResolver resolver,
 						 void *userData);
+XP3PUBFUN int
+		    xp3SetEnvironment		(xp3DynamicContext *ctx,
+						 const char *const *env);
 
 /*
  * Evaluating

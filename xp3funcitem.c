@@ -429,10 +429,13 @@ xp3FuncItemResultType(const xp3FuncItem *func, xp3SigType *type) {
         func = func->u.partial.target;
     switch (func->kind) {
         case XP3_FUNC_ITEM_NAMED:
-            if (func->u.named.info == NULL)
+            if (func->u.named.info == NULL) {
                 constructorResult(func->u.named.type, type);
-            else
-                tableType(&func->u.named.info->result, type);
+                return;
+            }
+            tableType(&func->u.named.info->result, type);
+            /* Where the table keeps only the kind of a map type */
+            type->node = xp3FuncResultTest(func->u.named.info);
             return;
         case XP3_FUNC_ITEM_INLINE:
             /* PARAM..., the optional result type, the body */

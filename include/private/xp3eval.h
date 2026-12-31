@@ -70,8 +70,12 @@ struct _xp3DynamicContext {
     xp3DocumentResolver docResolver; /* called by fn:doc and
                                  * fn:doc-available, or NULL */
     void *docResolverData;      /* passed to docResolver */
-    xp3TextResolver textResolver; /* called by fn:json-doc, or NULL */
+    xp3TextResolver textResolver; /* called by fn:json-doc and the
+                                 * unparsed-text functions, or NULL */
     void *textResolverData;     /* passed to textResolver */
+    struct _xp3Environment *environment; /* one reference, NULL for no
+                                 * environment variables
+                                 * (xp3SetEnvironment()) */
 };
 
 xp3ErrCode

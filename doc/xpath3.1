@@ -91,24 +91,45 @@ described under OUTPUT.
 .B \-\-allow\-doc
 Let
 .BR fn:doc ,
-.B fn:doc\-available
+.BR fn:doc\-available ,
+.BR fn:json\-doc ,
+.BR fn:unparsed\-text ,
+.B fn:unparsed\-text\-lines
 and
-.B fn:json\-doc
+.B fn:unparsed\-text\-available
 read local files, through
 .B file:
 URIs; relative URIs are resolved against the current directory, which
 becomes the static base URI. Without this option they read nothing:
-.B fn:doc
-and
+.BR fn:doc ,
 .B fn:json\-doc
-raise an error and
+and the first two
+.B fn:unparsed\-text
+functions raise an error, and
 .B fn:doc\-available
-returns false.
+and
+.B fn:unparsed\-text\-available
+return false.
 .B fn:json\-doc
-reads at most 2 GB: a longer file, or a device or pipe that goes on
-longer, raises the same error as a file that doesn't exist. Only use
-it for expressions you trust, since it gives them every file that you
-can read.
+and the
+.B fn:unparsed\-text
+functions read at most 2 GB: a longer file, or a device or pipe that
+goes on longer, raises the same error as a file that doesn't exist.
+Only use it for expressions you trust, since it gives them every file
+that you can read.
+.TP
+.B \-\-allow\-env
+Let
+.B fn:environment\-variable
+and
+.B fn:available\-environment\-variables
+read the environment of
+.BR xpath3 .
+Without this option they see no variables. A variable whose name or
+value isn't UTF-8 is left out; on Windows the variables are read in
+UTF-16 and converted, and one that doesn't convert is left out. Only
+use it for expressions you trust, since the environment may hold
+secrets.
 .TP
 .BI \-\-max\-steps " N"
 Stop an evaluation with the error XPDY0130 after

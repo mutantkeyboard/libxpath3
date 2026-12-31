@@ -2,9 +2,11 @@
  * xp3fnformat.c: formatting integers, numbers, dates and times
  *
  * Implementations of fn:format-integer (F&O 3.1, 4.6.1), fn:format-number
- * (4.7) and the date formatting functions fn:format-dateTime,
- * fn:format-date and fn:format-time (9.8), bound to their signatures in
- * xp3func.c, https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/.
+ * (4.7), the date formatting functions fn:format-dateTime,
+ * fn:format-date and fn:format-time (9.8), and fn:default-language
+ * (15.8), the language they use by default, bound to their signatures
+ * in xp3func.c,
+ * https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/.
  *
  * The date pictures format every numeric component as fn:format-integer
  * formats a number (D41), so both share the code below:
@@ -2370,6 +2372,28 @@ xp3FnFormatDate(xp3FuncCall *call, xp3Value **args, int count) {
 xp3Value *
 xp3FnFormatTime(xp3FuncCall *call, xp3Value **args, int count) {
     return(formatDateTime(call, args, count, "fn:format-time", 0, 1));
+}
+
+/* The language the formatting functions write words and names in */
+#define XP3_DEFAULT_LANGUAGE "en"
+
+/**
+ * fn:default-language#0 (F&O 3.1, 15.8): the default language of the
+ * dynamic context, the language the formatting functions use when none
+ * is given: English, the only one they have (D52, D108).
+ *
+ * @param call   the call
+ * @param args   none
+ * @param count  0
+ * @returns an xs:language, or NULL on error
+ */
+xp3Value *
+xp3FnDefaultLanguage(xp3FuncCall *call, xp3Value **args, int count) {
+    (void) args;
+    (void) count;
+    return(xp3FuncAtomic(call, xp3AtomicNewString(
+        XP3_TYPE_LANGUAGE, BAD_CAST XP3_DEFAULT_LANGUAGE,
+        sizeof(XP3_DEFAULT_LANGUAGE) - 1)));
 }
 
 /*

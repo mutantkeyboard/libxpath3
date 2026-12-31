@@ -182,22 +182,22 @@ Bytes that are not UTF-8, including overlong forms that some decoders accept as 
                           "FODC0002");
     failures += untrusted(sctx, dctx, NULL,
                           "unparsed-text('file:///etc/passwd')",
-                          "UNSUPPORTED");
+                          "FOUT1170");
     failures += untrusted(sctx, dctx, NULL, "environment-variable('HOME')",
-                          "UNSUPPORTED");
+                          NULL);
 ```
 
 ```text
 Outside the process:
 doc('file:///etc/passwd') -> ERROR FODC0002
   afterwards count(//book) -> xs:integer 6
-unparsed-text('file:///etc/passwd') -> ERROR UNSUPPORTED
+unparsed-text('file:///etc/passwd') -> ERROR FOUT1170
   afterwards count(//book) -> xs:integer 6
-environment-variable('HOME') -> ERROR UNSUPPORTED
+environment-variable('HOME') -> ()
   afterwards count(//book) -> xs:integer 6
 ```
 
-These functions compile, because they exist in XPath 3.1, and fail when called. libxpath3 reads no file and opens no connection of its own: `doc()` gets documents only from a resolver that the application installs, and without one every call raises `FODC0002`, the error F&O 3.1, 14.6.1 gives for a URI without a document, without any I/O. `unparsed-text()` and `environment-variable()` are not implemented yet (`UNSUPPORTED`, `doc/DESIGN.md` 7.2); when they are, they too will reach nothing unless the application allows it (`doc/DESIGN.md` 5). Don't rely on the codes staying the same; treat any error from these calls as a refusal.
+These functions compile, because they exist in XPath 3.1, and reach nothing when called. libxpath3 reads no file, opens no connection and reads no environment variable of its own: `doc()` gets documents only from a resolver that the application installs, and without one every call raises `FODC0002`, the error F&O 3.1, 14.6.1 gives for a URI without a document, without any I/O. `unparsed-text()` and the other functions that read text resources get them only from the text resolver of [tutorial 8](08-maps-arrays-json.md), and without one raise `FOUT1170` ([F&O 3.1, 14.6.5](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#func-unparsed-text)). `environment-variable()` sees only the variables the application passes with `xp3SetEnvironment()`, and there are none by default, so it returns the empty sequence ([F&O 3.1, 14.6.8](https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#func-environment-variable); `doc/DESIGN.md` 5). Treat any error from these calls as a refusal.
 
 ## Letting expressions read documents
 

@@ -228,9 +228,9 @@ outsideTheProcess(const xp3StaticContext *sctx, xp3DynamicContext *dctx) {
                           "FODC0002");
     failures += untrusted(sctx, dctx, NULL,
                           "unparsed-text('file:///etc/passwd')",
-                          "UNSUPPORTED");
+                          "FOUT1170");
     failures += untrusted(sctx, dctx, NULL, "environment-variable('HOME')",
-                          "UNSUPPORTED");
+                          NULL);
     return(failures);
 }
 

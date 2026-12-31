@@ -93,6 +93,9 @@ typedef struct {
  * Keys
  */
 int
+xp3MapHash64(const xp3Atomic *key, uint64_t *hash);
+
+int
 xp3MapHash(const xp3Atomic *key, uint32_t *hash);
 
 int

@@ -39,9 +39,14 @@
  * calls in the thread's state. A twelfth builds trees with
  * fn:parse-xml, fn:parse-xml-fragment, fn:json-to-xml and
  * fn:analyze-string, writes one back with fn:xml-to-json, and returns
- * nodes of a tree it built. Last, one thread reads the nodes of such a
- * result while another reads the same nodes through a sequence made
- * with xp3NewNodeSequence(), and each frees its own: the tree goes with
+ * nodes of a tree it built. A thirteenth calls the functions that read
+ * the environment: the environment variables, which each thread sets
+ * on its own dynamic context, the same resource through the
+ * unparsed-text functions, a seeded and an unseeded random number
+ * generator, fn:collation-key and fn:default-language. Last, one
+ * thread reads the nodes of a result of the twelfth while another
+ * reads the same nodes through a sequence made with
+ * xp3NewNodeSequence(), and each frees its own: the tree goes with
  * whichever comes last, through a count that threads share
  * (doc/DESIGN.md 4.6). The test checks every result; under
  * ThreadSanitizer (the clang:tsan CI job) it also checks that no two
@@ -223,6 +228,18 @@ static const char xp3ThreadJsonExpected[] =
 static const char xp3ThreadJsonText[] =
     "{\"a\": [1, 2.5], \"b\": \"\\u00e9\"}";
 
+/* The functions that read the environment; the text resolver is asked
+ * once per evaluation for the three calls with the same URI */
+static const char xp3ThreadEnvExpr[] =
+    "(environment-variable('THREAD'), available-environment-variables(), "
+    "string-length(unparsed-text('data.json')), "
+    "count(unparsed-text-lines('data.json')), "
+    "unparsed-text-available('data.json'), "
+    "random-number-generator(42)?number, "
+    "count(random-number-generator()?permute(1 to 10)), "
+    "collation-key('A', 'http://www.w3.org/2005/xpath-functions/collation/"
+    "html-ascii-case-insensitive'), default-language())";
+
 /* Trees built from strings, JSON and a regular expression, one written
  * back as JSON, and nodes of a built tree in the result */
 static const char xp3ThreadTreeExpr[] =
@@ -274,6 +291,7 @@ static xp3Expr *threadKeepExpr;
 static xp3Expr *threadJsonExpr;
 static xp3Expr *threadTreeExpr;
 static xp3Expr *threadReadExpr;
+static xp3Expr *threadEnvExpr;
 static char expected[4096];
 
 /* What one thread evaluates with and finds */
@@ -394,15 +412,22 @@ static void *
 evaluateMany(void *arg) {
     xp3ThreadState *state = arg;
     xp3DynamicContext *ctx = newThreadContext();
+    char variable[32];
+    const char *env[2];
     char extExpected[128];
     char funcExpected[256];
+    char envExpected[128];
     char actual[4096];
     int i;
 
+    snprintf(variable, sizeof(variable), "THREAD=%s", state->label);
+    env[0] = variable;
+    env[1] = NULL;
     if ((ctx == NULL) ||
         (xp3SetDynamicContextUserData(ctx, state->label) < 0) ||
         (xp3SetDocumentResolver(ctx, threadResolve, state) < 0) ||
-        (xp3SetTextResolver(ctx, threadResolveText, state) < 0)) {
+        (xp3SetTextResolver(ctx, threadResolveText, state) < 0) ||
+        (xp3SetEnvironment(ctx, env) < 0)) {
         state->mismatches++;
         xp3FreeDynamicContext(ctx);
         return(NULL);
@@ -414,6 +439,9 @@ evaluateMany(void *arg) {
              "55 3 twoshared threeshared a a shared:%s:x shared:%s:y true "
              "three two sharedi1i2",
              state->label, state->label);
+    snprintf(envExpected, sizeof(envExpected),
+             "%s THREAD 30 1 true 0.4602514053590976 10 YQ== en",
+             state->label);
     for (i = 0; i < XP3_EVALUATIONS; i++) {
         xp3Sequence *result = xp3Evaluate(threadExpr, ctx, NULL);
 
@@ -493,6 +521,12 @@ evaluateMany(void *arg) {
             state->mismatches++;
         xp3FreeSequence(result);
 
+        result = xp3Evaluate(threadEnvExpr, ctx, NULL);
+        describe(result, actual, sizeof(actual));
+        if ((result == NULL) || (strcmp(actual, envExpected) != 0))
+            state->mismatches++;
+        xp3FreeSequence(result);
+
         if (i < XP3_KEPT) {
             state->kept[i] = xp3Evaluate(threadKeepExpr, ctx, NULL);
             if (xp3SequenceLength(state->kept[i]) != 4)
@@ -501,7 +535,7 @@ evaluateMany(void *arg) {
     }
     if (state->resolverCalls != XP3_THREAD_DOC_URIS * XP3_EVALUATIONS)
         state->mismatches++;
-    if (state->textCalls != XP3_EVALUATIONS)
+    if (state->textCalls != 2 * XP3_EVALUATIONS)
         state->mismatches++;
     xp3FreeDynamicContext(ctx);
     return(NULL);
@@ -637,6 +671,7 @@ testSetUp(void) {
     threadJsonExpr = xp3Compile(sctx, BAD_CAST xp3ThreadJsonExpr, NULL);
     threadTreeExpr = xp3Compile(sctx, BAD_CAST xp3ThreadTreeExpr, NULL);
     threadReadExpr = xp3Compile(sctx, BAD_CAST xp3ThreadReadExpr, NULL);
+    threadEnvExpr = xp3Compile(sctx, BAD_CAST xp3ThreadEnvExpr, NULL);
     xp3FreeStaticContext(sctx);
     xp3TestCheck((threadExpr != NULL) && (threadExtExpr != NULL) &&
                  (threadRegexExpr != NULL) && (threadClockExpr != NULL) &&
@@ -644,8 +679,8 @@ testSetUp(void) {
                  (threadDocExpr != NULL) && (threadFormatExpr != NULL) &&
                  (threadFuncExpr != NULL) && (threadMapExpr != NULL) &&
                  (threadKeepExpr != NULL) && (threadJsonExpr != NULL) &&
-                 (threadTreeExpr != NULL) && (threadReadExpr != NULL),
-                 "expression compiled");
+                 (threadTreeExpr != NULL) && (threadReadExpr != NULL) &&
+                 (threadEnvExpr != NULL), "expression compiled");
 }
 
 /* The expected result, from one thread first */
@@ -796,6 +831,7 @@ main(void) {
     xp3FreeExpr(threadJsonExpr);
     xp3FreeExpr(threadTreeExpr);
     xp3FreeExpr(threadReadExpr);
+    xp3FreeExpr(threadEnvExpr);
     xmlFreeDoc(threadDoc);
     xmlFreeDoc(threadOtherDoc);
     return(xp3TestDone());

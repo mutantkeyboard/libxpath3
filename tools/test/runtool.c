@@ -19,6 +19,13 @@
  *     expr: EXPRESSION       the expression, passed with -f
  *     files: FILE...         the documents, after the expression
  *     stdin: FILE            a document to give on standard input
+ *     env: NAME=VALUE        set the environment variable NAME for the
+ *                            program, up to MAX_ENV of them; \xHH in
+ *                            VALUE is the byte HH, so that a value
+ *                            needn't be UTF-8. POSIX only: Windows
+ *                            gives programs its UTF-16 environment,
+ *                            where bytes have no fixed meaning, so a
+ *                            case with env is skipped there
  *     status: N              the expected exit status, 0 by default
  *     stderr: TEXT           standard error must contain TEXT
  *     stderr-line: TEXT      standard error must have a line that is
@@ -32,8 +39,10 @@
  *                            be no output
  *
  * CR LF counts as LF in the case file and in the output, as in
- * runexample.c. The driver is C rather than a script so that Meson and
- * CMake can run it on every platform without another dependency.
+ * runexample.c. The driver exits with 0 if the case passes, 77 if it
+ * is skipped, which Meson and CTest report as a skip, and 1 if not.
+ * The driver is C rather than a script so that Meson and CMake can run
+ * it on every platform without another dependency.
  *
  * Copyright (C) 2026 Antonio Nešić <nesic.antonio@gmail.com>
  * See COPYING for the status of this software.
@@ -41,7 +50,7 @@
  * Author: Antonio Nešić <nesic.antonio@gmail.com>
  */
 
-/* popen(), pclose() and chdir() are POSIX, not C99 */
+/* popen(), pclose(), chdir() and setenv() are POSIX, not C99 */
 #ifndef _WIN32
   #define _POSIX_C_SOURCE 200809L
 #endif
@@ -64,6 +73,10 @@
 #endif
 
 #define MAX_STDERR 4
+#define MAX_ENV 4
+
+/* The exit status of a skipped case */
+#define SKIPPED 77
 
 /* A text with its lines, CR LF read as LF */
 typedef struct {
@@ -79,6 +92,8 @@ typedef struct {
     const char *expr;
     char *files;
     const char *input;
+    char *env[MAX_ENV];
+    int envCount;
     const char *stderrTexts[MAX_STDERR];
     int stderrWholeLine[MAX_STDERR];
     int stderrCount;
@@ -256,6 +271,14 @@ parseCase(const char *path, Text *text, Case *test) {
             test->files = value;
         } else if ((value = valueOf(line, "stdin")) != NULL) {
             test->input = value;
+        } else if ((value = valueOf(line, "env")) != NULL) {
+            if (test->envCount == MAX_ENV) {
+                fprintf(stderr, "%s:%lu: too many env lines\n", path,
+                        (unsigned long) i + 1);
+                freeText(text);
+                return(-1);
+            }
+            test->env[test->envCount++] = value;
         } else if ((value = valueOf(line, "status")) != NULL) {
             test->status = atoi(value);
         } else if (((value = valueOf(line, "stderr")) != NULL) ||
@@ -287,6 +310,78 @@ parseCase(const char *path, Text *text, Case *test) {
         }
     }
     return(0);
+}
+
+#ifndef _WIN32
+/* The value of a hexadecimal digit, or -1 */
+static int
+hexDigit(char c) {
+    if ((c >= '0') && (c <= '9'))
+        return(c - '0');
+    if ((c >= 'a') && (c <= 'f'))
+        return(c - 'a' + 10);
+    if ((c >= 'A') && (c <= 'F'))
+        return(c - 'A' + 10);
+    return(-1);
+}
+
+/* Replace each \xHH of a value by the byte HH, in place */
+static void
+unescapeBytes(char *value) {
+    char *out = value;
+
+    while (*value != 0) {
+        int high = -1;
+        int low = -1;
+
+        if ((value[0] == '\\') && (value[1] == 'x'))
+            high = hexDigit(value[2]);
+        if (high >= 0)
+            low = hexDigit(value[3]);
+        /* \x00 would end the value, so it stays as written */
+        if ((low >= 0) && (high * 16 + low != 0)) {
+            *out++ = (char) (high * 16 + low);
+            value += 4;
+        } else {
+            *out++ = *value++;
+        }
+    }
+    *out = 0;
+}
+#endif
+
+/*
+ * Set the variables of the case's env settings in the driver's
+ * environment, which the program inherits. Returns 0, SKIPPED on
+ * Windows if there are any, or 1 after reporting the problem.
+ */
+static int
+setEnvironment(Case *test) {
+#ifdef _WIN32
+    if (test->envCount == 0)
+        return(0);
+    fprintf(stderr, "skipped: env settings need a POSIX environment\n");
+    return(SKIPPED);
+#else
+    int i;
+
+    for (i = 0; i < test->envCount; i++) {
+        char *name = test->env[i];
+        char *value = strchr(name, '=');
+
+        if ((value == NULL) || (value == name)) {
+            fprintf(stderr, "env setting without NAME=: %s\n", name);
+            return(1);
+        }
+        *value++ = 0;
+        unescapeBytes(value);
+        if (setenv(name, value, 1) != 0) {
+            fprintf(stderr, "cannot set %s\n", name);
+            return(1);
+        }
+    }
+    return(0);
+#endif
 }
 
 /*
@@ -570,6 +665,10 @@ main(int argc, char **argv) {
         return(1);
     }
 
+    ret = setEnvironment(&test);
+    if (ret != 0)
+        goto done;
+    ret = 1;
     exprPath = workPath(argv[4], argv[2], ".xpath");
     errPath = workPath(argv[4], argv[2], ".stderr");
     if ((exprPath == NULL) || (errPath == NULL)) {

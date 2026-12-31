@@ -36,9 +36,9 @@ typedef enum {
 } xp3FuncNamespace;
 
 /*
- * Flags of a signature. Apart from XP3_FUNC_VARIADIC and
- * XP3_FUNC_EXTENSION, they are the function properties of F&O 3.1,
- * 1.7.4. Constant folding needs them:
+ * Flags of a signature. Apart from XP3_FUNC_VARIADIC,
+ * XP3_FUNC_EXTENSION and XP3_FUNC_HIDDEN, they are the function
+ * properties of F&O 3.1, 1.7.4. Constant folding needs them:
  * a call can only be folded if none of the first four are set.
  * XP3_FUNC_ORDER does not prevent folding, because any one order is a
  * valid result; it tells the evaluator that the order of the result
@@ -55,6 +55,9 @@ typedef enum {
 #define XP3_FUNC_EXTENSION (1 << 6) /* registered with
                                      * xp3RegisterFunction(): the info
                                      * of an xp3ExtFunction */
+#define XP3_FUNC_HIDDEN (1 << 7)    /* not in the table, so no name or
+                                     * fn:function-lookup reaches it:
+                                     * see xp3FuncHidden() */
 
 /*
  * The type of a parameter or result, as a SequenceType of the parse
@@ -65,8 +68,8 @@ typedef enum {
  *                   document-node(E) keep only their kind
  *   ANY_ITEM_TYPE   item()
  *   FUNCTION_TEST,  function(*), map(*) and array(*); typed tests
- *   MAP_TEST,       keep only their kind
- *   ARRAY_TEST
+ *   MAP_TEST,       keep only their kind, except for the results that
+ *   ARRAY_TEST      xp3FuncResultTest() gives in full
  *   NONE            "none", the result of fn:error, which never
  *                   returns
  */
@@ -141,6 +144,25 @@ xp3FuncNeedsExtensions(const xp3FuncInfo *info);
 
 const xp3FuncInfo *
 xp3FuncAt(size_t index);
+
+const xp3AstNode *
+xp3FuncResultTest(const xp3FuncInfo *info);
+
+/*
+ * Built-in functions that are no functions of F&O, which the library
+ * makes function items of itself: the next and permute functions of
+ * the map fn:random-number-generator returns (D106). They take the
+ * state of the generator as their first argument, which the item fixes
+ * by partial application (xp3FuncBoundItem()), so the items are
+ * anonymous and have the arity and signature 4.9.1 gives them.
+ */
+typedef enum {
+    XP3_HIDDEN_RANDOM_NEXT = 0,
+    XP3_HIDDEN_RANDOM_PERMUTE
+} xp3HiddenFunc;
+
+const xp3FuncInfo *
+xp3FuncHidden(xp3HiddenFunc id);
 
 /*
  * Implementations
@@ -297,6 +319,24 @@ xp3Value *
 xp3FuncConvertResult(xp3FuncCall *call, const xp3FuncItem *func,
                      xp3Value *value, const xp3FuncType *type);
 
+xp3FuncItem *
+xp3FuncBoundItem(xp3FuncCall *call, const xp3FuncInfo *info,
+                 xp3Value *first);
+
+/*
+ * The seed fn:random-number-generator uses without one (F&O 3.1,
+ * 4.9.1): drawn by xp3fnrandom.c when an evaluation first needs it, and
+ * kept by the evaluation until it ends, so that every call in it gives
+ * the same generator (D106).
+ */
+typedef struct {
+    int drawn;
+    uint64_t value;
+} xp3RandomSeed;
+
+xp3RandomSeed *
+xp3FuncRandomSeed(xp3FuncCall *call);
+
 /*
  * The trees that fn:analyze-string, fn:json-to-xml, fn:parse-xml and
  * fn:parse-xml-fragment build (xp3tree.h), which the evaluation holds
@@ -352,16 +392,18 @@ xp3FuncDocCache(xp3FuncCall *call, xp3DocCache **cache);
 
 /*
  * The text resources of an evaluation, in xp3fndoc.c: each absolute URI
- * fn:json-doc asked the text resolver of the dynamic context for, with
- * its text decoded or the reason there is none, so that the resolver is
- * called once per URI and the same URI gives the same text (F&O 3.1,
- * 1.7.4). The evaluation creates the table when a call first needs it,
- * if there is a text resolver, and frees it at its end, with the texts.
+ * fn:json-doc or an unparsed-text function asked the text resolver of
+ * the dynamic context for, with its bytes, or that there are none, and
+ * the texts decoded from them, so that the resolver is called once per
+ * URI and the same URI and encoding give the same text (F&O 3.1, 1.7.4
+ * and 14.6.7). The evaluation creates the table when a call first needs
+ * it, if there is a text resolver, and frees it at its end, with the
+ * bytes and the texts.
  */
 typedef struct _xp3TextCache xp3TextCache;
 
 /* The most URIs one evaluation may ask the text resolver for, past
- * which fn:json-doc raises XPDY0130, and the steps a call of it costs
+ * which these functions raise XPDY0130, and the steps a call of it costs
  * besides the bytes of its URI and of its answer: as for documents */
 #define XP3_MAX_TEXT_URIS XP3_MAX_DOC_URIS
 #define XP3_TEXT_RESOLVER_STEPS XP3_DOC_RESOLVER_STEPS
@@ -378,6 +420,29 @@ xp3FuncTextCache(xp3FuncCall *call, xp3TextCache **cache);
 int
 xp3FuncTextResource(xp3FuncCall *call, const xmlChar *arg,
                     const xmlChar **text, size_t *len);
+
+/*
+ * The environment variables of a dynamic context (XPath 3.1, 2.1.2), in
+ * xp3fnenv.c: the list xp3SetEnvironment() copied, which never changes
+ * afterwards. Each evaluation holds a reference to the list of its
+ * dynamic context from its start to its end, so it sees the list as it
+ * was when it started, whatever the application sets meanwhile (F&O
+ * 3.1, 14.6.8; D105). The count isn't atomic: a list belongs to one
+ * dynamic context, which one thread uses at a time.
+ */
+typedef struct _xp3Environment xp3Environment;
+
+int
+xp3EnvironmentNew(const char *const *env, xp3Environment **list);
+
+xp3Environment *
+xp3EnvironmentRef(xp3Environment *list);
+
+void
+xp3EnvironmentUnref(xp3Environment *list);
+
+const xp3Environment *
+xp3FuncEnvironment(xp3FuncCall *call);
 
 /*
  * A string being built as the result of a function, in one buffer
@@ -720,6 +785,9 @@ xp3FnResolveUri(xp3FuncCall *call, xp3Value **args, int count);
 xp3Value *
 xp3FnStaticBaseUri(xp3FuncCall *call, xp3Value **args, int count);
 
+xp3Value *
+xp3FnCollationKey(xp3FuncCall *call, xp3Value **args, int count);
+
 /* Parsing a URI reference and resolving it with libxml2, in
  * xp3fnstring.c */
 int
@@ -741,6 +809,33 @@ xp3FnDocAvailable(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnCollection(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnUnparsedText(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnUnparsedTextLines(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnUnparsedTextAvailable(xp3FuncCall *call, xp3Value **args, int count);
+
+/* Implementations in xp3fnenv.c */
+xp3Value *
+xp3FnEnvironmentVariable(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnAvailableEnvironmentVariables(xp3FuncCall *call, xp3Value **args,
+                                   int count);
+
+/* Implementations in xp3fnrandom.c */
+xp3Value *
+xp3FnRandomNumberGenerator(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnRandomNext(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnRandomPermute(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnparse.c */
 xp3Value *
@@ -976,6 +1071,9 @@ xp3FnFormatDate(xp3FuncCall *call, xp3Value **args, int count);
 
 xp3Value *
 xp3FnFormatTime(xp3FuncCall *call, xp3Value **args, int count);
+
+xp3Value *
+xp3FnDefaultLanguage(xp3FuncCall *call, xp3Value **args, int count);
 
 /* Implementations in xp3fnqname.c */
 xp3Value *

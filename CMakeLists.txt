@@ -56,6 +56,7 @@ set(XP3_SOURCES
     xp3fnarray.c
     xp3fndatetime.c
     xp3fndoc.c
+    xp3fnenv.c
     xp3fnformat.c
     xp3fnhof.c
     xp3fnjson.c
@@ -64,6 +65,7 @@ set(XP3_SOURCES
     xp3fnnumeric.c
     xp3fnparse.c
     xp3fnqname.c
+    xp3fnrandom.c
     xp3fnregex.c
     xp3fnseq.c
     xp3fnstring.c
@@ -164,7 +166,7 @@ if(BUILD_TESTING)
     # because the shared library only exports the public API.
     foreach(name error context lexer ast parser decimal value func static nodes eval
             unicode regex datetime fndatetime qname fnmisc fndoc fnformat map
-            array json tree nodefn)
+            array json tree nodefn envfn)
         add_executable(test${name} test/test${name}.c test/testalloc.c
             test/testtap.c ${XP3_SOURCES})
         target_compile_definitions(test${name} PRIVATE XP3_STATIC)
@@ -317,6 +319,8 @@ if(XP3_BUILD_TOOLS)
         add_executable(runtool tools/test/runtool.c)
         set(XP3_TOOL_CASES
             allow-doc
+            allow-env
+            allow-env-not-utf8
             arrays
             atomic
             atomic-types
@@ -327,6 +331,7 @@ if(XP3_BUILD_TOOLS)
             document-text
             document-types
             empty-result
+            env-refused
             error-malformed-file
             error-max-steps
             error-missing-file
@@ -363,6 +368,8 @@ if(XP3_BUILD_TOOLS)
             stdin
             trace
             two-files
+            unparsed-text
+            unparsed-text-refused
             var
             version
         )
@@ -372,7 +379,9 @@ if(XP3_BUILD_TOOLS)
                 ${CMAKE_CURRENT_SOURCE_DIR}/tools/test/${name}.case
                 ${CMAKE_CURRENT_SOURCE_DIR}/tools/test/data
                 ${CMAKE_CURRENT_BINARY_DIR})
-            set_tests_properties(tool-${name} PROPERTIES LABELS tools)
+            # runtool exits with 77 for a case it skips
+            set_tests_properties(tool-${name} PROPERTIES LABELS tools
+                SKIP_RETURN_CODE 77)
         endforeach()
     endif()
 endif()
